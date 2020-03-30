@@ -98,46 +98,111 @@ bmap_one_extent(
         *offp = o + c;
         return 1;
 }
+static char *xfs_get_block(xfs_filblks_t blknum, uint32_t bsize)
+{
+	char *buf;
+	ssize_t size;
+	int fd;
+	off_t offset;
+
+	fd = libxfs_device_to_fd(mp->m_ddev_targp->dev);
+
+	buf = malloc(bsize);
+	if (buf == NULL) {
+		fprintf(stderr, "xfs_get_block: malloc() error!\n");
+		return NULL;
+	}
+
+	offset = lseek(fd, blknum * bsize ,SEEK_SET);
+	if (offset  < 0) {
+		perror("xfs_get_block: lseek()");
+		return NULL;
+	}
+
+	size =  read(fd, buf, bsize);
+	if (size < 0) {
+		perror("xfs_get_block: read()");
+		return NULL;
+	}
+
+	return buf;
+}
 
 
 static int is_inode_used(xfs_dinode_t *dinode)
 {
-	if (dinode->di_atime.t_sec == 0 && dinode->di_atime.t_nsec == 0) {
-		return 0;
+	if (dinode->di_atime.t_sec == 0 || 
+			dinode->di_atime.t_nsec == 0 ||
+			dinode->di_nlink > 0) {
+		return 1;
 	}
+	return 0;
+}
+
+static int btree_block_travel(struct xfs_btree_block *block)
+{
+	int count, state, num;
+	char *buf;
+	xfs_bmbt_rec_t *rec;
+	xfs_fileoff_t startoff;
+	xfs_fsblock_t startblock;
+	xfs_filblks_t blknum;
+	xfs_filblks_t blockcount;
+    xfs_bmbt_ptr_t *pp;
+
+	if (be32_to_cpu(block->bb_magic) != XFS_BMAP_CRC_MAGIC) {
+		printf("block->bb_magic: %x, block not a bmap!\n", be32_to_cpu(block->bb_magic));
+		return 0;
+    }
+
+	if (be16_to_cpu(block->bb_level) == 0) {
+		/* leaf */
+		num = be16_to_cpu(block->bb_numrecs);
+		printf("block->bb_numrecs: %d\n", num);
+		rec = (xfs_bmbt_rec_t *)(++block);
+		for (count = 0;count < num;count++) {
+			convert_extent(rec, &startoff, &startblock, &blockcount, &state);
+			/*
+			   printf("rec l0: %16llx\t", rec->l0);
+			//printf("rec l1: %16llx\n", rec->l1);
+			*/
+			printf("br_startoff: %lu, br_startblock: %lu, br_blockcount: %lu\n",
+					startoff, startblock, blockcount);
+			rec++;
+		}
+	} else if (be16_to_cpu(block->bb_level) > 0 &&
+			be16_to_cpu(block->bb_level) <= 5) {
+		/* middle */
+		pp = XFS_BMBT_PTR_ADDR(mp, block, 1, mp->m_bmap_dmxr[0]);
+		for (count = 0;count < be16_to_cpu(block->bb_numrecs);count++) {
+			blknum = cpu_to_be64(*pp+count);
+            printf("blknum: %lu\n", blknum);
+			buf = xfs_get_block(blknum, sbp->sb_blocksize);
+			if (buf == NULL) {
+				return 0;
+			}
+			btree_block_travel((struct xfs_btree_block *)buf);
+			free(buf);
+		}
+	} else {
+		/* do nothing! */
+	}
+
 	return 1;
 }
 
 static int inode_extent_tree_travel(xfs_bmdr_block_t *rblock, int iflag)
 {
-	int i, nex;
-	int state;
-	bbmap_t bbmap;
+	int state, fsize, i;
+	char *buf;
 	xfs_fileoff_t startoff;
 	xfs_fsblock_t startblock;
 	xfs_filblks_t blockcount, blknum;
 	xfs_fileoff_t lastoff;
-	char *ptr;
 	xfs_bmbt_rec_t *rec;
-       struct xfs_btree_block  *block;
-        xfs_fsblock_t           bno;
-        xfs_fileoff_t           curoffset;
-        xfs_dinode_t            *dip;
-        xfs_fileoff_t           eoffset;
-        xfs_bmbt_rec_t          *ep;
-        xfs_dinode_fmt_t        fmt;
-        int                     fsize;
-        xfs_bmbt_key_t          *kp;
-        int                     n;
-        xfs_fsblock_t           nextbno;
-        int                     nextents;
-        xfs_bmbt_ptr_t          *pp;
-        typnm_t                 typ;
-        xfs_bmbt_rec_t          *xp;
-	bmap_ext_t		bep;
-xfs_fileoff_t   co;
+	xfs_bmbt_ptr_t          *pp;
 	xfs_buf_t  *bp;
-	
+
 
 	if (rblock == NULL) {
 		return 0;
@@ -145,17 +210,17 @@ xfs_fileoff_t   co;
 
 	if (cpu_to_be16(rblock->bb_level) == 0) {
 		/* extent fmt or leaf */
-		if (flag = 1) {
+		if (iflag == 1) {
 			/* extent */
-			rec = rblock;
+			rec = (xfs_bmbt_rec_t *)rblock;
 		} else {
 			/* leaf */
-			rec = rblock + 1;
+			rec = (xfs_bmbt_rec_t *)(rblock + 1);
 		}
 		convert_extent(rec, &startoff, &startblock, &blockcount, &state);
 		lastoff = startoff;
 		while (1) {
-			//printf("lastoff: %llu\n", lastoff);
+			//printf("lastoff: %lu\n", lastoff);
 			convert_extent(rec, &startoff, &startblock, &blockcount, &state);
 			if (startoff != lastoff || blockcount == 0) {
 				break;
@@ -165,28 +230,36 @@ xfs_fileoff_t   co;
 			//printf("rec l1: %16llx\n", rec->l1);
 			*/
 			lastoff = startoff + blockcount;
-			printf("br_startoff: %llu\n", startoff);
-			printf("br_startblock: %llu\n", startblock);
-			printf("br_blockcount: %llu\n", blockcount);
+			printf("br_startoff: %lu, br_startblock: %lu, br_blockcount: %lu\n",
+					startoff, startblock, blockcount);
 			rec++;
 		}
 	} else {
-		/* btree fmt: root  middle or leaf */
+		/* btree fmt: root */
 		if (cpu_to_be16(rblock->bb_level) > 0 && cpu_to_be16(rblock->bb_numrecs) < 10) {
-			/* root or middle */
+			/* root */
 			bp = malloc(sizeof(xfs_buf_t));
 			fsize = XFS_DFORK_SIZE(dinode, mp, XFS_DATA_FORK);
 			if (fsize > sbp->sb_inodesize) {
 				return 0;
 			}
-			printf("fsize: %llu\n", fsize);
+			printf("root inode fsize: %u\n", fsize);
 			printf("bb_numrecs: %u\n", cpu_to_be16(rblock->bb_numrecs));
 			pp = XFS_BMDR_PTR_ADDR(rblock, 1, libxfs_bmdr_maxrecs(fsize, 0));
 			for (i=0;i<cpu_to_be16(rblock->bb_numrecs);i++) {
 				blknum = cpu_to_be64(*pp+i);
-				printf("blknum: %llu\n", blknum);
+				printf("blknum: %lu\n", blknum);
+				buf = xfs_get_block(blknum, sbp->sb_blocksize);
+				if (buf == NULL) {
+					fprintf(stderr, "inode_extent_tree_travel: btree_block_travel() error!\n");
+					return 0;
+				}
+				btree_block_travel((struct xfs_btree_block *)buf);
+				/*
 				libxfs_readbufr(mp->m_ddev_targp, blknum, bp, sbp->sb_blocksize, 0);
 				inode_extent_tree_travel(bp->b_addr, 0);
+				*/
+				free(buf);
 			}
 			free(bp);
 		} else {
@@ -199,7 +272,7 @@ xfs_fileoff_t   co;
 
 static int disk_traverse(char *device, uint32_t bsize, uint16_t isize, uint16_t ipblock)
 {
-	int i, fd, retval;
+	int i, fd;
 	char buf[bsize];
 	ssize_t size, offset;
 	xfs_bmdr_block_t *rblock;
@@ -222,13 +295,13 @@ static int disk_traverse(char *device, uint32_t bsize, uint16_t isize, uint16_t 
 			if (cpu_to_be16(dinode->di_magic) != XFS_DINODE_MAGIC) {
 				continue;
 			}
-			if (!is_inode_used(dinode)) {
+			if (is_inode_used(dinode)) {
 				continue;
 			}
 			//printf("magic: %d\n", dinode->di_magic);
-			printf("inode offset: %llu:%d\n", offset, i);
+			printf("inode offset: %lu:%d\n", offset, i);
 			rblock = (xfs_bmdr_block_t *)XFS_DFORK_PTR(dinode, XFS_DATA_FORK);
-			//printf("rblock addr - inode addr: %llu\n", (uint64_t)rblock - (uint64_t)dinode);
+			//printf("rblock addr - inode addr: %lu\n", (uint64_t)rblock - (uint64_t)dinode);
 			inode_extent_tree_travel(rblock, 1);
 		}
 	}
@@ -247,7 +320,6 @@ int main(int argc, char **argv)
 {
         struct xfs_buf  *bp;
         unsigned int    agcount;
-        int             c;
 
 	if (argc != 2) {
 		fprintf(stderr, "argument error!\n");
@@ -333,9 +405,9 @@ int main(int argc, char **argv)
 	printf("agcount: %u\n", agcount);
 	printf("isize: %u\n", sbp->sb_inodesize);
 	printf("bsize: %u\n", sbp->sb_blocksize);
-	printf("rootinode: %u\n", sbp->sb_rootino);
+	printf("rootinode: %lu\n", sbp->sb_rootino);
 	printf("inopblock: %u\n", sbp->sb_inopblock);
-	printf("sb_icount: %u\n", sbp->sb_icount);
+	printf("sb_icount: %lu\n", sbp->sb_icount);
 	disk_traverse(fsdevice, sbp->sb_blocksize, sbp->sb_inodesize, sbp->sb_inopblock);
 
 	exit(0);

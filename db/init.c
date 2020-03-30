@@ -1,7 +1,7 @@
-// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (c) 2000-2002,2005 Silicon Graphics, Inc.
+ * Copyright (c) Tencent, Inc.
  * All Rights Reserved.
+ * Create add Edit by zorrozou 2020/03/30.
  */
 
 #define _LARGEFILE_SOURCE

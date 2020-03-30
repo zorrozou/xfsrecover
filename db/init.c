@@ -4,6 +4,10 @@
  * All Rights Reserved.
  */
 
+#define _LARGEFILE_SOURCE
+#define _LARGEFILE64_SOURCE
+#define _FILE_OFFSET_BITS 64
+
 #include "libxfs.h"
 #include "libxlog.h"
 #include <signal.h>
@@ -18,9 +22,12 @@
 #include "type.h"
 #include "bmap.h"
 
+#define RECOVER_DIR "./RECOVER"
+
 static char		**cmdline;
 static int		ncmdline;
 char			*fsdevice;
+static int recover_fd, device_fd;
 int			blkbb;
 int			exitcode;
 int			expert_mode;
@@ -98,6 +105,68 @@ bmap_one_extent(
         *offp = o + c;
         return 1;
 }
+
+static int recover_block_to_file(int devfd, int inofd, __le32 block, __le16 len, __u64 start)
+{
+    off_t offset_dev, offset_ino, offset;
+    ssize_t size, ret;
+    char buf[sbp->sb_blocksize];
+    int i;
+
+    offset_dev = lseek(devfd, start * sbp->sb_blocksize, SEEK_SET);
+    if (offset_dev < 0) {
+        perror("lseek(devfd)");
+        return 0;
+    }
+
+    offset_ino = lseek(inofd, block * sbp->sb_blocksize, SEEK_SET);
+    if (offset_ino < 0) {
+        perror("lseek(inofd)");
+        return 0;
+    }
+
+    for (i=0;i<len;i++) {
+        offset = 0;
+        size = 0;
+        while (offset < sbp->sb_blocksize) {
+            size = read(devfd, buf + offset, sbp->sb_blocksize - offset);
+            if (size < 0) {
+                lseek(devfd, offset_dev + sbp->sb_blocksize, SEEK_SET);
+                perror("read(dev_fd)");
+                continue;
+            }
+            offset += size;
+        }
+        //printf("before write offset: %llu\n", offset);
+        //printf("before write size: %llu\n", size);
+        while (offset != 0) {
+            ret = write(inofd, buf + (sbp->sb_blocksize - offset), offset);
+            if (ret < 0) {
+                lseek(inofd, offset_ino + sbp->sb_blocksize, SEEK_SET);
+                perror("write(inofd)");
+                continue;
+            }
+            offset -= ret;
+        //printf("ret: %llu\n", ret);
+        }
+        //printf("after write offset: %llu\n", offset);
+        //printf("after write size: %llu\n", size);
+	}
+
+    offset_dev = lseek(devfd, 0, SEEK_SET);
+    if (offset_dev < 0) {
+        perror("lseek(devfd)");
+        return 0;
+    }
+
+    offset_ino = lseek(inofd, 0, SEEK_SET);
+    if (offset_ino < 0) {
+        perror("lseek(inofd)");
+        return 0;
+    }
+    return 1;
+}
+
 static char *xfs_get_block(xfs_filblks_t blknum, uint32_t bsize)
 {
 	char *buf;
@@ -132,8 +201,8 @@ static char *xfs_get_block(xfs_filblks_t blknum, uint32_t bsize)
 static int is_inode_used(xfs_dinode_t *dinode)
 {
 	if (dinode->di_atime.t_sec == 0 || 
-			dinode->di_atime.t_nsec == 0 ||
-			dinode->di_nlink > 0) {
+			dinode->di_atime.t_nsec == 0 ) { 
+		//	dinode->di_nlink > 0) {
 		return 1;
 	}
 	return 0;
@@ -141,7 +210,7 @@ static int is_inode_used(xfs_dinode_t *dinode)
 
 static int btree_block_travel(struct xfs_btree_block *block)
 {
-	int count, state, num;
+	int count, state, num, retval, i,j;
 	char *buf;
 	xfs_bmbt_rec_t *rec;
 	xfs_fileoff_t startoff;
@@ -159,16 +228,31 @@ static int btree_block_travel(struct xfs_btree_block *block)
 		/* leaf */
 		num = be16_to_cpu(block->bb_numrecs);
 		printf("block->bb_numrecs: %d\n", num);
-		rec = (xfs_bmbt_rec_t *)(++block);
+		/*
+		buf = block;
+		for (i=1; i <= 4096;i++) {
+			printf("%.2x ", buf[i-1]);
+			if (i % 16 == 0) {
+				printf("\n");
+			}
+		}
+		*/
+		rec = (xfs_bmbt_rec_t *)((struct xfs_btree_block *)block + 1);
 		for (count = 0;count < num;count++) {
-			convert_extent(rec, &startoff, &startblock, &blockcount, &state);
+			convert_extent(rec+count, &startoff, &startblock, &blockcount, &state);
+
 			/*
-			   printf("rec l0: %16llx\t", rec->l0);
-			//printf("rec l1: %16llx\n", rec->l1);
+			printf("rec l0: %16llx\t", (rec+count)->l0);
+			printf("rec l1: %16llx\n", (rec+count)->l1);
+			printf("addr rec: %p\n", rec+count);
 			*/
-			printf("br_startoff: %lu, br_startblock: %lu, br_blockcount: %lu\n",
-					startoff, startblock, blockcount);
-			rec++;
+
+			printf("%lu %lu %lu\n", startoff, startblock, blockcount);
+			retval = recover_block_to_file(device_fd, recover_fd, startoff, blockcount, startblock);
+			if (!retval) {
+				fprintf(stderr, "recover_block_to_file(btree_block_travel)\n");
+				return 0;
+			}
 		}
 	} else if (be16_to_cpu(block->bb_level) > 0 &&
 			be16_to_cpu(block->bb_level) <= 5) {
@@ -193,7 +277,7 @@ static int btree_block_travel(struct xfs_btree_block *block)
 
 static int inode_extent_tree_travel(xfs_bmdr_block_t *rblock, int iflag)
 {
-	int state, fsize, i;
+	int state, fsize, i, retval;
 	char *buf;
 	xfs_fileoff_t startoff;
 	xfs_fsblock_t startblock;
@@ -230,8 +314,13 @@ static int inode_extent_tree_travel(xfs_bmdr_block_t *rblock, int iflag)
 			//printf("rec l1: %16llx\n", rec->l1);
 			*/
 			lastoff = startoff + blockcount;
-			printf("br_startoff: %lu, br_startblock: %lu, br_blockcount: %lu\n",
-					startoff, startblock, blockcount);
+			printf("%lu %lu %lu\n", startoff, startblock, blockcount);
+
+			retval = recover_block_to_file(device_fd, recover_fd, startoff, blockcount, startblock);
+			if (!retval) {
+				fprintf(stderr, "recover_block_to_file(inode_extent_tree_travel)\n");
+				return 0;
+			}
 			rec++;
 		}
 	} else {
@@ -276,8 +365,9 @@ static int disk_traverse(char *device, uint32_t bsize, uint16_t isize, uint16_t 
 	char buf[bsize];
 	ssize_t size, offset;
 	xfs_bmdr_block_t *rblock;
+	char filename[BUFSIZ];
 
-	fd = open(device, O_RDONLY);
+	fd = open(device, O_RDONLY|O_LARGEFILE);
 	if (fd < 0) {
 		perror("open(device)");
 		return 0;
@@ -300,9 +390,18 @@ static int disk_traverse(char *device, uint32_t bsize, uint16_t isize, uint16_t 
 			}
 			//printf("magic: %d\n", dinode->di_magic);
 			printf("inode offset: %lu:%d\n", offset, i);
+
+			snprintf(filename, BUFSIZ, "%s/%lu_%d_file", RECOVER_DIR, offset, i);
+
+			recover_fd = open(filename, O_CREAT|O_WRONLY|O_TRUNC|O_LARGEFILE, 0644);
+			if (recover_fd < 0) {
+				perror("open(inode)");
+				continue;
+			}
 			rblock = (xfs_bmdr_block_t *)XFS_DFORK_PTR(dinode, XFS_DATA_FORK);
 			//printf("rblock addr - inode addr: %lu\n", (uint64_t)rblock - (uint64_t)dinode);
 			inode_extent_tree_travel(rblock, 1);
+			close(recover_fd);
 		}
 	}
 
@@ -320,6 +419,7 @@ int main(int argc, char **argv)
 {
         struct xfs_buf  *bp;
         unsigned int    agcount;
+		int retval;
 
 	if (argc != 2) {
 		fprintf(stderr, "argument error!\n");
@@ -408,7 +508,20 @@ int main(int argc, char **argv)
 	printf("rootinode: %lu\n", sbp->sb_rootino);
 	printf("inopblock: %u\n", sbp->sb_inopblock);
 	printf("sb_icount: %lu\n", sbp->sb_icount);
+	device_fd = open(fsdevice, O_RDONLY);
+	if (device_fd < 0) {
+		perror("open(device)");
+		exit(1);
+	}
+
+	retval = mkdir(RECOVER_DIR, 0777);
+    if (retval < 0 && errno != EEXIST) {
+        perror("mkdir()");
+        exit(1);
+    }
+
 	disk_traverse(fsdevice, sbp->sb_blocksize, sbp->sb_inodesize, sbp->sb_inopblock);
 
+	close(device_fd);
 	exit(0);
 }

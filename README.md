@@ -8,7 +8,13 @@ cd xfs_recover/
 
 make
 
-在 db 目录下会编译生成 xfsrecover 可执行文件。
+如果make失败的话，需安装以下rpm包再make：
+
+yum install libuuid libuuid-devel  
+
+yum install  libblkid-devel 
+
+make成功后，在 db 目录下会编译生成 xfsrecover 可执行文件。
 
 之后 cd 到你想恢复数据的目标目录，比如此处目标目录为 /data1 , xfs_recover目录为 /data1/xfs_recover ，执行：
 

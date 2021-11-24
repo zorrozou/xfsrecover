@@ -10,6 +10,8 @@ make
 
 如果make失败的话，需安装以下rpm包再make：
 
+yum install libtool
+
 yum install libuuid libuuid-devel  
 
 yum install  libblkid-devel 

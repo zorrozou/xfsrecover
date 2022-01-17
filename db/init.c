@@ -307,9 +307,9 @@ static int inode_extent_tree_travel(xfs_bmdr_block_t *rblock, int iflag)
 			//printf("lastoff: %lu\n", lastoff);
 			convert_extent(rec, &startoff, &startblock, &blockcount, &state);
 			// if (startoff != lastoff || blockcount == 0) {
-			// xfs文件系统bug，在第三extent到第四extent之间会出现一个block的空洞
+			// 文件可能有hole，需要支持
 			// 所以此处不能判断 startoff != lastoff
-			if (blockcount == 0) {
+			if (blockcount > 0 && startoff >= lastoff) {
 				break;
 			}
 			/*
@@ -317,8 +317,11 @@ static int inode_extent_tree_travel(xfs_bmdr_block_t *rblock, int iflag)
 			//printf("rec l1: %16llx\n", rec->l1);
 			*/
 			lastoff = startoff + blockcount;
-			printf("%lu %lu %lu\n", startoff, startblock, blockcount);
-
+			printf("startoff:%lu startblock:%lu blockcount:%lu ag:%lu\n", 
+			startoff, startblock, blockcount, offset/sbp->sb_agblocks);
+			startblock = XFS_FSB_TO_DADDR(mp, startblock)*512/sbp->sb_blocksize;
+			printf("startoff:%lu startblock:%lu blockcount:%lu ag:%lu\n", 
+			startoff, startblock, blockcount, offset/sbp->sb_agblocks);
 			retval = recover_block_to_file(device_fd, recover_fd, startoff, blockcount, startblock);
 			if (!retval) {
 				fprintf(stderr, "recover_block_to_file(inode_extent_tree_travel)\n");

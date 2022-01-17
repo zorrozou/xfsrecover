@@ -106,7 +106,7 @@ bmap_one_extent(
         return 1;
 }
 
-static int recover_block_to_file(int devfd, int inofd, __le32 block, __le16 len, __u64 start)
+static int recover_block_to_file(int devfd, int inofd, __u64 block, __u64 len, __u64 start)
 {
     off_t offset_dev, offset_ino, offset;
     ssize_t size, ret;
@@ -306,7 +306,10 @@ static int inode_extent_tree_travel(xfs_bmdr_block_t *rblock, int iflag)
 		while (1) {
 			//printf("lastoff: %lu\n", lastoff);
 			convert_extent(rec, &startoff, &startblock, &blockcount, &state);
-			if (startoff != lastoff || blockcount == 0) {
+			// if (startoff != lastoff || blockcount == 0) {
+			// xfs文件系统bug，在第三extent到第四extent之间会出现一个block的空洞
+			// 所以此处不能判断 startoff != lastoff
+			if (blockcount == 0) {
 				break;
 			}
 			/*

@@ -10,13 +10,19 @@ make
 
 如果make失败的话，需安装以下rpm包再make：
 centos:
+
 yum install libtool
+
 yum install libuuid libuuid-devel  
+
 yum install  libblkid-devel 
 
 ubuntu:
+
 apt get glibtoolize
+
 apt install uuid-dev
+
 apt install libblkid-dev
 
 make成功后，在 db 目录下会编译生成 xfsrecover 可执行文件。

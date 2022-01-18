@@ -38,7 +38,9 @@ static struct xlog	xlog;
 libxfs_init_t		x;
 xfs_agnumber_t		cur_agno = NULLAGNUMBER;
 xfs_dinode_t *dinode;
-	struct xfs_sb   *sbp;
+struct xfs_sb   *sbp;
+ssize_t offset;
+
 typedef struct st_extent {
 	uint32_t state:1;
 	uint64_t startoff:54;
@@ -369,7 +371,7 @@ static int disk_traverse(char *device, uint32_t bsize, uint16_t isize, uint16_t 
 {
 	int i, fd;
 	char buf[bsize];
-	ssize_t size, offset;
+	ssize_t size;
 	xfs_bmdr_block_t *rblock;
 	char filename[BUFSIZ];
 

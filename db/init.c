@@ -40,7 +40,6 @@ xfs_agnumber_t		cur_agno = NULLAGNUMBER;
 xfs_dinode_t *dinode;
 struct xfs_sb   *sbp;
 ssize_t offset;
-
 typedef struct st_extent {
 	uint32_t state:1;
 	uint64_t startoff:54;
@@ -309,9 +308,9 @@ static int inode_extent_tree_travel(xfs_bmdr_block_t *rblock, int iflag)
 			//printf("lastoff: %lu\n", lastoff);
 			convert_extent(rec, &startoff, &startblock, &blockcount, &state);
 			// if (startoff != lastoff || blockcount == 0) {
-			// 文件可能有hole，需要支持
+			// xfs文件系统bug，在第三extent到第四extent之间会出现一个block的空洞
 			// 所以此处不能判断 startoff != lastoff
-			if (blockcount > 0 && startoff >= lastoff) {
+			if (blockcount == 0) {
 				break;
 			}
 			/*
@@ -319,11 +318,8 @@ static int inode_extent_tree_travel(xfs_bmdr_block_t *rblock, int iflag)
 			//printf("rec l1: %16llx\n", rec->l1);
 			*/
 			lastoff = startoff + blockcount;
-			printf("startoff:%lu startblock:%lu blockcount:%lu ag:%lu\n", 
-			startoff, startblock, blockcount, offset/sbp->sb_agblocks);
 			startblock = XFS_FSB_TO_DADDR(mp, startblock)*512/sbp->sb_blocksize;
-			printf("startoff:%lu startblock:%lu blockcount:%lu ag:%lu\n", 
-			startoff, startblock, blockcount, offset/sbp->sb_agblocks);
+			printf("startoff:%lu startblock:%lu blockcount:%lu ag:%lu\n", startoff, startblock, blockcount, offset/sbp->sb_agblocks);
 			retval = recover_block_to_file(device_fd, recover_fd, startoff, blockcount, startblock);
 			if (!retval) {
 				fprintf(stderr, "recover_block_to_file(inode_extent_tree_travel)\n");
@@ -511,6 +507,7 @@ int main(int argc, char **argv)
                 type_set_tab_crc();
 
 	printf("agcount: %u\n", agcount);
+	printf("agblocks: %u\n", sbp->sb_agblocks);
 	printf("isize: %u\n", sbp->sb_inodesize);
 	printf("bsize: %u\n", sbp->sb_blocksize);
 	printf("rootinode: %lu\n", sbp->sb_rootino);

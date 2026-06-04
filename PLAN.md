@@ -29,8 +29,13 @@
 │    无 magic   → C6 文件签名 carving                      │
 ├─────────────────────────────────────────────────────────┤
 │                    Pass 4: RMAP B+tree (V5 only)         │
-│  跟 rmapbt 走，已分配块                                   │
-│  → 反向映射: physical_block → {owner, offset}            │
+│  跟 rmapbt 走，遍历所有已分配块                            │
+│  → 每个 INODE owner 去 inobt 查 inode 是否还在            │
+│  → inode 已消失 → 孤儿块 → magic dispatch（同 Pass 3）    │
+│  → inode 还在   → 记录映射供 Correlator 归因              │
+│  → 其余导出到 rmap_dump.txt                               │
+│                                                          │
+│  ★ 关键：覆盖 BNO 扫不到的文件系统损坏场景                 │
 ├─────────────────────────────────────────────────────────┤
 │                    Pass 5: Journal (独立区域)             │
 │  只读 journal 环形缓冲区                                  │
@@ -45,6 +50,43 @@
                     RECOVER/ + manifest.json
 ```
 
+### 为什么 BNO + RMAP 扫描覆盖 ≈ 全盘扫描效果
+
+全盘扫描能发现所有孤儿块，但代价是读取每个块——包括大量仍在使用、不需要恢复的块。BNO 引导扫描只读空闲块，省了大量 I/O，但存在盲区：**文件系统损坏时，某些块在 BNO 中仍标记为"已分配"，但其 owner inode 已经丢失**。
+
+RMAP 树正好填补这个盲区：RMAP 记录了**每个已分配块 → owner** 的反向映射。
+
+```
+场景                              BNO 覆盖    RMAP 覆盖
+──────────────────────────────────────────────────────
+正常误删除（块回收到空闲池）         ✓           ✗ (已不在 RMAP)
+文件系统损坏（inode 丢失，            ✗ (BNO 以为    ✓ (块在 RMAP，
+但块还标记为已分配）                  已分配)        owner inode 不存在)
+──────────────────────────────────────────────────────
+      合并覆盖 ≈ 全盘扫描效果
+      但 I/O 量远小于全盘扫描
+```
+
+Pass 4 增强逻辑：
+
+```
+for each RMAP record:
+    if owner_type == INODE:
+        查 inobt: 这个 inode 还在吗?
+            ├─ inode 已消失 → 孤儿块 → magic dispatch (C2/C3/C6/C7)
+            └─ inode 还在   → 记录 (inode, block) 映射供 Correlator
+    else:
+        写入 rmap_dump.txt
+```
+
+**I/O 对比**（以 10G FS, 75% 满为例）：
+
+| 扫描方式 | 读取量 | 覆盖场景 |
+|----------|--------|----------|
+| 全盘扫描 | ~2.6M blocks (10G) | 所有 |
+| BNO only | ~0.65M blocks (2.5G) | 正常删除 |
+| **BNO + RMAP** | ~0.65M + RMAP 记录数 | **所有** |
+
 ## 恢复通道
 
 | 通道 | 模块 | 状态 | 说明 |
@@ -53,7 +95,7 @@
 | C2 | recover_bmbt.c | 代码完成，未测 | 孤儿 BMBT 块 extent 提取 |
 | C3 | recover_dir.c | 已验证 | 孤儿目录块 entry 提取，注入 50 entries 正确识别 |
 | C4 | recover_journal.c | 已验证 | Journal 日志记录扫描 |
-| C5 | recover_rmap.c | 已验证 | RMAP btree 遍历导出 |
+| C5 | recover_rmap.c | 导出完成，交叉比对待实现 | RMAP btree 遍历 + 孤儿块检测（与 inobt 交叉比对，覆盖损坏场景） |
 | C6 | recover_carve.c | 已验证 | 文件签名雕刻（PDF %PDF, PNG \x89PNG） |
 | C7 | recover_attr.c | 已验证 | symlink 目标路径 + xattr leaf + xattr remote value |
 
@@ -102,11 +144,13 @@ RECOVER/
 
 ### 待完成的工作
 
-1. **C2 BMBT 测试** — 合成含 extent 记录的 BMBT 块，注入验证
-2. **C1 脏文件系统测试** — 填充 75% 后删除文件，端到端恢复验证
-3. **Phase 8: Correlator 综合测试** — C3 名称 → C1 inode 关联，manifest.json 含真实文件名
-4. **Phase 9: 大规模测试** — vdb2(100G) / vdb3(500G) / vdb4(2T)
-5. **C7 xattr remote 引用** — xattr leaf entry 关联到 remote value block（更真实场景）
+1. **Pass 4 RMAP 交叉比对** — RMAP owner → inobt 查询，发现孤儿块 → magic dispatch。覆盖文件系统损坏场景，使 BNO + RMAP 合并覆盖 ≈ 全盘扫描效果
+2. **C2 BMBT 测试** — 合成含 extent 记录的 BMBT 块，注入验证
+3. **C1 脏文件系统测试** — 填充 75% 后删除文件，端到端恢复验证
+4. **Phase 8: Correlator 综合测试** — C3 名称 → C1 inode 关联，目录路径重建，manifest.json 含真实文件名
+5. **Phase 9: 大规模测试** — vdb2(100G) / vdb3(500G) / vdb4(2T)
+6. **C7 xattr remote 引用** — xattr leaf entry 关联到 remote value block（更真实场景）
+7. **CLI 参数化** — 从 CloudSysTech 版合并 `-m/-n/-d` 参数
 
 ### 每个 Phase 的 Checklist
 

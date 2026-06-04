@@ -21,6 +21,7 @@
 #include "malloc.h"
 #include "type.h"
 #include "bmap.h"
+#include "recover.h"
 
 #define RECOVER_DIR "./RECOVER"
 
@@ -35,7 +36,7 @@ static int		force;
 static struct xfs_mount	xmount;
 struct xfs_mount	*mp;
 static struct xlog	xlog;
-libxfs_init_t		x;
+extern libxfs_init_t	x;
 xfs_agnumber_t		cur_agno = NULLAGNUMBER;
 xfs_dinode_t *dinode;
 struct xfs_sb   *sbp;
@@ -513,20 +514,30 @@ int main(int argc, char **argv)
 	printf("rootinode: %lu\n", sbp->sb_rootino);
 	printf("inopblock: %u\n", sbp->sb_inopblock);
 	printf("sb_icount: %lu\n", sbp->sb_icount);
-	device_fd = open(fsdevice, O_RDONLY);
-	if (device_fd < 0) {
-		perror("open(device)");
-		exit(1);
+
+	/* ─── Phase 1: New recovery engine ─── */
+	{
+		recovery_context_t rctx;
+
+		memset(&rctx, 0, sizeof(rctx));
+		rctx.mp = mp;
+		rctx.device_path = fsdevice;
+		rctx.output_dir = RECOVER_DIR;
+		rctx.flags = RECOV_FLAG_VERBOSE;
+		rctx.device_fd = open(fsdevice, O_RDONLY);
+		if (rctx.device_fd < 0) {
+			perror("open(device)");
+			exit(1);
+		}
+
+		if (xfs_sb_version_hasrmapbt(&mp->m_sb))
+			rctx.flags |= RECOV_FLAG_HAS_RMAPBT;
+
+		retval = run_recovery(&rctx);
+
+		close(rctx.device_fd);
+		free(rctx.ag_info);
 	}
 
-	retval = mkdir(RECOVER_DIR, 0777);
-    if (retval < 0 && errno != EEXIST) {
-        perror("mkdir()");
-        exit(1);
-    }
-
-	disk_traverse(fsdevice, sbp->sb_blocksize, sbp->sb_inodesize, sbp->sb_inopblock);
-
-	close(device_fd);
-	exit(0);
+	exit(retval ? 1 : 0);
 }

@@ -1,0 +1,204 @@
+/*
+ * XFS Data Recovery Engine — shared types and constants
+ *
+ * Single-pass I/O architecture with 7 processing channels (C1-C7).
+ * See the plan for details on the 5-pass scan design.
+ */
+#ifndef __RECOVER_H__
+#define __RECOVER_H__
+
+#include "libxfs.h"
+#include "libxlog.h"
+
+/* ─── Deletion confidence tiers (C1 inode classification) ─── */
+enum {
+	DEL_NONE      = 0,  /* not deleted: di_nlink > 0, di_mode valid */
+	DEL_LOW       = 1,  /* atime zero on noatime fs — weak signal */
+	DEL_MEDIUM    = 2,  /* di_mode == 0 but di_nextents > 0 — has data */
+	DEL_HIGH      = 3,  /* di_nlink == 0 && di_mode != 0 — unlinked */
+	DEL_UNLINKED  = 4,  /* on unlinked list — almost certainly deleted */
+};
+
+static inline const char *del_tier_name(int tier) {
+	switch (tier) {
+	case DEL_NONE:      return "none";
+	case DEL_LOW:       return "low";
+	case DEL_MEDIUM:    return "medium";
+	case DEL_HIGH:      return "high";
+	case DEL_UNLINKED:  return "unlinked";
+	default:            return "unknown";
+	}
+}
+
+/* ─── Recovery channels ─── */
+enum recover_channel {
+	CHAN_C1 = 0,  /* inode-based recovery */
+	CHAN_C2 = 1,  /* orphan BMBT block */
+	CHAN_C3 = 2,  /* orphan directory block */
+	CHAN_C4 = 3,  /* journal recovery */
+	CHAN_C5 = 4,  /* RMAP reverse-mapping */
+	CHAN_C6 = 5,  /* file signature carving */
+	CHAN_C7 = 6,  /* symlink + xattr */
+	CHAN_MAX,
+};
+
+/* ─── Recovered extent ─── */
+typedef struct {
+	xfs_fileoff_t   startoff;    /* logical offset in file (blocks) */
+	xfs_fsblock_t   startblock;  /* physical block on device */
+	xfs_filblks_t   blockcount;  /* length in blocks */
+	int             flag;        /* extent flag (unwritten etc.) */
+} recovered_extent_t;
+
+/* ─── Recovered inode (C1 output) ─── */
+typedef struct {
+	xfs_ino_t       ino;
+	xfs_agnumber_t  agno;
+	uint32_t        ag_offset;   /* inode offset within AG (blocks) */
+	uint32_t        inode_index; /* index within chunk (0..63) */
+	uint16_t        di_mode;     /* original mode (may be zero) */
+	uint64_t        di_size;     /* original size */
+	int             del_tier;    /* deletion confidence */
+	int             fmt;         /* XFS_DINODE_FMT_EXTENTS/BTREE/LOCAL */
+	int             nextents;    /* number of extents */
+	recovered_extent_t *extents; /* dynamically allocated */
+	int             n_extents;
+	char            *local_data; /* for LOCAL format, raw inline data */
+	size_t          local_len;
+
+	/* For correlation (filled in later passes) */
+	char            *name;       /* filename from directory (C3) */
+	xfs_ino_t       parent_ino; /* parent directory inode */
+} recovered_inode_t;
+
+/* Generic recovered file entry (all channels) */
+enum recover_file_type {
+	RECOV_TYPE_C1 = 0,
+	RECOV_TYPE_C2 = 1,
+	RECOV_TYPE_C6 = 2,
+	RECOV_TYPE_C7 = 3,
+};
+
+typedef struct recovered_file {
+	int             type;
+	xfs_ino_t       ino;
+	char            *name;
+	char            *path;
+	uint64_t        size;
+	struct recovered_file *next;
+} recovered_file_t;
+
+/* ─── Statistics ─── */
+typedef struct {
+	uint64_t        ag_scanned;
+	uint64_t        inodes_total;
+	uint64_t        inodes_deleted;
+	uint64_t        inodes_high_conf;  /* DEL_HIGH + DEL_UNLINKED */
+	uint64_t        inodes_recovered;
+	uint64_t        extents_recovered;
+	uint64_t        blocks_recovered;
+	uint64_t        bytes_recovered;
+	/* per-channel counters */
+	uint64_t        chan[CHAN_MAX];
+} recovery_stats_t;
+
+/* ─── Recovery context (the "master struct") ─── */
+typedef struct {
+	struct xfs_mount *mp;
+	char            *device_path;
+	int             device_fd;
+	char            *output_dir;
+	int             flags;
+#define RECOV_FLAG_HAS_RMAPBT    (1 << 0)
+#define RECOV_FLAG_HAS_JOURNAL   (1 << 1)
+#define RECOV_FLAG_VERBOSE       (1 << 2)
+#define RECOV_FLAG_NO_CARVE      (1 << 3)
+
+	/* collected during Pass 1 */
+	struct {
+		xfs_agblock_t   bno_root;   /* per-AG? No, single root per AG */
+		xfs_agblock_t   cnt_root;
+		xfs_agblock_t   rmap_root;
+		int             bno_levels;
+		int             cnt_levels;
+	} *ag_info;                     /* indexed by agno */
+
+	/* statistics */
+	recovery_stats_t stats;
+
+	/* output list (linked list of recovered_inode_t) */
+	void            *inode_list;    /* internal use */
+	int             inode_count;
+	/* unified recovered file list (all channels) */
+	recovered_file_t *file_list;
+	int             file_count;
+
+	/* C3 directory entry correlation */
+	struct {
+		xfs_ino_t   ino;
+		char        *name;
+	} *dir_entries;
+	int             dir_entry_count;
+	int             dir_entry_cap;
+} recovery_context_t;
+
+/* ─── API ─── */
+
+/* recover_scan.c — main entry point */
+int run_recovery(recovery_context_t *ctx);
+
+/* recover_inode.c — C1 inode classification + extent walk */
+int recover_inode_process(recovery_context_t *ctx,
+			  struct xfs_dinode *dip,
+			  xfs_ino_t ino,
+			  xfs_agnumber_t agno,
+			  uint32_t ag_offset,
+			  uint32_t inode_index);
+int recover_inode_walk_extents(recovery_context_t *ctx,
+			       recovered_inode_t *ri,
+			       struct xfs_dinode *dip);
+int recover_inode_local(recovery_context_t *ctx,
+			recovered_inode_t *ri,
+			struct xfs_dinode *dip);
+
+/* recover_bmbt.c — C2 orphan BMBT block processing */
+int recover_bmbt_process(recovery_context_t *ctx,
+			 struct xfs_btree_block *block,
+			 xfs_agnumber_t agno,
+			 xfs_agblock_t agbno);
+
+/* recover_dir.c — C3 orphan directory block processing */
+int recover_dir_process(recovery_context_t *ctx, void *buf,
+			xfs_agnumber_t agno, xfs_agblock_t agbno);
+
+/* recover_rmap.c — C5 RMAP btree walk (Pass 4) */
+int recover_rmap_walk(recovery_context_t *ctx);
+
+/* recover_carve.c — C6 file signature carving */
+int recover_carve_check(recovery_context_t *ctx, void *buf,
+		xfs_agnumber_t agno, xfs_agblock_t agbno);
+
+/* recover_attr.c — C7 symlink + xattr recovery */
+int recover_symlink_process(recovery_context_t *ctx, void *buf,
+		xfs_agnumber_t agno, xfs_agblock_t agbno);
+int recover_attr_leaf_process(recovery_context_t *ctx, void *buf,
+		xfs_agnumber_t agno, xfs_agblock_t agbno);
+int recover_attr_remote_process(recovery_context_t *ctx, void *buf,
+		xfs_agnumber_t agno, xfs_agblock_t agbno);
+
+/* recover_journal.c — C4 journal recovery (Pass 5) */
+int recover_journal_scan(recovery_context_t *ctx);
+
+/* recover_correlate.c — output */
+int recover_output_init(recovery_context_t *ctx);
+int recover_output_inode(recovery_context_t *ctx, recovered_inode_t *ri);
+int recover_output_finish(recovery_context_t *ctx);
+int manifest_add_file(recovery_context_t *ctx, int type,
+		xfs_ino_t ino, const char *name, const char *path, uint64_t size);
+const char *dir_lookup_name(recovery_context_t *ctx, xfs_ino_t ino);
+
+
+/* shared buffer helper */
+struct xfs_buf *read_meta_buf(struct xfs_mount *mp, xfs_daddr_t daddr, int nbbs);
+
+#endif /* __RECOVER_H__ */

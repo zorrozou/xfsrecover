@@ -1,0 +1,582 @@
+/*
+ * XFS Data Recovery — Unified Scan Engine
+ *
+ * Implements the 5-pass I/O architecture:
+ *   Pass 1: AG headers (AGF + AGI + AGFL) — collect roots, scan freelist
+ *   Pass 2: Inode B+tree walk — C1 inode classification + extent recovery
+ *   Pass 3: Free space scan + magic dispatch (Phase 2+, stub for now)
+ *   Pass 4: RMAP B+tree walk (Phase 4)
+ *   Pass 5: Journal scan (Phase 5)
+ *
+ * Phase 1 implements Pass 1 + Pass 2.  Later phases add the rest.
+ */
+#include "libxfs.h"
+#include "recover.h"
+#include "libxlog.h"
+#include "xfs_ialloc_btree.h"
+#include "xfs_alloc_btree.h"
+#include <sys/stat.h>
+#include <sys/types.h>
+
+/* Forward declarations */
+static int pass1_ag_headers(recovery_context_t *ctx);
+static int pass2_inode_btree(recovery_context_t *ctx);
+static int pass3_free_space(recovery_context_t *ctx);
+static int walk_bno_tree(recovery_context_t *ctx, xfs_agnumber_t agno,
+			  xfs_agblock_t root, int nlevels);
+static void process_free_block(recovery_context_t *ctx, void *buf,
+				xfs_agnumber_t agno, xfs_agblock_t agbno);
+
+static int scan_ag_inodes(recovery_context_t *ctx,
+			  xfs_agnumber_t agno,
+			  struct xfs_agi *agi);
+
+/* ─── Internal helpers ─── */
+
+/* Read a metadata block via libxfs buffer cache.
+ * Returns buffer pointer or NULL on error.  Caller must libxfs_putbuf(). */
+struct xfs_buf *
+read_meta_buf(struct xfs_mount *mp, xfs_daddr_t daddr, int nbbs)
+{
+	struct xfs_buf *bp;
+
+	bp = libxfs_readbuf(mp->m_ddev_targp, daddr, nbbs, 0, NULL);
+	if (!bp || bp->b_error) {
+		if (bp)
+			libxfs_putbuf(bp);
+		return NULL;
+	}
+	return bp;
+}
+
+/* Read an inode chunk directly via device fd, bypassing buffer cache.
+ * The libxfs buffer cache sometimes returns zeroed data for inode chunks,
+ * so we use direct pread() instead.  Returns malloc'd buffer or NULL. */
+static void *
+read_inode_chunk(recovery_context_t *ctx, xfs_daddr_t daddr, int bsize)
+{
+	void *buf;
+	ssize_t sz;
+
+	buf = malloc(bsize);
+	if (!buf)
+		return NULL;
+
+	sz = pread(ctx->device_fd, buf, bsize, (off_t)daddr * BBSIZE);
+	if (sz != bsize) {
+		free(buf);
+		return NULL;
+	}
+	return buf;
+}
+
+/* ─── Main entry point ─── */
+
+int
+run_recovery(recovery_context_t *ctx)
+{
+	int ret;
+
+	if (!ctx || !ctx->mp || !ctx->device_path)
+		return -1;
+
+	/* Ensure output directory exists */
+	ret = recover_output_init(ctx);
+	if (ret)
+		return ret;
+
+	/* Pass 1: AG headers */
+	ret = pass1_ag_headers(ctx);
+	if (ret) {
+		fprintf(stderr, "Pass 1 failed: %d\n", ret);
+		return ret;
+	}
+
+	/* Pass 2: Inode B+tree walk (C1) */
+	ret = pass2_inode_btree(ctx);
+	if (ret) {
+		fprintf(stderr, "Pass 2 failed: %d\n", ret);
+		return ret;
+	}
+
+	/* Pass 3: Free space scan (magic dispatch) */
+	ret = pass3_free_space(ctx);
+	if (ret && (ctx->flags & RECOV_FLAG_VERBOSE))
+		fprintf(stderr, "Pass 3: errors encountered\n");
+
+	/* Pass 4: RMAP B+tree walk (C5) */
+	if (ctx->flags & RECOV_FLAG_HAS_RMAPBT)
+		recover_rmap_walk(ctx);
+
+	/* Pass 5: Journal scan (C4) */
+	recover_journal_scan(ctx);
+
+	/* Finalize output */
+	recover_output_finish(ctx);
+
+	return 0;
+}
+
+/* ─── Pass 1: AG headers ─── */
+
+static int
+pass1_ag_headers(recovery_context_t *ctx)
+{
+	struct xfs_mount *mp = ctx->mp;
+	xfs_agnumber_t agno, agcount;
+
+	agcount = mp->m_sb.sb_agcount;
+	if (ctx->flags & RECOV_FLAG_VERBOSE)
+		printf("Pass 1: scanning %u AG headers\n", agcount);
+
+	ctx->ag_info = calloc(agcount, sizeof(*ctx->ag_info));
+	if (!ctx->ag_info)
+		return -1;
+
+	for (agno = 0; agno < agcount; agno++) {
+		struct xfs_buf *agf_bp, *agi_bp;
+		struct xfs_agf *agf;
+		xfs_daddr_t daddr;
+
+		/* Read AGI */
+		daddr = XFS_AG_DADDR(mp, agno, XFS_AGI_DADDR(mp));
+		agi_bp = read_meta_buf(mp, daddr, XFS_FSS_TO_BB(mp, 1));
+		if (!agi_bp) {
+			fprintf(stderr, "Pass 1: cannot read AGI %u\n", agno);
+			continue;
+		}
+
+		/* Read AGF */
+		daddr = XFS_AG_DADDR(mp, agno, XFS_AGF_DADDR(mp));
+		agf_bp = read_meta_buf(mp, daddr, XFS_FSS_TO_BB(mp, 1));
+		if (!agf_bp) {
+			fprintf(stderr, "Pass 1: cannot read AGF %u\n", agno);
+			libxfs_putbuf(agi_bp);
+			continue;
+		}
+		agf = XFS_BUF_TO_AGF(agf_bp);
+
+		ctx->ag_info[agno].bno_root =
+			be32_to_cpu(agf->agf_roots[XFS_BTNUM_BNO]);
+		ctx->ag_info[agno].cnt_root =
+			be32_to_cpu(agf->agf_roots[XFS_BTNUM_CNT]);
+		ctx->ag_info[agno].bno_levels =
+			be32_to_cpu(agf->agf_levels[XFS_BTNUM_BNO]);
+		ctx->ag_info[agno].cnt_levels =
+			be32_to_cpu(agf->agf_levels[XFS_BTNUM_CNT]);
+
+		if (xfs_sb_version_hasrmapbt(&mp->m_sb)) {
+			ctx->flags |= RECOV_FLAG_HAS_RMAPBT;
+			ctx->ag_info[agno].rmap_root =
+				be32_to_cpu(agf->agf_roots[XFS_BTNUM_RMAP]);
+		}
+
+		if (ctx->flags & RECOV_FLAG_VERBOSE)
+			printf("  AG %u: bno_root=%u cnt_root=%u\n",
+				agno,
+				ctx->ag_info[agno].bno_root,
+				ctx->ag_info[agno].cnt_root);
+
+		libxfs_putbuf(agf_bp);
+		libxfs_putbuf(agi_bp);
+		ctx->stats.ag_scanned++;
+	}
+
+	return 0;
+}
+
+/* ─── Pass 2: Inode B+tree walk (C1) ─── */
+
+/*
+ * Walk the inode B+tree for a single AG.
+ * For each allocated inode chunk, read the inodes and classify each.
+ */
+static int
+scan_ag_inodes(recovery_context_t *ctx, xfs_agnumber_t agno,
+	       struct xfs_agi *agi)
+{
+	struct xfs_mount *mp = ctx->mp;
+	xfs_agblock_t root;
+	int nlevels;
+	struct xfs_btree_block *block;
+	struct xfs_buf *bp;
+	xfs_daddr_t daddr;
+	int i, nrecs;
+	int bsize = mp->m_sb.sb_blocksize;
+	int isize = mp->m_sb.sb_inodesize;
+	int inodes_per_block = bsize / isize;
+	xfs_agino_t agino;
+
+	root = be32_to_cpu(agi->agi_root);
+	nlevels = be32_to_cpu(agi->agi_level);
+	if (ctx->flags & RECOV_FLAG_VERBOSE)
+		printf("  AG %u inobt: root=%u level=%u count=%u freecount=%u\n",
+			agno, root, nlevels,
+			be32_to_cpu(agi->agi_count),
+			be32_to_cpu(agi->agi_freecount));
+	if (root == 0 || nlevels == 0)
+		return 0;
+
+	daddr = XFS_AGB_TO_DADDR(mp, agno, root);
+	bp = read_meta_buf(mp, daddr, XFS_FSS_TO_BB(mp, 1));
+	if (!bp) {
+		if (ctx->flags & RECOV_FLAG_VERBOSE)
+			fprintf(stderr, "  AG %u: failed to read inobt root\n", agno);
+		return -1;
+	}
+
+	block = bp->b_addr;
+	if (ctx->flags & RECOV_FLAG_VERBOSE)
+		printf("  AG %u inobt root: magic=0x%x level=%u numrecs=%u\n",
+			agno, be32_to_cpu(block->bb_magic),
+			be16_to_cpu(block->bb_level),
+			be16_to_cpu(block->bb_numrecs));
+
+	if (be16_to_cpu(block->bb_level) != nlevels - 1) {
+		if (ctx->flags & RECOV_FLAG_VERBOSE)
+			fprintf(stderr, "  AG %u: level mismatch: block=%u expected=%u\n",
+				agno, be16_to_cpu(block->bb_level), nlevels - 1);
+		libxfs_putbuf(bp);
+		return -1;
+	}
+
+	/* Walk the inobt recursively */
+	if (be16_to_cpu(block->bb_level) == 0) {
+		/* Leaf — process inode chunks */
+		/* Process leaf records (inode chunks) */
+		nrecs = be16_to_cpu(block->bb_numrecs);
+
+		for (i = 0; i < nrecs; i++) {
+			xfs_agino_t rec_agino;
+			int j;
+			struct xfs_inobt_rec_incore irec;
+			xfs_agblock_t chunk_agbno;
+			int nblocks;
+
+			xfs_inobt_btrec_to_irec(mp,
+				(union xfs_btree_rec *)XFS_INOBT_REC_ADDR(mp, block, i + 1),
+				&irec);
+			rec_agino = irec.ir_startino;
+			chunk_agbno = XFS_AGINO_TO_AGBNO(mp, rec_agino);
+
+			/* Guard: chunk at AG block 0 overlaps metadata 
+			 * (superblock/AGF/AGI/AGFL). Dirty inobt on 
+			 * heavily-modified FS can contain stale records 
+			 * with startino=0. Skip them. */ 
+			if (chunk_agbno == 0) 
+				continue;
+
+
+			nblocks = (XFS_INODES_PER_CHUNK * isize) / bsize;
+
+			/* Read each block in the chunk */
+			for (int blk = 0; blk < nblocks; blk++) {
+				xfs_daddr_t chunk_daddr;
+				struct xfs_dinode *dip;
+
+				chunk_daddr = XFS_AGB_TO_DADDR(mp, agno,
+					chunk_agbno + blk);
+				dip = read_inode_chunk(ctx, chunk_daddr, bsize);
+				if (!dip)
+					continue;
+
+				for (j = 0; j < inodes_per_block; j++) {
+					agino = rec_agino + blk * inodes_per_block + j;
+
+					/* Skip free inodes per inobt free mask */
+					{
+						xfs_inobt_rec_t *rp;
+						uint64_t freemask;
+						rp = XFS_INOBT_REC_ADDR(mp, block, i + 1);
+						freemask = be64_to_cpu(rp->ir_free);
+						if (freemask & (1ULL << (blk * inodes_per_block + j)))
+							continue;
+					}
+
+					ctx->stats.inodes_total++;
+
+					recover_inode_process(ctx,
+						(struct xfs_dinode *)((char *)dip + j * isize),
+						XFS_AGINO_TO_INO(mp, agno, agino),
+						agno,
+						chunk_agbno + blk,
+						j);
+				}
+
+				free(dip);
+			}
+		}
+	} else {
+		/* Internal node — read children */
+		xfs_inobt_ptr_t *pp;
+		nrecs = be16_to_cpu(block->bb_numrecs);
+
+		pp = XFS_INOBT_PTR_ADDR(mp, block, 1, nrecs);
+
+		for (i = 0; i < nrecs; i++) {
+			struct xfs_buf *child_bp;
+			xfs_agblock_t child_blk;
+
+			child_blk = be32_to_cpu(pp[i]);
+			daddr = XFS_AGB_TO_DADDR(mp, agno, child_blk);
+			child_bp = read_meta_buf(mp, daddr,
+				mp->m_bsize >> BBSHIFT);
+			if (!child_bp)
+				continue;
+
+			/* Process child leaf block */
+			{
+				struct xfs_btree_block *child_blk_ptr;
+				int child_nrecs, j;
+				child_blk_ptr = child_bp->b_addr;
+				if (be16_to_cpu(child_blk_ptr->bb_level) == 0) {
+					child_nrecs = be16_to_cpu(
+						child_blk_ptr->bb_numrecs);
+					for (j = 0; j < child_nrecs; j++) {
+						struct xfs_inobt_rec_incore irec;
+						xfs_agblock_t chunk_agbno;
+						int nblocks;
+
+						xfs_inobt_btrec_to_irec(mp,
+							(union xfs_btree_rec *)XFS_INOBT_REC_ADDR(mp, child_blk_ptr, j + 1),
+							&irec);
+
+						chunk_agbno = XFS_AGINO_TO_AGBNO(
+							mp, irec.ir_startino);
+
+				/* Guard: skip chunks at AG block 0 (metadata area) */
+				if (chunk_agbno == 0)
+					continue;
+
+						nblocks = (XFS_INODES_PER_CHUNK * isize) / bsize;
+
+						for (int blk = 0; blk < nblocks; blk++) {
+							struct xfs_dinode *dip;
+							xfs_daddr_t chunk_daddr;
+							int k;
+
+							chunk_daddr = XFS_AGB_TO_DADDR(mp, agno,
+								chunk_agbno + blk);
+							dip = read_inode_chunk(ctx, chunk_daddr, bsize);
+							if (!dip)
+								continue;
+
+							for (k = 0; k < inodes_per_block; k++) {
+								if (irec.ir_free & (1ULL << (blk * inodes_per_block + k)))
+									continue;
+								ctx->stats.inodes_total++;
+								recover_inode_process(ctx,
+									(struct xfs_dinode *)((char *)dip + k * isize),
+									XFS_AGINO_TO_INO(mp, agno,
+										irec.ir_startino + blk * inodes_per_block + k),
+									agno,
+									chunk_agbno + blk, k);
+							}
+							free(dip);
+						}
+					}
+				}
+			}
+			libxfs_putbuf(child_bp);
+		}
+	}
+
+	libxfs_putbuf(bp);
+	return 0;
+}
+
+static int
+pass2_inode_btree(recovery_context_t *ctx)
+{
+	struct xfs_mount *mp = ctx->mp;
+	xfs_agnumber_t agno, agcount;
+	int ret;
+
+	agcount = mp->m_sb.sb_agcount;
+	if (ctx->flags & RECOV_FLAG_VERBOSE)
+		printf("Pass 2: walking inode btrees (C1)\n");
+
+	for (agno = 0; agno < agcount; agno++) {
+		struct xfs_buf *agi_bp;
+		struct xfs_agi *agi;
+		xfs_daddr_t daddr;
+
+		daddr = XFS_AG_DADDR(mp, agno, XFS_AGI_DADDR(mp));
+		agi_bp = read_meta_buf(mp, daddr, XFS_FSS_TO_BB(mp, 1));
+		if (!agi_bp)
+			continue;
+
+		agi = XFS_BUF_TO_AGI(agi_bp);
+		ret = scan_ag_inodes(ctx, agno, agi);
+		libxfs_putbuf(agi_bp);
+
+		if (ret && (ctx->flags & RECOV_FLAG_VERBOSE))
+			fprintf(stderr, "Pass 2: error scanning AG %u\n", agno);
+	}
+
+	return 0;
+}
+
+/* ─── Pass 3: Free space scan (magic dispatch) ─── */
+
+/*
+ * Process a single free block — check magic and dispatch.
+ * Called for every block in every free extent.
+ */
+static void
+process_free_block(recovery_context_t *ctx, void *buf,
+		    xfs_agnumber_t agno, xfs_agblock_t agbno)
+{
+	uint32_t magic;
+	uint16_t magic8;
+
+	magic = be32_to_cpu(*(uint32_t *)buf);
+
+	/* Xattr leaf blocks have magic at offset 8 (da3_blkinfo) */
+	magic8 = be16_to_cpu(*(uint16_t *)((char *)buf + 8));
+
+	switch (magic) {
+	case XFS_BMAP_CRC_MAGIC:
+	case XFS_BMAP_MAGIC:
+		recover_bmbt_process(ctx,
+			(struct xfs_btree_block *)buf, agno, agbno);
+		break;
+	case XFS_DIR2_DATA_MAGIC:
+	case XFS_DIR3_DATA_MAGIC:
+	case XFS_DIR2_BLOCK_MAGIC:
+	case XFS_DIR3_BLOCK_MAGIC:
+		recover_dir_process(ctx, buf, agno, agbno);
+		break;
+	case XFS_SYMLINK_MAGIC:
+		recover_symlink_process(ctx, buf, agno, agbno);
+		break;
+	case XFS_ATTR3_RMT_MAGIC:
+		recover_attr_remote_process(ctx, buf, agno, agbno);
+		break;
+	default:
+		/* Xattr leaf magic is at offset 8, not 0 */
+		if (magic8 == XFS_ATTR3_LEAF_MAGIC ||
+		    magic8 == XFS_ATTR_LEAF_MAGIC)
+			recover_attr_leaf_process(ctx, buf, agno, agbno);
+		else
+			recover_carve_check(ctx, buf, agno, agbno);
+		break;
+	}
+}
+
+/*
+ * Walk the BNO (block number) free-space B+tree for a single AG.
+ * Iterates every free block and calls process_free_block for each.
+ */
+static int
+walk_bno_tree(recovery_context_t *ctx, xfs_agnumber_t agno,
+	       xfs_agblock_t root, int nlevels)
+{
+	struct xfs_mount *mp = ctx->mp;
+	struct xfs_btree_block *block;
+	struct xfs_buf *bp;
+	xfs_daddr_t daddr;
+	int i, nrecs;
+	int bsize = mp->m_sb.sb_blocksize;
+	void *buf;
+	uint64_t block_count = 0, skip_count = 0;
+
+	if (root == 0 || nlevels == 0)
+		return 0;
+
+	daddr = XFS_AGB_TO_DADDR(mp, agno, root);
+	bp = read_meta_buf(mp, daddr, XFS_FSS_TO_BB(mp, 1));
+	if (!bp)
+		return -1;
+
+	block = bp->b_addr;
+
+	if (be16_to_cpu(block->bb_level) == 0) {
+		/* Leaf — process free extent records */
+		nrecs = be16_to_cpu(block->bb_numrecs);
+
+		for (i = 0; i < nrecs; i++) {
+			xfs_alloc_rec_t *rec;
+			xfs_agblock_t start, len;
+			xfs_agblock_t blk;
+
+			rec = XFS_ALLOC_REC_ADDR(mp, block, i + 1);
+			start = be32_to_cpu(rec->ar_startblock);
+			len = be32_to_cpu(rec->ar_blockcount);
+
+			/* Read each free block and dispatch by magic */
+			for (blk = start; blk < start + len; blk++) {
+				xfs_daddr_t blk_daddr;
+
+				blk_daddr = XFS_AGB_TO_DADDR(mp, agno, blk);
+				buf = read_inode_chunk(ctx, blk_daddr, bsize);
+				if (!buf) {
+					skip_count++;
+					continue;
+				}
+
+				block_count++;
+				process_free_block(ctx, buf, agno, blk);
+				free(buf);
+
+				/* Progress every 10000 blocks */
+				if ((block_count % 10000) == 0 &&
+				    (ctx->flags & RECOV_FLAG_VERBOSE))
+					printf("  P3: scanned %llu free blocks (AG %u)\n",
+						(unsigned long long)block_count, agno);
+			}
+		}
+	} else {
+		/* Internal node — recurse into children */
+		xfs_alloc_ptr_t *pp;
+		nrecs = be16_to_cpu(block->bb_numrecs);
+
+		pp = XFS_ALLOC_PTR_ADDR(mp, block, 1, nrecs);
+
+		for (i = 0; i < nrecs; i++) {
+			xfs_agblock_t child_blk;
+
+			child_blk = be32_to_cpu(pp[i]);
+			walk_bno_tree(ctx, agno, child_blk, nlevels - 1);
+		}
+	}
+
+	libxfs_putbuf(bp);
+
+	if (ctx->flags & RECOV_FLAG_VERBOSE)
+		printf("  P3: AG %u complete — %llu blocks scanned, %llu skipped\n",
+			agno, (unsigned long long)block_count,
+			(unsigned long long)skip_count);
+
+	return 0;
+}
+
+static int
+pass3_free_space(recovery_context_t *ctx)
+{
+	struct xfs_mount *mp = ctx->mp;
+	xfs_agnumber_t agno, agcount;
+	agcount = mp->m_sb.sb_agcount;
+	if (ctx->flags & RECOV_FLAG_VERBOSE)
+		printf("Pass 3: scanning free space (C2+ magic dispatch)\n");
+
+	for (agno = 0; agno < agcount; agno++) {
+		xfs_agblock_t root;
+		int nlevels;
+
+		root = ctx->ag_info[agno].bno_root;
+		nlevels = ctx->ag_info[agno].bno_levels;
+
+		if (root == 0 || nlevels == 0)
+			continue;
+
+		if (ctx->flags & RECOV_FLAG_VERBOSE)
+			printf("  AG %u BNO: root=%u levels=%d\n",
+				agno, root, nlevels);
+
+		walk_bno_tree(ctx, agno, root, nlevels);
+	}
+
+	return 0;
+}
+

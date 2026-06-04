@@ -123,7 +123,7 @@ LIBTOOLIZE_INSTALL = `$(LIBTOOLIZE_BIN) -n -i >/dev/null 2>/dev/null && echo -i`
 configure: configure.ac
 	$(LIBTOOLIZE_BIN) -c $(LIBTOOLIZE_INSTALL) -f
 	cp include/install-sh .
-	aclocal -I m4
+	aclocal -I m4 -I /usr/share/aclocal
 	autoconf
 
 include/builddefs: configure

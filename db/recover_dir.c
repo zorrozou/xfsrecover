@@ -1,0 +1,138 @@
+/*
+ * C3: Orphan directory block recovery
+ *
+ * Directory blocks found in free space belong to deleted directories.
+ * We extract directory entries (inode + filename) for correlation
+ * with recovered inodes from C1/C2.
+ */
+#include "libxfs.h"
+#include "recover.h"
+#include <stdlib.h>
+#include <string.h>
+#include <stddef.h>
+
+/* Round up to alignment (must be power of 2) */
+static inline int
+dir_round_up(int x, int align)
+{
+	return (x + align - 1) & ~(align - 1);
+}
+
+/* Compute directory data entry size for V4 (no filetype) */
+static int
+dir2_data_entsize(int namelen)
+{
+	return dir_round_up(offsetof(struct xfs_dir2_data_entry, name[0]) +
+			namelen + sizeof(xfs_dir2_data_off_t),
+			XFS_DIR2_DATA_ALIGN);
+}
+
+/* Compute directory data entry size for V5 (with filetype byte) */
+static int
+dir3_data_entsize(int namelen)
+{
+	return dir_round_up(offsetof(struct xfs_dir2_data_entry, name[0]) +
+			namelen + sizeof(xfs_dir2_data_off_t) + sizeof(uint8_t),
+			XFS_DIR2_DATA_ALIGN);
+}
+
+/* Store a name mapping for later correlation */
+static int
+dir_add_name(recovery_context_t *ctx, xfs_ino_t ino, char *name, int namelen)
+{
+	if (ctx->dir_entry_count >= ctx->dir_entry_cap) {
+		int newcap = ctx->dir_entry_cap ? ctx->dir_entry_cap * 2 : 256;
+		void *p = realloc(ctx->dir_entries,
+				  newcap * sizeof(*ctx->dir_entries));
+		if (!p)
+			return -1;
+		ctx->dir_entries = p;
+		ctx->dir_entry_cap = newcap;
+	}
+
+	ctx->dir_entries[ctx->dir_entry_count].ino = ino;
+	ctx->dir_entries[ctx->dir_entry_count].name = malloc(namelen + 1);
+	if (!ctx->dir_entries[ctx->dir_entry_count].name)
+		return -1;
+	memcpy(ctx->dir_entries[ctx->dir_entry_count].name, name, namelen);
+	ctx->dir_entries[ctx->dir_entry_count].name[namelen] = '\0';
+	ctx->dir_entry_count++;
+
+	return 0;
+}
+
+/* Process a directory data or block block */
+int
+recover_dir_process(recovery_context_t *ctx, void *buf,
+		     xfs_agnumber_t agno, xfs_agblock_t agbno)
+{
+	struct xfs_mount *mp = ctx->mp;
+	uint32_t magic = be32_to_cpu(*(uint32_t *)buf);
+	int v5, hdr_size, offset, end;
+	int count = 0;
+
+	switch (magic) {
+	case XFS_DIR3_DATA_MAGIC:
+	case XFS_DIR3_BLOCK_MAGIC:
+		v5 = 1;
+		hdr_size = sizeof(struct xfs_dir3_data_hdr);
+		break;
+	case XFS_DIR2_DATA_MAGIC:
+	case XFS_DIR2_BLOCK_MAGIC:
+		v5 = 0;
+		hdr_size = sizeof(xfs_dir2_data_hdr_t);
+		break;
+	default:
+		return 0;
+	}
+
+	end = mp->m_sb.sb_blocksize;
+	offset = hdr_size;
+
+	while (offset < end - 8) {
+		xfs_dir2_data_entry_t *entry;
+		xfs_dir2_data_unused_t *freeent;
+		int entsize;
+
+		/* Check for free/unused entry */
+		if (be16_to_cpu(*(uint16_t *)((char *)buf + offset)) == 0xffff) {
+			freeent = (xfs_dir2_data_unused_t *)((char *)buf + offset);
+			offset += be16_to_cpu(freeent->length);
+			continue;
+		}
+
+		entry = (xfs_dir2_data_entry_t *)((char *)buf + offset);
+
+		/* Sanity check namelen */
+		if (entry->namelen == 0 || entry->namelen > 255)
+			break;
+
+		entsize = v5
+			? dir3_data_entsize(entry->namelen)
+			: dir2_data_entsize(entry->namelen);
+
+		if (offset + entsize > end)
+			break;
+
+		/* Skip . and .. */
+		if (entry->name[0] != '.' ||
+		    (entry->namelen > 1 && entry->name[1] != '.')) {
+			xfs_ino_t ino = be64_to_cpu(entry->inumber);
+			if (ino > 0) {
+				dir_add_name(ctx, ino,
+					     (char *)entry->name,
+					     entry->namelen);
+				count++;
+			}
+		}
+
+		offset += entsize;
+	}
+
+	ctx->stats.chan[CHAN_C3]++;
+	if (ctx->flags & RECOV_FLAG_VERBOSE && count > 0)
+		printf("  C3: dir block ag=%u agbno=%u entries=%d\n",
+			agno, agbno, count);
+
+	return 0;
+}

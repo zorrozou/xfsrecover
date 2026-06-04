@@ -1,0 +1,368 @@
+/*
+ * Output module — unified manifest for all channels
+ *
+ * Creates RECOVER/ directory with:
+ *   RECOVER/files/       — recovered data files (C1, C2, C6)
+ *   RECOVER/symlinks/    — recovered symlink targets (C7)
+ *   RECOVER/xattr/       — recovered xattr entries (C7)
+ *   RECOVER/manifest.json — recovery manifest (all channels)
+ *
+ * Each channel registers recovered files via manifest_add_file().
+ * C3 directory names are resolved to C1 inodes at output time.
+ */
+#include "libxfs.h"
+#include "recover.h"
+#include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <errno.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+
+static char  *output_files_dir = NULL;
+static FILE  *manifest_fp = NULL;
+
+/* ─── Manifest entry registration (called by all channels) ─── */
+
+int
+manifest_add_file(recovery_context_t *ctx, int type,
+		   xfs_ino_t ino, const char *name,
+		   const char *path, uint64_t size)
+{
+	recovered_file_t *rf;
+
+	rf = calloc(1, sizeof(*rf));
+	if (!rf)
+		return -1;
+
+	rf->type = type;
+	rf->ino  = ino;
+	rf->name = name ? strdup(name) : strdup("unknown");
+	rf->path = path ? strdup(path) : strdup("unknown");
+	rf->size = size;
+	rf->next = NULL;
+
+	/* Append to tail */
+	if (!ctx->file_list) {
+		ctx->file_list = rf;
+	} else {
+		recovered_file_t *p = ctx->file_list;
+		while (p->next)
+			p = p->next;
+		p->next = rf;
+	}
+	ctx->file_count++;
+
+	return 0;
+}
+
+/* ─── C3 directory entry lookup ─── */
+
+const char *
+dir_lookup_name(recovery_context_t *ctx, xfs_ino_t ino)
+{
+	for (int i = 0; i < ctx->dir_entry_count; i++) {
+		if (ctx->dir_entries[i].ino == ino)
+			return ctx->dir_entries[i].name;
+	}
+	return NULL;
+}
+
+/* ─── Output initialization ─── */
+
+int
+recover_output_init(recovery_context_t *ctx)
+{
+	char path[4096];
+	int ret;
+
+	if (!ctx->output_dir) {
+		ctx->output_dir = "RECOVER";
+	}
+
+	/* Create output directory structure */
+	snprintf(path, sizeof(path), "%s/files", ctx->output_dir);
+	ret = mkdir(ctx->output_dir, 0755);
+	if (ret < 0 && errno != EEXIST) {
+		perror("mkdir output_dir");
+		return -1;
+	}
+
+	ret = mkdir(path, 0755);
+	if (ret < 0 && errno != EEXIST) {
+		perror("mkdir files dir");
+		return -1;
+	}
+
+	output_files_dir = strdup(path);
+
+	/* Create symlinks output directory */
+	snprintf(path, sizeof(path), "%s/symlinks", ctx->output_dir);
+	ret = mkdir(path, 0755);
+	if (ret < 0 && errno != EEXIST) {
+		perror("mkdir symlinks dir");
+		return -1;
+	}
+
+	/* Create xattr output directory */
+	snprintf(path, sizeof(path), "%s/xattr", ctx->output_dir);
+	ret = mkdir(path, 0755);
+	if (ret < 0 && errno != EEXIST) {
+		perror("mkdir xattr dir");
+		return -1;
+	}
+
+	/* Open manifest for writing */
+	snprintf(path, sizeof(path), "%s/manifest.json", ctx->output_dir);
+	manifest_fp = fopen(path, "w");
+	if (!manifest_fp) {
+		perror("fopen manifest");
+		return -1;
+	}
+
+	fprintf(manifest_fp, "{\n");
+	fprintf(manifest_fp, "  \"tool\": \"xfsrecover\",\n");
+	fprintf(manifest_fp, "  \"version\": 3,\n");
+	fprintf(manifest_fp, "  \"entries\": [\n");
+
+	return 0;
+}
+
+/* ─── Write a single recovered inode (C1) ─── */
+
+static const char *
+type_name(int type)
+{
+	switch (type) {
+	case RECOV_TYPE_C1: return "C1";
+	case RECOV_TYPE_C2: return "C2";
+	case RECOV_TYPE_C6: return "C6";
+	case RECOV_TYPE_C7: return "C7";
+	default:            return "??";
+	}
+}
+
+int
+recover_output_inode(recovery_context_t *ctx, recovered_inode_t *ri)
+{
+	char outpath[4096];
+	char *buf;
+	int bsize = ctx->mp->m_sb.sb_blocksize;
+
+	if (!ri || ri->n_extents == 0)
+		return 0;
+
+	/* Build output filename */
+	snprintf(outpath, sizeof(outpath), "%s/%lu_%s.recovered",
+		output_files_dir,
+		(unsigned long)ri->ino,
+		del_tier_name(ri->del_tier));
+
+	if (ri->fmt == XFS_DINODE_FMT_LOCAL) {
+		/* Write inline data directly */
+		int fd;
+
+		fd = open(outpath, O_CREAT | O_WRONLY | O_TRUNC | O_LARGEFILE, 0644);
+		if (fd < 0) {
+			perror("open local output");
+			return -1;
+		}
+		if (ri->local_data && ri->local_len > 0)
+			write(fd, ri->local_data, ri->local_len);
+		close(fd);
+	} else if (ri->n_extents > 0) {
+		/* Copy data blocks from device */
+		buf = malloc(bsize);
+		if (!buf)
+			return -1;
+
+		int outfd = open(outpath,
+			O_CREAT | O_WRONLY | O_TRUNC | O_LARGEFILE, 0644);
+		if (outfd < 0) {
+			perror("open output");
+			free(buf);
+			return -1;
+		}
+
+		for (int i = 0; i < ri->n_extents; i++) {
+			recovered_extent_t *ex = &ri->extents[i];
+			off_t foff = (off_t)ex->startoff * bsize;
+
+			if (lseek(outfd, foff, SEEK_SET) < 0)
+				continue;
+
+			for (uint64_t blk = 0; blk < ex->blockcount; blk++) {
+				uint64_t dev_blk = ex->startblock + blk;
+				ssize_t nread;
+
+				if (lseek(ctx->device_fd,
+					(off_t)dev_blk * bsize, SEEK_SET) < 0)
+					break;
+
+				nread = read(ctx->device_fd, buf, bsize);
+				if (nread != bsize)
+					break;
+
+				ssize_t remaining = bsize;
+				ssize_t written = 0;
+				while (remaining > 0) {
+					ssize_t nw = write(outfd,
+						buf + written, remaining);
+					if (nw < 0)
+						break;
+					written += nw;
+					remaining -= nw;
+				}
+			}
+		}
+
+		close(outfd);
+		free(buf);
+
+		/* Update block/byte stats */
+		for (int i = 0; i < ri->n_extents; i++) {
+			ctx->stats.blocks_recovered += ri->extents[i].blockcount;
+			ctx->stats.bytes_recovered +=
+				(uint64_t)ri->extents[i].blockcount * bsize;
+		}
+	}
+
+	/* Resolve C3 directory name */
+	const char *dname = dir_lookup_name(ctx, ri->ino);
+	char display_name[256];
+	if (dname)
+		snprintf(display_name, sizeof(display_name), "%s", dname);
+	else
+		snprintf(display_name, sizeof(display_name), "ino_%lu",
+			(unsigned long)ri->ino);
+
+	/* Register in unified manifest */
+	char relpath[512];
+	snprintf(relpath, sizeof(relpath), "files/%lu_%s.recovered",
+		(unsigned long)ri->ino, del_tier_name(ri->del_tier));
+	manifest_add_file(ctx, RECOV_TYPE_C1, ri->ino, display_name, relpath,
+		ri->di_size);
+
+	ctx->stats.chan[CHAN_C1]++;
+	ctx->stats.inodes_recovered++;
+
+	return 0;
+}
+
+/* ─── Finalize ─── */
+
+int
+recover_output_finish(recovery_context_t *ctx)
+{
+	recovered_file_t *rf;
+	int first = 1;
+
+	if (!manifest_fp)
+		return 0;
+
+	/* Write all entries from file_list */
+	for (rf = ctx->file_list; rf; rf = rf->next) {
+		if (!first)
+			fprintf(manifest_fp, ",\n");
+		first = 0;
+
+		fprintf(manifest_fp, "    {\"type\": \"%s\", ",
+			type_name(rf->type));
+		if (rf->ino)
+			fprintf(manifest_fp, "\"ino\": %lu, ",
+				(unsigned long)rf->ino);
+		fprintf(manifest_fp, "\"name\": \"%s\", ", rf->name);
+		fprintf(manifest_fp, "\"size\": %lu, ",
+			(unsigned long)rf->size);
+		fprintf(manifest_fp, "\"file\": \"%s\"}", rf->path);
+	}
+
+	fprintf(manifest_fp, "\n  ],\n");
+
+	/* Statistics */
+	fprintf(manifest_fp, "  \"stats\": {\n");
+	fprintf(manifest_fp, "    \"inodes_total\": %lu,\n",
+		(unsigned long)ctx->stats.inodes_total);
+	fprintf(manifest_fp, "    \"inodes_deleted\": %lu,\n",
+		(unsigned long)ctx->stats.inodes_deleted);
+	fprintf(manifest_fp, "    \"inodes_high_conf\": %lu,\n",
+		(unsigned long)ctx->stats.inodes_high_conf);
+	fprintf(manifest_fp, "    \"inodes_recovered\": %lu,\n",
+		(unsigned long)ctx->stats.inodes_recovered);
+	fprintf(manifest_fp, "    \"extents_recovered\": %lu,\n",
+		(unsigned long)ctx->stats.extents_recovered);
+	fprintf(manifest_fp, "    \"blocks_recovered\": %lu,\n",
+		(unsigned long)ctx->stats.blocks_recovered);
+	fprintf(manifest_fp, "    \"bytes_recovered\": %lu,\n",
+		(unsigned long)ctx->stats.bytes_recovered);
+	fprintf(manifest_fp, "    \"channels\": {\n");
+	fprintf(manifest_fp, "      \"C1_inode\": %lu,\n",
+		(unsigned long)ctx->stats.chan[CHAN_C1]);
+	fprintf(manifest_fp, "      \"C2_bmbt\": %lu,\n",
+		(unsigned long)ctx->stats.chan[CHAN_C2]);
+	fprintf(manifest_fp, "      \"C3_dir\": %lu,\n",
+		(unsigned long)ctx->stats.chan[CHAN_C3]);
+	fprintf(manifest_fp, "      \"C4_journal\": %lu,\n",
+		(unsigned long)ctx->stats.chan[CHAN_C4]);
+	fprintf(manifest_fp, "      \"C5_rmap\": %lu,\n",
+		(unsigned long)ctx->stats.chan[CHAN_C5]);
+	fprintf(manifest_fp, "      \"C6_carve\": %lu,\n",
+		(unsigned long)ctx->stats.chan[CHAN_C6]);
+	fprintf(manifest_fp, "      \"C7_attr\": %lu\n",
+		(unsigned long)ctx->stats.chan[CHAN_C7]);
+	fprintf(manifest_fp, "    }\n");
+	fprintf(manifest_fp, "  }\n");
+
+	fprintf(manifest_fp, "}\n");
+	fclose(manifest_fp);
+	manifest_fp = NULL;
+
+	printf("\nRecovery complete:\n");
+	printf("  Inodes scanned:    %lu\n",
+		(unsigned long)ctx->stats.inodes_total);
+	printf("  Inodes deleted:    %lu\n",
+		(unsigned long)ctx->stats.inodes_deleted);
+	printf("  High-confidence:   %lu\n",
+		(unsigned long)ctx->stats.inodes_high_conf);
+	printf("  Files recovered:   %lu\n",
+		(unsigned long)ctx->stats.inodes_recovered);
+	printf("  Extents recovered: %lu\n",
+		(unsigned long)ctx->stats.extents_recovered);
+	printf("  Blocks recovered:  %lu\n",
+		(unsigned long)ctx->stats.blocks_recovered);
+	printf("  Bytes recovered:   %lu\n",
+		(unsigned long)ctx->stats.bytes_recovered);
+	printf("  ── by channel ──\n");
+	printf("  C1 (inode):    %lu\n",
+		(unsigned long)ctx->stats.chan[CHAN_C1]);
+	printf("  C2 (bmbt):     %lu\n",
+		(unsigned long)ctx->stats.chan[CHAN_C2]);
+	printf("  C3 (dir):      %lu\n",
+		(unsigned long)ctx->stats.chan[CHAN_C3]);
+	printf("  C4 (journal):  %lu\n",
+		(unsigned long)ctx->stats.chan[CHAN_C4]);
+	printf("  C5 (rmap):     %lu\n",
+		(unsigned long)ctx->stats.chan[CHAN_C5]);
+	printf("  C6 (carve):    %lu\n",
+		(unsigned long)ctx->stats.chan[CHAN_C6]);
+	printf("  C7 (attr):     %lu\n",
+		(unsigned long)ctx->stats.chan[CHAN_C7]);
+
+	/* Free file list */
+	recovered_file_t *next;
+	for (rf = ctx->file_list; rf; rf = next) {
+		next = rf->next;
+		free(rf->name);
+		free(rf->path);
+		free(rf);
+	}
+	ctx->file_list = NULL;
+	ctx->file_count = 0;
+
+	free(output_files_dir);
+	output_files_dir = NULL;
+
+	return 0;
+}

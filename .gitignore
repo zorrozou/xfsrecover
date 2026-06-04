@@ -56,6 +56,7 @@ cscope.*
 # binaries
 /copy/xfs_copy
 /db/xfs_db
+/db/xfsrecover
 /estimate/xfs_estimate
 /fsr/xfs_fsr
 /growfs/xfs_growfs
@@ -74,6 +75,15 @@ cscope.*
 /scrub/xfs_scrub_all.cron
 /scrub/xfs_scrub_all.service
 /scrub/xfs_scrub_fail@.service
+
+# backup and temp files
+*.bak
+*.corr
+*.swp
+
+# test output directories
+RECOVER/
+/mnt/
 
 # generated crc files
 /libfrog/crc32selftest

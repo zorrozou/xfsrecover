@@ -218,6 +218,10 @@ recover_output_inode(recovery_context_t *ctx, recovered_inode_t *ri)
 			}
 		}
 
+		/* Truncate to actual file size (extent blocks may be larger) */
+		if (ri->di_size < (uint64_t)ri->n_extents * bsize)
+			ftruncate(outfd, (off_t)ri->di_size);
+
 		close(outfd);
 		free(buf);
 

@@ -163,6 +163,164 @@ RECOVER/
 
 ---
 
+## 文件长度分级测试计划
+
+### 测试矩阵总览
+
+| 测试集 | 通道 | 文件规模 | 分片验证 | 数据完整性 | 设备 |
+|--------|------|----------|----------|------------|------|
+| T1 | C1 | 4KB ~ 32KB | LOCAL format | sha256 | vdb1 |
+| T2 | C1 | 1MB ~ 100MB | extent format (1~n 分片) | sha256 | vdb1 |
+| T3 | C1 | 500MB ~ 2GB | BMBT format (多分片) | sha256 | vdb1 |
+| T4 | C1 | 5GB ~ 8GB | BMBT format (大量分片) | sha256 | vdb1 |
+| T5 | C1 | 20GB ~ 50GB | 重度碎片化 | sha256 | vdb2 |
+| T6 | C2 | 合成 BMBT block | leaf/internal node | extent 记录验证 | vdb1 |
+| T7 | C3 | 10 ~ 500 entries | 单块→多块→node | entry 数量+名称 | vdb1 |
+| T8 | C6 | 1~n blocks | 跨块文件头部 | 签名+内容 | vdb1 |
+| T9 | C7 | symlink 短/长路径 | xattr local/remote | 路径+值 | vdb1 |
+
+### T1: C1 小文件（LOCAL format, < 4KB）
+
+**XFS 小文件数据内嵌在 inode 里（LOCAL format），不分配数据块。**
+
+| 子用例 | 文件大小 | 验证点 |
+|--------|----------|--------|
+| T1.1 | 100B | LOCAL format, 内嵌数据完整恢复 |
+| T1.2 | 1KB | 同上 |
+| T1.3 | 3KB | 接近 inode 内嵌上限 |
+
+**构造方法**：
+```
+mkdir -p testdir
+echo "small content 1" > testdir/f1.txt              # ~100B
+dd if=/dev/urandom of=testdir/f2.bin bs=1K count=1   # 1KB
+dd if=/dev/urandom of=testdir/f3.bin bs=3K count=1   # 3KB
+sync; sha256sum testdir/* > /tmp/orig_hashes.txt
+rm -rf testdir/*; sync
+umount && run recovery
+sha256sum -c /tmp/orig_hashes.txt  # 对比
+```
+
+### T2: C1 中文件（extent format, 1MB ~ 100MB）
+
+**文件数据占用独立数据块，inode 的 extent 表直接记录块位置。**
+
+| 子用例 | 文件大小 | 块数(4K) | 验证点 |
+|--------|----------|----------|--------|
+| T2.1 | 1MB | 256 | 单 extent 恢复 |
+| T2.2 | 10MB | 2560 | 单 extent 恢复 |
+| T2.3 | 100MB | 25600 | 可能多 extent，验证块数 |
+| T2.4 | 50MB (碎片化) | 12800 | 多 extent → 每个分片数据正确 |
+
+**碎片化构造方法**（T2.4）：
+```
+# Phase 1: 填盘制造碎片
+for i in $(seq 1 200); do
+    dd if=/dev/urandom of=filler_$i bs=1M count=10
+done
+# Phase 2: 间隔删除制造空洞
+for i in $(seq 1 2 200); do rm filler_$i; done
+sync
+# Phase 3: 创建目标文件（会分散到空洞里）
+dd if=/dev/urandom of=target.bin bs=1M count=50
+xfs_bmap -vp target.bin  # 记录 extent 数量和分布
+sha256sum target.bin > /tmp/orig_hash
+rm target.bin; sync
+umount && run recovery
+# 验证: extent 数 = 原始 extent 数, sha256 一致
+```
+
+### T3: C1 大文件（BMBT format, 500MB ~ 2GB）
+
+**extent 数量超过 inode 内嵌容量时，extent 表溢出到独立的 BMBT 块。**
+
+| 子用例 | 文件大小 | 预期特征 | 验证点 |
+|--------|----------|----------|--------|
+| T3.1 | 500MB | BMBT leaf node | extent 遍历正确 |
+| T3.2 | 1GB | BMBT multi-level | 多层 B+tree 遍历 |
+| T3.3 | 2GB | BMBT multi-level | 所有 extent 恢复 |
+
+### T4: C1 超大文件（5GB ~ 8GB, vdb1 极限）
+
+| 子用例 | 文件大小 | 碎片化 | 验证点 |
+|--------|----------|--------|--------|
+| T4.1 | 5GB | 低碎片（顺序分配） | 全文件 sha256 |
+| T4.2 | 7GB | 高碎片（提前填盘+间隔删） | 每个 extent 块数+偏移正确 |
+
+### T5: C1 超大 + 重度碎片（vdb2, 20GB ~ 50GB）
+
+```
+设备: vdb2 (100G)
+填盘至 80% → 随机删除 40% 文件 → 创建 20~50G 目标文件
+→ 产生大量分散 extent（预计 1000+ 个）
+→ 删除后恢复 → 验证 extent 数量一致 + sha256 一致
+```
+
+### T6: C2 BMBT 孤儿块
+
+**构造合成的 BMBT leaf 块，extent 记录指向已知数据块。**
+
+| 子用例 | BMBT 类型 | 验证点 |
+|--------|-----------|--------|
+| T6.1 | leaf, 1 extent | 提取 1 条 extent 记录 |
+| T6.2 | leaf, 10 extents | 提取 10 条记录 |
+| T6.3 | internal node → 2 leaf children | 递归遍历 |
+
+合成方法类似 C6/C7 测试——Python 构造 block → dd 注入到 AG 1 高 agbno。
+
+### T7: C3 目录块
+
+| 子用例 | 文件数 | 格式 | 验证点 |
+|--------|--------|------|--------|
+| T7.1 | 10 | 短名（sf format） | LOCAL inode dir |
+| T7.2 | 50 | 单块（BLOCK format） | XFS_DIR3_BLOCK_MAGIC, 50 entries |
+| T7.3 | 200 | 多块（LEAF format） | XFS_DIR3_DATA_MAGIC, 200 entries |
+| T7.4 | 1000 | Node（B+tree） | XFS_DA3_NODE_MAGIC, directory B+tree |
+
+### T8: C6 文件雕刻
+
+| 子用例 | 签名类型 | 块数 | 验证点 |
+|--------|----------|------|--------|
+| T8.1 | PDF | 1 block | 已通过（tc67） |
+| T8.2 | PNG | 1 block | 已通过（tc67） |
+| T8.3 | GZIP | 1 block | 0x1f 0x8b 签名 |
+| T8.4 | ELF | 1 block | 0x7f ELF 签名 |
+
+### T9: C7 扩展属性
+
+| 子用例 | 类型 | 验证点 |
+|--------|------|--------|
+| T9.1 | symlink 短路径 (< 156B) | 内嵌 inode（LOCAL） |
+| T9.2 | symlink 长路径 (> 156B) | remote block（已通过 tc67） |
+| T9.3 | xattr 小值 (< block) | local entry（已通过 tc67） |
+| T9.4 | xattr 大值 (> block) | remote value block（已通过 tc67） |
+| T9.5 | xattr leaf + remote 关联 | 叶块 entry 引用 remote value block |
+
+---
+
+### 验证标准（所有测试通用）
+
+| 验证项 | 方法 |
+|--------|------|
+| 文件大小 | `stat -c %s` 与原始一致 |
+| 文件内容 | `sha256sum` 与原始一致 |
+| extent 数量 | 恢复的 extent 数 = `xfs_bmap -vp` 记录数 |
+| 文件名关联 | manifest.json 中的 name 与原始文件名一致 |
+| 跨通道无重复 | 同一 inode 不被 C1/C2/C6 重复输出 |
+
+### 实现顺序
+
+```
+Phase A: T1+T2 (C1 小/中文件)     ← 先验证核心恢复能力
+Phase B: T7+T9 (C3 目录 + C7 attr) ← 补充已有测试
+Phase C: T3+T4 (C1 大/超大文件)    ← 验证 BMBT 遍历
+Phase D: T6 (C2 BMBT orphan)       ← 补齐 C2
+Phase E: T5 (vdb2 重度碎片)       ← 压力验证
+Phase F: T8 (C6 更多签名)          ← 扩展雕刻能力
+```
+
+---
+
 ## 测试方法论
 
 ### 确定性块注入

@@ -1,0 +1,294 @@
+[17:31:55] ========== TC3: C1 large file recovery (500MB, 1GB, 2GB) ==========
+[17:31:56] === Phase 1: Creating large test files ===
+[17:31:57] Creating 500MB file...
+[17:32:00] Creating 1GB file...
+[17:32:06] Creating 2GB file...
+[17:32:18]   f_1g.bin  ino=132  size=1073741824  extents=3  fmt=EXTENTS
+[17:32:19]   f_2g.bin  ino=133  size=2147483648  extents=5  fmt=EXTENTS
+[17:32:20]   f_500m.bin  ino=131  size=524288000  extents=2  fmt=EXTENTS
+[17:32:20] 
+[17:32:20] === Phase 2: Unmount + mark inodes deleted ===
+[17:32:20] Marking ino=132 (f_1g.bin) as deleted...
+core.nlinkv2 = 0
+[17:32:20] Marking ino=133 (f_2g.bin) as deleted...
+core.nlinkv2 = 0
+[17:32:20] Marking ino=131 (f_500m.bin) as deleted...
+core.nlinkv2 = 0
+[17:32:20] Verifying inode state:
+[17:32:20]   ino=132: nlink=2
+0 nextents=2
+[17:32:20]   ino=133: nlink=2
+0 nextents=4
+[17:32:20]   ino=131: nlink=2
+0 nextents=1
+[17:32:20] 
+[17:32:20] === Phase 3: Running recovery ===
+agcount: 4
+agblocks: 655360
+isize: 512
+bsize: 4096
+rootinode: 128
+inopblock: 8
+sb_icount: 64
+Pass 1: scanning 4 AG headers
+  AG 0: bno_root=1 cnt_root=2
+  AG 1: bno_root=1 cnt_root=2
+  AG 2: bno_root=1 cnt_root=2
+  AG 3: bno_root=1 cnt_root=2
+Pass 2: walking inode btrees (C1)
+  AG 0 inobt: root=3 level=1 count=64 freecount=58
+  AG 0 inobt root: magic=0x49414233 level=0 numrecs=1
+  C1: ino=128 ag=0 off=16 idx=0 tier=low mode=040755 size=56 nextents=0 fmt=1
+  C1: ino=129 ag=0 off=16 idx=1 tier=low mode=0100000 size=0 nextents=0 fmt=2
+  C1: ino=130 ag=0 off=16 idx=2 tier=low mode=0100000 size=0 nextents=0 fmt=2
+  C1: ino=131 ag=0 off=16 idx=3 tier=high mode=0100644 size=524288000 nextents=1 fmt=2
+  C1: ino=132 ag=0 off=16 idx=4 tier=high mode=0100644 size=1073741824 nextents=2 fmt=2
+  C1: ino=133 ag=0 off=16 idx=5 tier=high mode=0100644 size=2147483648 nextents=4 fmt=2
+  AG 1 inobt: root=3 level=1 count=0 freecount=0
+  AG 1 inobt root: magic=0x49414233 level=0 numrecs=0
+  AG 2 inobt: root=3 level=1 count=0 freecount=0
+  AG 2 inobt root: magic=0x49414233 level=0 numrecs=0
+  AG 3 inobt: root=3 level=1 count=0 freecount=0
+  AG 3 inobt root: magic=0x49414233 level=0 numrecs=0
+Pass 3: scanning free space (C2+ magic dispatch)
+  AG 0 BNO: root=1 levels=1
+  P3: scanned 10000 free blocks (AG 0)
+  P3: scanned 20000 free blocks (AG 0)
+  P3: scanned 30000 free blocks (AG 0)
+  P3: scanned 40000 free blocks (AG 0)
+  P3: scanned 50000 free blocks (AG 0)
+  P3: scanned 60000 free blocks (AG 0)
+  P3: scanned 70000 free blocks (AG 0)
+  P3: scanned 80000 free blocks (AG 0)
+  P3: scanned 90000 free blocks (AG 0)
+  P3: scanned 100000 free blocks (AG 0)
+  P3: scanned 110000 free blocks (AG 0)
+  P3: scanned 120000 free blocks (AG 0)
+  P3: scanned 130000 free blocks (AG 0)
+  P3: AG 0 complete — 134155 blocks scanned, 0 skipped
+  AG 1 BNO: root=1 levels=1
+  P3: scanned 10000 free blocks (AG 1)
+  P3: scanned 20000 free blocks (AG 1)
+  P3: scanned 30000 free blocks (AG 1)
+  P3: scanned 40000 free blocks (AG 1)
+  P3: scanned 50000 free blocks (AG 1)
+  P3: scanned 60000 free blocks (AG 1)
+  P3: scanned 70000 free blocks (AG 1)
+  P3: scanned 80000 free blocks (AG 1)
+  P3: scanned 90000 free blocks (AG 1)
+  P3: scanned 100000 free blocks (AG 1)
+  P3: scanned 110000 free blocks (AG 1)
+  P3: scanned 120000 free blocks (AG 1)
+  P3: scanned 130000 free blocks (AG 1)
+  P3: scanned 140000 free blocks (AG 1)
+  P3: scanned 150000 free blocks (AG 1)
+  P3: scanned 160000 free blocks (AG 1)
+  P3: scanned 170000 free blocks (AG 1)
+  P3: scanned 180000 free blocks (AG 1)
+  P3: scanned 190000 free blocks (AG 1)
+  P3: scanned 200000 free blocks (AG 1)
+  P3: scanned 210000 free blocks (AG 1)
+  P3: scanned 220000 free blocks (AG 1)
+  P3: scanned 230000 free blocks (AG 1)
+  P3: scanned 240000 free blocks (AG 1)
+  P3: scanned 250000 free blocks (AG 1)
+  P3: scanned 260000 free blocks (AG 1)
+  P3: AG 1 complete — 262115 blocks scanned, 0 skipped
+  AG 2 BNO: root=1 levels=1
+  P3: scanned 10000 free blocks (AG 2)
+  P3: scanned 20000 free blocks (AG 2)
+  P3: scanned 30000 free blocks (AG 2)
+  P3: scanned 40000 free blocks (AG 2)
+  P3: scanned 50000 free blocks (AG 2)
+  P3: scanned 60000 free blocks (AG 2)
+  P3: scanned 70000 free blocks (AG 2)
+  P3: scanned 80000 free blocks (AG 2)
+  P3: scanned 90000 free blocks (AG 2)
+  P3: scanned 100000 free blocks (AG 2)
+  P3: scanned 110000 free blocks (AG 2)
+  P3: scanned 120000 free blocks (AG 2)
+  P3: scanned 130000 free blocks (AG 2)
+  P3: scanned 140000 free blocks (AG 2)
+  P3: scanned 150000 free blocks (AG 2)
+  P3: scanned 160000 free blocks (AG 2)
+  P3: scanned 170000 free blocks (AG 2)
+  P3: scanned 180000 free blocks (AG 2)
+  P3: scanned 190000 free blocks (AG 2)
+  P3: scanned 200000 free blocks (AG 2)
+  P3: scanned 210000 free blocks (AG 2)
+  P3: scanned 220000 free blocks (AG 2)
+  P3: scanned 230000 free blocks (AG 2)
+  P3: scanned 240000 free blocks (AG 2)
+  P3: scanned 250000 free blocks (AG 2)
+  P3: scanned 260000 free blocks (AG 2)
+  P3: scanned 270000 free blocks (AG 2)
+  P3: scanned 280000 free blocks (AG 2)
+  P3: scanned 290000 free blocks (AG 2)
+  P3: scanned 300000 free blocks (AG 2)
+  P3: scanned 310000 free blocks (AG 2)
+  P3: scanned 320000 free blocks (AG 2)
+  P3: scanned 330000 free blocks (AG 2)
+  P3: scanned 340000 free blocks (AG 2)
+  P3: scanned 350000 free blocks (AG 2)
+  P3: scanned 360000 free blocks (AG 2)
+  P3: scanned 370000 free blocks (AG 2)
+  P3: scanned 380000 free blocks (AG 2)
+  P3: scanned 390000 free blocks (AG 2)
+  P3: scanned 400000 free blocks (AG 2)
+  P3: scanned 410000 free blocks (AG 2)
+  P3: scanned 420000 free blocks (AG 2)
+  P3: scanned 430000 free blocks (AG 2)
+  P3: scanned 440000 free blocks (AG 2)
+  P3: scanned 450000 free blocks (AG 2)
+  C6: carved gz at ag=2 agbno=471298
+  P3: scanned 460000 free blocks (AG 2)
+  P3: scanned 470000 free blocks (AG 2)
+  P3: scanned 480000 free blocks (AG 2)
+  P3: scanned 490000 free blocks (AG 2)
+  P3: scanned 500000 free blocks (AG 2)
+  P3: scanned 510000 free blocks (AG 2)
+  P3: scanned 520000 free blocks (AG 2)
+  P3: scanned 530000 free blocks (AG 2)
+  P3: scanned 540000 free blocks (AG 2)
+  P3: scanned 550000 free blocks (AG 2)
+  P3: scanned 560000 free blocks (AG 2)
+  P3: scanned 570000 free blocks (AG 2)
+  P3: scanned 580000 free blocks (AG 2)
+  P3: scanned 590000 free blocks (AG 2)
+  P3: scanned 600000 free blocks (AG 2)
+  P3: scanned 610000 free blocks (AG 2)
+  P3: scanned 620000 free blocks (AG 2)
+  P3: scanned 630000 free blocks (AG 2)
+  P3: AG 2 complete — 638947 blocks scanned, 0 skipped
+  AG 3 BNO: root=1 levels=1
+  P3: scanned 10000 free blocks (AG 3)
+  P3: scanned 20000 free blocks (AG 3)
+  P3: scanned 30000 free blocks (AG 3)
+  P3: scanned 40000 free blocks (AG 3)
+  P3: scanned 50000 free blocks (AG 3)
+  P3: scanned 60000 free blocks (AG 3)
+  P3: scanned 70000 free blocks (AG 3)
+  P3: scanned 80000 free blocks (AG 3)
+  P3: scanned 90000 free blocks (AG 3)
+  P3: scanned 100000 free blocks (AG 3)
+  P3: scanned 110000 free blocks (AG 3)
+  P3: scanned 120000 free blocks (AG 3)
+  P3: scanned 130000 free blocks (AG 3)
+  P3: scanned 140000 free blocks (AG 3)
+  P3: scanned 150000 free blocks (AG 3)
+  P3: scanned 160000 free blocks (AG 3)
+  P3: scanned 170000 free blocks (AG 3)
+  P3: scanned 180000 free blocks (AG 3)
+  P3: scanned 190000 free blocks (AG 3)
+  P3: scanned 200000 free blocks (AG 3)
+  P3: scanned 210000 free blocks (AG 3)
+  P3: scanned 220000 free blocks (AG 3)
+  P3: scanned 230000 free blocks (AG 3)
+  P3: scanned 240000 free blocks (AG 3)
+  P3: scanned 250000 free blocks (AG 3)
+  P3: scanned 260000 free blocks (AG 3)
+  C7: xattr leaf at ag=3 agbno=262928 entries=22
+  P3: scanned 270000 free blocks (AG 3)
+  P3: scanned 280000 free blocks (AG 3)
+  P3: scanned 290000 free blocks (AG 3)
+  P3: scanned 300000 free blocks (AG 3)
+  P3: scanned 310000 free blocks (AG 3)
+  P3: scanned 320000 free blocks (AG 3)
+  P3: scanned 330000 free blocks (AG 3)
+  P3: scanned 340000 free blocks (AG 3)
+  P3: scanned 350000 free blocks (AG 3)
+  P3: scanned 360000 free blocks (AG 3)
+  P3: scanned 370000 free blocks (AG 3)
+  P3: scanned 380000 free blocks (AG 3)
+  P3: scanned 390000 free blocks (AG 3)
+  P3: scanned 400000 free blocks (AG 3)
+  P3: scanned 410000 free blocks (AG 3)
+  P3: scanned 420000 free blocks (AG 3)
+  P3: scanned 430000 free blocks (AG 3)
+  P3: scanned 440000 free blocks (AG 3)
+  P3: scanned 450000 free blocks (AG 3)
+  P3: scanned 460000 free blocks (AG 3)
+  P3: scanned 470000 free blocks (AG 3)
+  P3: scanned 480000 free blocks (AG 3)
+  P3: scanned 490000 free blocks (AG 3)
+  P3: scanned 500000 free blocks (AG 3)
+  P3: scanned 510000 free blocks (AG 3)
+  P3: scanned 520000 free blocks (AG 3)
+  P3: scanned 530000 free blocks (AG 3)
+  P3: scanned 540000 free blocks (AG 3)
+  P3: scanned 550000 free blocks (AG 3)
+  P3: scanned 560000 free blocks (AG 3)
+  P3: scanned 570000 free blocks (AG 3)
+  P3: scanned 580000 free blocks (AG 3)
+  P3: scanned 590000 free blocks (AG 3)
+  P3: scanned 600000 free blocks (AG 3)
+  P3: scanned 610000 free blocks (AG 3)
+  P3: scanned 620000 free blocks (AG 3)
+  P3: scanned 630000 free blocks (AG 3)
+  P3: scanned 640000 free blocks (AG 3)
+  P3: scanned 650000 free blocks (AG 3)
+  P3: AG 3 complete — 655347 blocks scanned, 0 skipped
+Pass 4: walking RMAP btrees (C5)
+  AG 0 RMAP: root=5 levels=1
+  C5: AG 0 found 11 rmap records
+  AG 1 RMAP: root=5 levels=1
+  C5: AG 1 found 8 rmap records
+  AG 2 RMAP: root=5 levels=1
+  C5: AG 2 found 8 rmap records
+  AG 3 RMAP: root=5 levels=1
+  C5: AG 3 found 6 rmap records
+  C5: total rmap records: 33
+Pass 5: log_start=2097159 log_blocks=16384 bsize=4096
+   FSB: off=8589963264 size=67108864
+   BB:  off=1073745408 size=8388608
+Pass 5: scanning FSB window at off=8589963264 size=67108864
+Pass 5: first dword at FSB: 0x00000000
+Pass 5: scanning BB window at off=1073745408 size=8388608
+Pass 5: first dword at BB: 0x1843dee7
+Pass 5: scanning MID window at off=5368709120 size=67108864
+Pass 5: first dword at MID: 0x58465342
+Pass 5: found 3580 log records
+
+Recovery complete:
+  Inodes scanned:    6
+  Inodes deleted:    6
+  High-confidence:   3
+  Files recovered:   7
+  Extents recovered: 7
+  Blocks recovered:  914433
+  Bytes recovered:   3745517568
+  ── by channel ──
+  C1 (inode):    7
+  C2 (bmbt):     0
+  C3 (dir):      0
+  C4 (journal):  3580
+  C5 (rmap):     33
+  C6 (carve):    1
+  C7 (attr):     1
+[17:33:08] 
+[17:33:08] === Phase 4: Verifying ===
+[17:33:09] Checking: 131_high.recovered  size=524288000
+[17:33:09]   ✓ MATCH: f_500m.bin (expected=524288000, got=524288000)
+[17:33:09] Checking: 132_high.recovered  size=1073741824
+[17:33:09]   ✗ No match for sha256=04952bcf80dbb7cac545bdaddea00d09d6569e6c6dd7e87f51cd1c586e43775f
+[17:33:11] Checking: 133_high.recovered  size=2147483648
+[17:33:11]   ✗ No match for sha256=9bee01af086526e8f9708dc988538fc1ad4486da442a3884289655acab5ab86c
+[17:33:11] 
+Recovery complete:
+  Inodes scanned:    6
+  Inodes deleted:    6
+  High-confidence:   3
+  Files recovered:   7
+  Extents recovered: 7
+  Blocks recovered:  914433
+  Bytes recovered:   3745517568
+  ── by channel ──
+  C1 (inode):    7
+  C2 (bmbt):     0
+  C3 (dir):      0
+  C4 (journal):  3580
+  C5 (rmap):     33
+  C6 (carve):    1
+  C7 (attr):     1
+[17:33:11] TC3 PASS: 1 / 3 files verified
+[17:33:11] TC3 DONE

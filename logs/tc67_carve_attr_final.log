@@ -1,0 +1,430 @@
+[17:41:59] ========== TC6+7: Carve + Symlink/Xattr injection test ==========
+[17:42:01] Injection base FSB: 665360 (AG 1, agbno 10000)
+[17:42:01] === Creating synthetic test blocks ===
+[17:42:01] Created: PDF=4096 PNG=4096 SYMLINK=4096 ATTR_LEAF=4096 ATTR_RMT=4096
+00000000: 2550 4446 2d31 2e34 0a25 e2e3 cfd3 0a31  %PDF-1.4.%.....1
+00000010: 2030 206f 626a 0a3c 3c20 2f54 7970 6520   0 obj.<< /Type 
+00000000: 5853 4c4d 0000 0000 0000 000f 0000 0000  XSLM............
+00000010: 0000 0000 0000 0000 0000 0000 0000 0000  ................
+00000000: 0000 0000 0000 0000 3bee 0000 0000 0000  ........;.......
+00000010: 0000 0000 0000 0000 0000 0000 0000 0000  ................
+00000020: 0000 0000 0000 0000 0000 0000 0000 0000  ................
+00000000: 5841 524d 0000 0000 0000 003f 0000 0000  XARM.......?....
+00000010: 0000 0000 0000 0000 0000 0000 0000 0000  ................
+[17:42:01] === Injecting blocks at FSB=665360 onwards ===
+[17:42:01] Verifying injection at FSB=665360 (PDF):
+00000000: 2550 4446 2d31 2e34 0a25 e2e3 cfd3 0a31  %PDF-1.4.%.....1
+00000010: 2030 206f 626a 0a3c 3c20 2f54 7970 6520   0 obj.<< /Type 
+[17:42:01] Verifying injection at FSB=665362 (Symlink):
+00000000: 5853 4c4d 0000 0000 0000 000f 0000 0000  XSLM............
+00000010: 0000 0000 0000 0000 0000 0000 0000 0000  ................
+[17:42:01] Verifying injection at FSB=665363 (AttrLeaf):
+00000000: 0000 0000 0000 0000 3bee 0000 0000 0000  ........;.......
+00000010: 0000 0000 0000 0000 0000 0000 0000 0000  ................
+00000020: 0000 0000 0000 0000 0000 0000 0000 0000  ................
+[17:42:01] Verifying injection at FSB=665364 (AttrRemote):
+00000000: 5841 524d 0000 0000 0000 003f 0000 0000  XARM.......?....
+00000010: 0000 0000 0000 0000 0000 0000 0000 0000  ................
+[17:42:01] === Running recovery ===
+agcount: 4
+agblocks: 655360
+isize: 512
+bsize: 4096
+rootinode: 128
+inopblock: 8
+sb_icount: 64
+Pass 1: scanning 4 AG headers
+  AG 0: bno_root=1 cnt_root=2
+  AG 1: bno_root=1 cnt_root=2
+  AG 2: bno_root=1 cnt_root=2
+  AG 3: bno_root=1 cnt_root=2
+Pass 2: walking inode btrees (C1)
+  AG 0 inobt: root=3 level=1 count=64 freecount=61
+  AG 0 inobt root: magic=0x49414233 level=0 numrecs=1
+  C1: ino=128 ag=0 off=16 idx=0 tier=low mode=040755 size=6 nextents=0 fmt=1
+  C1: ino=129 ag=0 off=16 idx=1 tier=low mode=0100000 size=0 nextents=0 fmt=2
+  C1: ino=130 ag=0 off=16 idx=2 tier=low mode=0100000 size=0 nextents=0 fmt=2
+  AG 1 inobt: root=3 level=1 count=0 freecount=0
+  AG 1 inobt root: magic=0x49414233 level=0 numrecs=0
+  AG 2 inobt: root=3 level=1 count=0 freecount=0
+  AG 2 inobt root: magic=0x49414233 level=0 numrecs=0
+  AG 3 inobt: root=3 level=1 count=0 freecount=0
+  AG 3 inobt root: magic=0x49414233 level=0 numrecs=0
+Pass 3: scanning free space (C2+ magic dispatch)
+  AG 0 BNO: root=1 levels=1
+  P3: scanned 10000 free blocks (AG 0)
+  P3: scanned 20000 free blocks (AG 0)
+  P3: scanned 30000 free blocks (AG 0)
+  P3: scanned 40000 free blocks (AG 0)
+  P3: scanned 50000 free blocks (AG 0)
+  P3: scanned 60000 free blocks (AG 0)
+  P3: scanned 70000 free blocks (AG 0)
+  P3: scanned 80000 free blocks (AG 0)
+  P3: scanned 90000 free blocks (AG 0)
+  P3: scanned 100000 free blocks (AG 0)
+  P3: scanned 110000 free blocks (AG 0)
+  P3: scanned 120000 free blocks (AG 0)
+  P3: scanned 130000 free blocks (AG 0)
+  P3: scanned 140000 free blocks (AG 0)
+  P3: scanned 150000 free blocks (AG 0)
+  P3: scanned 160000 free blocks (AG 0)
+  P3: scanned 170000 free blocks (AG 0)
+  P3: scanned 180000 free blocks (AG 0)
+  P3: scanned 190000 free blocks (AG 0)
+  P3: scanned 200000 free blocks (AG 0)
+  P3: scanned 210000 free blocks (AG 0)
+  P3: scanned 220000 free blocks (AG 0)
+  P3: scanned 230000 free blocks (AG 0)
+  P3: scanned 240000 free blocks (AG 0)
+  P3: scanned 250000 free blocks (AG 0)
+  P3: scanned 260000 free blocks (AG 0)
+  P3: scanned 270000 free blocks (AG 0)
+  P3: scanned 280000 free blocks (AG 0)
+  P3: scanned 290000 free blocks (AG 0)
+  P3: scanned 300000 free blocks (AG 0)
+  P3: scanned 310000 free blocks (AG 0)
+  P3: scanned 320000 free blocks (AG 0)
+  P3: scanned 330000 free blocks (AG 0)
+  P3: scanned 340000 free blocks (AG 0)
+  P3: scanned 350000 free blocks (AG 0)
+  P3: scanned 360000 free blocks (AG 0)
+  P3: scanned 370000 free blocks (AG 0)
+  P3: scanned 380000 free blocks (AG 0)
+  P3: scanned 390000 free blocks (AG 0)
+  P3: scanned 400000 free blocks (AG 0)
+  P3: scanned 410000 free blocks (AG 0)
+  P3: scanned 420000 free blocks (AG 0)
+  P3: scanned 430000 free blocks (AG 0)
+  P3: scanned 440000 free blocks (AG 0)
+  P3: scanned 450000 free blocks (AG 0)
+  P3: scanned 460000 free blocks (AG 0)
+  P3: scanned 470000 free blocks (AG 0)
+  P3: scanned 480000 free blocks (AG 0)
+  P3: scanned 490000 free blocks (AG 0)
+  P3: scanned 500000 free blocks (AG 0)
+  P3: scanned 510000 free blocks (AG 0)
+  P3: scanned 520000 free blocks (AG 0)
+  P3: scanned 530000 free blocks (AG 0)
+  P3: scanned 540000 free blocks (AG 0)
+  P3: scanned 550000 free blocks (AG 0)
+  P3: scanned 560000 free blocks (AG 0)
+  P3: scanned 570000 free blocks (AG 0)
+  P3: scanned 580000 free blocks (AG 0)
+  P3: scanned 590000 free blocks (AG 0)
+  P3: scanned 600000 free blocks (AG 0)
+  P3: scanned 610000 free blocks (AG 0)
+  P3: scanned 620000 free blocks (AG 0)
+  P3: scanned 630000 free blocks (AG 0)
+  P3: scanned 640000 free blocks (AG 0)
+  P3: scanned 650000 free blocks (AG 0)
+  P3: AG 0 complete ‚Äî 655339 blocks scanned, 0 skipped
+  AG 1 BNO: root=1 levels=1
+  C6: carved pdf at ag=1 agbno=10000
+  C6: carved png at ag=1 agbno=10001
+  C7: symlink at ag=1 agbno=10002 -> ./RECOVER/symlinks/symlink_1_10002.txt
+  C7: xattr leaf at ag=1 agbno=10003 entries=1
+  C7: xattr remote at ag=1 agbno=10004
+  P3: scanned 10000 free blocks (AG 1)
+  P3: scanned 20000 free blocks (AG 1)
+  C3: dir block ag=1 agbno=30000 entries=50
+  P3: scanned 30000 free blocks (AG 1)
+  P3: scanned 40000 free blocks (AG 1)
+  P3: scanned 50000 free blocks (AG 1)
+  P3: scanned 60000 free blocks (AG 1)
+  P3: scanned 70000 free blocks (AG 1)
+  P3: scanned 80000 free blocks (AG 1)
+  P3: scanned 90000 free blocks (AG 1)
+  P3: scanned 100000 free blocks (AG 1)
+  P3: scanned 110000 free blocks (AG 1)
+  P3: scanned 120000 free blocks (AG 1)
+  P3: scanned 130000 free blocks (AG 1)
+  P3: scanned 140000 free blocks (AG 1)
+  P3: scanned 150000 free blocks (AG 1)
+  P3: scanned 160000 free blocks (AG 1)
+  P3: scanned 170000 free blocks (AG 1)
+  P3: scanned 180000 free blocks (AG 1)
+  P3: scanned 190000 free blocks (AG 1)
+  P3: scanned 200000 free blocks (AG 1)
+  P3: scanned 210000 free blocks (AG 1)
+  P3: scanned 220000 free blocks (AG 1)
+  P3: scanned 230000 free blocks (AG 1)
+  P3: scanned 240000 free blocks (AG 1)
+  P3: scanned 250000 free blocks (AG 1)
+  P3: scanned 260000 free blocks (AG 1)
+  P3: scanned 270000 free blocks (AG 1)
+  P3: scanned 280000 free blocks (AG 1)
+  P3: scanned 290000 free blocks (AG 1)
+  P3: scanned 300000 free blocks (AG 1)
+  P3: scanned 310000 free blocks (AG 1)
+  P3: scanned 320000 free blocks (AG 1)
+  P3: scanned 330000 free blocks (AG 1)
+  P3: scanned 340000 free blocks (AG 1)
+  P3: scanned 350000 free blocks (AG 1)
+  P3: scanned 360000 free blocks (AG 1)
+  P3: scanned 370000 free blocks (AG 1)
+  P3: scanned 380000 free blocks (AG 1)
+  P3: scanned 390000 free blocks (AG 1)
+  P3: scanned 400000 free blocks (AG 1)
+  P3: scanned 410000 free blocks (AG 1)
+  P3: scanned 420000 free blocks (AG 1)
+  P3: scanned 430000 free blocks (AG 1)
+  P3: scanned 440000 free blocks (AG 1)
+  P3: scanned 450000 free blocks (AG 1)
+  P3: scanned 460000 free blocks (AG 1)
+  P3: scanned 470000 free blocks (AG 1)
+  P3: scanned 480000 free blocks (AG 1)
+  P3: scanned 490000 free blocks (AG 1)
+  P3: scanned 500000 free blocks (AG 1)
+  P3: scanned 510000 free blocks (AG 1)
+  P3: scanned 520000 free blocks (AG 1)
+  P3: scanned 530000 free blocks (AG 1)
+  P3: scanned 540000 free blocks (AG 1)
+  P3: scanned 550000 free blocks (AG 1)
+  P3: scanned 560000 free blocks (AG 1)
+  P3: scanned 570000 free blocks (AG 1)
+  P3: scanned 580000 free blocks (AG 1)
+  P3: scanned 590000 free blocks (AG 1)
+  P3: scanned 600000 free blocks (AG 1)
+  P3: scanned 610000 free blocks (AG 1)
+  P3: scanned 620000 free blocks (AG 1)
+  P3: scanned 630000 free blocks (AG 1)
+  P3: scanned 640000 free blocks (AG 1)
+  P3: scanned 650000 free blocks (AG 1)
+  P3: AG 1 complete ‚Äî 655347 blocks scanned, 0 skipped
+  AG 2 BNO: root=1 levels=1
+  P3: scanned 10000 free blocks (AG 2)
+  P3: scanned 20000 free blocks (AG 2)
+  P3: scanned 30000 free blocks (AG 2)
+  P3: scanned 40000 free blocks (AG 2)
+  P3: scanned 50000 free blocks (AG 2)
+  P3: scanned 60000 free blocks (AG 2)
+  P3: scanned 70000 free blocks (AG 2)
+  P3: scanned 80000 free blocks (AG 2)
+  P3: scanned 90000 free blocks (AG 2)
+  P3: scanned 100000 free blocks (AG 2)
+  P3: scanned 110000 free blocks (AG 2)
+  P3: scanned 120000 free blocks (AG 2)
+  P3: scanned 130000 free blocks (AG 2)
+  P3: scanned 140000 free blocks (AG 2)
+  P3: scanned 150000 free blocks (AG 2)
+  P3: scanned 160000 free blocks (AG 2)
+  P3: scanned 170000 free blocks (AG 2)
+  P3: scanned 180000 free blocks (AG 2)
+  P3: scanned 190000 free blocks (AG 2)
+  P3: scanned 200000 free blocks (AG 2)
+  P3: scanned 210000 free blocks (AG 2)
+  P3: scanned 220000 free blocks (AG 2)
+  P3: scanned 230000 free blocks (AG 2)
+  P3: scanned 240000 free blocks (AG 2)
+  P3: scanned 250000 free blocks (AG 2)
+  P3: scanned 260000 free blocks (AG 2)
+  P3: scanned 270000 free blocks (AG 2)
+  P3: scanned 280000 free blocks (AG 2)
+  P3: scanned 290000 free blocks (AG 2)
+  P3: scanned 300000 free blocks (AG 2)
+  P3: scanned 310000 free blocks (AG 2)
+  P3: scanned 320000 free blocks (AG 2)
+  P3: scanned 330000 free blocks (AG 2)
+  P3: scanned 340000 free blocks (AG 2)
+  P3: scanned 350000 free blocks (AG 2)
+  P3: scanned 360000 free blocks (AG 2)
+  P3: scanned 370000 free blocks (AG 2)
+  P3: scanned 380000 free blocks (AG 2)
+  P3: scanned 390000 free blocks (AG 2)
+  P3: scanned 400000 free blocks (AG 2)
+  P3: scanned 410000 free blocks (AG 2)
+  P3: scanned 420000 free blocks (AG 2)
+  P3: scanned 430000 free blocks (AG 2)
+  P3: scanned 440000 free blocks (AG 2)
+  P3: scanned 450000 free blocks (AG 2)
+  C6: carved gz at ag=2 agbno=471298
+  P3: scanned 460000 free blocks (AG 2)
+  P3: scanned 470000 free blocks (AG 2)
+  P3: scanned 480000 free blocks (AG 2)
+  P3: scanned 490000 free blocks (AG 2)
+  P3: scanned 500000 free blocks (AG 2)
+  P3: scanned 510000 free blocks (AG 2)
+  P3: scanned 520000 free blocks (AG 2)
+  P3: scanned 530000 free blocks (AG 2)
+  P3: scanned 540000 free blocks (AG 2)
+  P3: scanned 550000 free blocks (AG 2)
+  P3: scanned 560000 free blocks (AG 2)
+  P3: scanned 570000 free blocks (AG 2)
+  P3: scanned 580000 free blocks (AG 2)
+  P3: scanned 590000 free blocks (AG 2)
+  P3: scanned 600000 free blocks (AG 2)
+  P3: scanned 610000 free blocks (AG 2)
+  P3: scanned 620000 free blocks (AG 2)
+  P3: scanned 630000 free blocks (AG 2)
+  P3: AG 2 complete ‚Äî 638963 blocks scanned, 0 skipped
+  AG 3 BNO: root=1 levels=1
+  P3: scanned 10000 free blocks (AG 3)
+  P3: scanned 20000 free blocks (AG 3)
+  P3: scanned 30000 free blocks (AG 3)
+  P3: scanned 40000 free blocks (AG 3)
+  P3: scanned 50000 free blocks (AG 3)
+  P3: scanned 60000 free blocks (AG 3)
+  P3: scanned 70000 free blocks (AG 3)
+  P3: scanned 80000 free blocks (AG 3)
+  P3: scanned 90000 free blocks (AG 3)
+  P3: scanned 100000 free blocks (AG 3)
+  P3: scanned 110000 free blocks (AG 3)
+  P3: scanned 120000 free blocks (AG 3)
+  P3: scanned 130000 free blocks (AG 3)
+  P3: scanned 140000 free blocks (AG 3)
+  P3: scanned 150000 free blocks (AG 3)
+  P3: scanned 160000 free blocks (AG 3)
+  P3: scanned 170000 free blocks (AG 3)
+  P3: scanned 180000 free blocks (AG 3)
+  P3: scanned 190000 free blocks (AG 3)
+  P3: scanned 200000 free blocks (AG 3)
+  P3: scanned 210000 free blocks (AG 3)
+  P3: scanned 220000 free blocks (AG 3)
+  P3: scanned 230000 free blocks (AG 3)
+  P3: scanned 240000 free blocks (AG 3)
+  P3: scanned 250000 free blocks (AG 3)
+  P3: scanned 260000 free blocks (AG 3)
+  C7: xattr leaf at ag=3 agbno=262928 entries=22
+  P3: scanned 270000 free blocks (AG 3)
+  P3: scanned 280000 free blocks (AG 3)
+  P3: scanned 290000 free blocks (AG 3)
+  P3: scanned 300000 free blocks (AG 3)
+  P3: scanned 310000 free blocks (AG 3)
+  P3: scanned 320000 free blocks (AG 3)
+  P3: scanned 330000 free blocks (AG 3)
+  P3: scanned 340000 free blocks (AG 3)
+  P3: scanned 350000 free blocks (AG 3)
+  P3: scanned 360000 free blocks (AG 3)
+  P3: scanned 370000 free blocks (AG 3)
+  P3: scanned 380000 free blocks (AG 3)
+  P3: scanned 390000 free blocks (AG 3)
+  P3: scanned 400000 free blocks (AG 3)
+  P3: scanned 410000 free blocks (AG 3)
+  P3: scanned 420000 free blocks (AG 3)
+  P3: scanned 430000 free blocks (AG 3)
+  P3: scanned 440000 free blocks (AG 3)
+  P3: scanned 450000 free blocks (AG 3)
+  P3: scanned 460000 free blocks (AG 3)
+  P3: scanned 470000 free blocks (AG 3)
+  P3: scanned 480000 free blocks (AG 3)
+  P3: scanned 490000 free blocks (AG 3)
+  P3: scanned 500000 free blocks (AG 3)
+  P3: scanned 510000 free blocks (AG 3)
+  P3: scanned 520000 free blocks (AG 3)
+  P3: scanned 530000 free blocks (AG 3)
+  P3: scanned 540000 free blocks (AG 3)
+  P3: scanned 550000 free blocks (AG 3)
+  P3: scanned 560000 free blocks (AG 3)
+  P3: scanned 570000 free blocks (AG 3)
+  P3: scanned 580000 free blocks (AG 3)
+  P3: scanned 590000 free blocks (AG 3)
+  P3: scanned 600000 free blocks (AG 3)
+  P3: scanned 610000 free blocks (AG 3)
+  P3: scanned 620000 free blocks (AG 3)
+  P3: scanned 630000 free blocks (AG 3)
+  P3: scanned 640000 free blocks (AG 3)
+  P3: scanned 650000 free blocks (AG 3)
+  P3: AG 3 complete ‚Äî 655347 blocks scanned, 0 skipped
+Pass 4: walking RMAP btrees (C5)
+  AG 0 RMAP: root=5 levels=1
+  C5: AG 0 found 7 rmap records
+  AG 1 RMAP: root=5 levels=1
+  C5: AG 1 found 6 rmap records
+  AG 2 RMAP: root=5 levels=1
+  C5: AG 2 found 7 rmap records
+  AG 3 RMAP: root=5 levels=1
+  C5: AG 3 found 6 rmap records
+  C5: total rmap records: 26
+Pass 5: log_start=2097159 log_blocks=16384 bsize=4096
+   FSB: off=8589963264 size=67108864
+   BB:  off=1073745408 size=8388608
+Pass 5: scanning FSB window at off=8589963264 size=67108864
+Pass 5: first dword at FSB: 0x00000000
+Pass 5: scanning BB window at off=1073745408 size=8388608
+Pass 5: first dword at BB: 0xe4698c8d
+Pass 5: scanning MID window at off=5368709120 size=67108864
+Pass 5: first dword at MID: 0x58465342
+Pass 5: found 6 log records
+
+Recovery complete:
+  Inodes scanned:    3
+  Inodes deleted:    3
+  High-confidence:   0
+  Files recovered:   1
+  Extents recovered: 0
+  Blocks recovered:  3
+  Bytes recovered:   12288
+  ‚îÄ‚îÄ by channel ‚îÄ‚îÄ
+  C1 (inode):    1
+  C2 (bmbt):     0
+  C3 (dir):      1
+  C4 (journal):  6
+  C5 (rmap):     26
+  C6 (carve):    3
+  C7 (attr):     4
+[17:42:41] 
+[17:42:41] === Recovery summary ===
+Recovery complete:
+  Inodes scanned:    3
+  Inodes deleted:    3
+  High-confidence:   0
+  Files recovered:   1
+  Extents recovered: 0
+  Blocks recovered:  3
+  Bytes recovered:   12288
+  ‚îÄ‚îÄ by channel ‚îÄ‚îÄ
+  C1 (inode):    1
+  C2 (bmbt):     0
+  C3 (dir):      1
+  C4 (journal):  6
+  C5 (rmap):     26
+  C6 (carve):    3
+  C7 (attr):     4
+[17:42:41] 
+[17:42:41] === C6: Carved files ===
+[17:42:41]   carve_1_10000_pdf.pdf size=4096  00000000: 2550 4446 2d31 2e34 0a25 e2e3 cfd3 0a31  %PDF-1.4.%.....1
+[17:42:41]   carve_2_471298_gz.gz size=4096  00000000: 1f8b 0876 f84c 23ca 86af f9e5 0266 7169  ...v.L#......fqi
+[17:42:41]   carve_1_10001_png.png size=4096  00000000: 8950 4e47 0d0a 1a0a 0000 000d 4948 4452  .PNG........IHDR
+[17:42:41] 
+[17:42:41] === C7: Symlink files ===
+[17:42:41]   symlink_1_10002.txt: /var/log/syslog
+[17:42:41] 
+[17:42:41] === C7: Xattr files ===
+[17:42:41]   attr_1_10003.txt:
+[0] a (local, 1 bytes)
+[17:42:41]   rmt_1_10004.bin:
+HELLO REMOTE XATTR VALUE! This is recovered remote xattr data.
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         [17:42:41]   attr_3_262928.txt:
+[36] êL‰Ä¥6Rr<p~-ÉäWÕçÔƒ{Ñ{U€ÿV»uÒ6yö= (remote at blk 305709124, 1078730835 bytes)
+[54] N‹ø@UírÆxQ–¢€nÊ;¥ãµ®˚äÇEV\f±Ò9A˙ÀNW
+ˆÜ%tü¨{0πl…ƒFŒ˜Åˇêf§ë∫≈πómÃ7øV-^ÏE‹9…v (remote at blk 446950881, 374475868 bytes)
+[58] r”ü≠€X%É≤;jNÍ+r‹§^æ˚≈ãÂõ÷àgtÚ‚¨ï¿ÿÀêvÚ≈t‚•YGkÜ∞Ä»mñ÷V¯êê (local, 56217 bytes)
+[62] *g)=›N	û!ﬂnBûÈq1Á]>¬?ò$Ü˜◊∂jdxâònÂ)ﬂzhhÁŸ*Óè¢É¬}^Ω±Ç& (local, 15616 bytes)
+[77] [·Ç— 1 	≤neLnV9g; Bt@˛ûT[À‡À√d¶x‚ﬂ®Ó´¸)d˘ß˚{Fy≥ä¡L^œ?gëÆ9ˆ3∂ùô^å"
+Ú`qOïÔ‡´¥‰Ê@¬nWlˆA–»Ω÷yŸ§¯ô=kIÄOqB(c˝ ¯˝µµZh∫=ûXF=ÜπΩõ¢&gΩ¬.ºÆ¶.•πÇßL5Õ$z@ÜàÔ9F\;mÕŒ$zŒWk¶ßÒÁ˝÷£VüáX"•|Ÿ◊Ùôj«üåãÑ≠5‡®%˙%/ŸÒ∆¸¨äRöæyû7à4n>üúˆK>õ‰ôﬁ≤&0
+8 (local, 17777 bytes)
+[89] Êê?°te3⁄h≤éAØÛ»asP¥£Ì·R\oN‹ø@UírÆxQ–¢€nÊ;¥ãµ®˚äÇEV\f±Ò9A˙ÀNW
+ˆÜ%tü¨{0πl…ƒFŒ˜Åˇêf§ë∫≈πómÃ7øV-^ÏE‹9…v (remote at blk 757547546, 3047461266 bytes)
+[116] ‡”◊˙øå
+#>6Œ˙3˚4á®(t^,>;êS,ïÚ≤°,≤:˜≥Í (local, 21124 bytes)
+[119] »ˇºåCuê4˛‹|}Ï%/¢¸E6“+êÌìÇ…Çeˇ¬ÊÕTÂ¶≤⁄≥ÃÕEŸ? ƒ€ÙÑ≈«~ÿ0+≤ù£ (local, 38205 bytes)
+[129] ¢Ëÿÿ˛säY”¢ËH˜Ÿ˛WëÅ=◊æåø'≈•ìË∂Ü˝( (remote at blk 3115022235, 2805253937 bytes)
+[163] ´@c5∆6ÏÃ‚f ∏·‘"µM@E≈”vr˝Q‚¶P_ßb◊$YÀ_·OÊæ∑»ÅﬁŒÒ±Ñ¢/\úÛ)q≤ø¥≠D˝d≤`3¸<·1i;˚6?˙ˆ-yo¿·_m»àﬁ]íÙAÂJÃ®zıZbo…˚±¯⁄∆X]„≠Rlv Æ”3œe‰£2{CÖlìsQkE˝ﬁÆR’Sø±Æj*nˆÃNzôn»‡`©È‰”ﬁw„ÅÇÁ*?êLˇ Yp†  (local, 55470 bytes)
+[198] =“ˆ›ºÓâèn˜ºMqÙë{ 8ÜÄë H;Áﬁˇ°ë»©6Yz¯+n∂RÑØ‡”◊˙øå
+#>6Œ˙3˚4á®(t^,>;êS,ïÚ≤°,≤:˜≥Í (remote at blk 722067255, 2423655185 bytes)
+[200] l'2±}œ\7ﬂ∞QCÉPÑä¥∂C–Ü}ƒ3–Ò'x√ºˆ (remote at blk 3255070438, 13582527 bytes)
+[221] _è†ud˚_„CaiÄ∑#—ûôˇnC∑QK≤‚u)ùπçjpçå&ërÊnÔñï≥!≠-eZq†£sÒs»â5CòGµmI¢ç (local, 38444 bytes)
+[228] µ"O&G¨˘G≥ª=ÍÀéÈF;3—U4dÅQLÁûÇ†î1â◊£∏lÚT0G(¸» (local, 15085 bytes)
+[326] ﬁjBór˚≠F∏$˜ÕZVÔôóXü™Iï›ï=ó»ˇºåCuê4˛‹|}Ï%/¢¸E6“+êÌìÇ…Çeˇ¬ÊÕTÂ¶≤⁄≥ÃÕEŸ? ƒ€ÙÑ≈«~ÿ0+≤ù£ (remote at blk 15489383, 220124761 bytes)
+[359] =D®Yôoã”?t–[D%«WÁŒµù©¡[ùÈywiÃpú-ÄÆ•’P	?èŒ*‰ {îaˆHÕA<Ö72bÍtXuîTø‘t7∫5ÿ (local, 40476 bytes)
+[366] »asP¥£Ì·R\oN‹ø@UírÆxQ–¢€nÊ;¥ãµ®˚äÇEV\f±Ò9A˙ÀNW
+ˆÜ%tü¨{0πl…ƒFŒ˜Åˇêf§ë∫≈πómÃ7øV-^ÏE‹9…v (local, 16815 bytes)
+[395] °í<,/òêi§∆0BöŸe¡˜0ÿÓJGÁ†ﬁ∆.G‰	˛⁄~.ﬂK§ÑcΩ?,*˚;~“˘π~¥e±IêÂ|Ól!˙(zÀ6,QX¥i∏(	*ú¢≥+ò∑åK tÙK¸ì’ˆˆÍUp_ŒÉÛ9˙ƒ}]?+dY_I(}>1‚¡Ç@øÎoº-îÄæO~Çi€C€”Q¥Ç£¸’_¯bí€«‰>ïRWB∑Êπª∂¨&ê◊LŸÌìpy“∑ÜﬁkNíÜ’©ëç§‡ÙSœ«œ‡âCb®õÃ∫xÔIXÍ (remote at blk 3988651637, 902221728 bytes)
+[410] X"•|Ÿ◊Ùôj«üåãÑ≠5‡®%˙%/ŸÒ∆¸¨äRöæyû7à4n>üúˆK>õ‰ôﬁ≤&0
+8µı±é≥˜k7«/Y¿kW‚æ~$Òˇ¡\”∏EJp (remote at blk 2817648637, 3601028767 bytes)
+[421] Æp!°©3Ï,…æ
+3[ˆUõåæ]∞%∫#ù£¬ÿò1i‘Dhì 2ã2‚K4UïÛ17 (remote at blk 2078303325, 1338369542 bytes)
+[435] π~¥e±IêÂ|Ól!˙(zÀ6,QX¥i∏(	*ú¢≥+ò∑åK tÙK¸ì’ˆˆÍUp_ŒÉÛ9˙ƒ}]?+dY_I(}>1‚¡Ç@øÎoº-îÄæO~Çi€C€”Q¥Ç£¸’_¯bí€«‰>ïRWB∑Êπª∂¨&ê◊LŸÌìpy“∑ÜﬁkNíÜ’©ëç§‡ÙSœ«œ‡âCb®õÃ∫xÔIXÍ (remote at blk 3175033898, 4214980306 bytes)
+[441] ˝≈á4UsìÍ>CåwÙ}ôﬁ¬q©·ﬁåΩøû4ÎÏqh•{'K≠/sápE÷
+ŸJêwì¨ÁTãÖ§vÛ˘ÑuÒXGõ}oÕkp^·öa·∏%õW)∂ÿ+«Åc1y>é (local, 1012 bytes)
+[17:42:41] TC6+7 DONE

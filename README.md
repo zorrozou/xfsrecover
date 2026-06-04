@@ -1,37 +1,79 @@
-# Xfs文件系统误删除文件恢复工具使用
+# XFS 误删除文件恢复工具
 
-这是一个xfs误删除的恢复工具，使用方法：
+恢复 XFS 文件系统上已删除的文件。采用单次扫描多路分发架构（5-pass I/O + 7 通道处理）。
 
-git clone http://git.code.oa.com/zorrozou/xfs_recover.git
+## 恢复通道
 
-cd xfs_recover/
+| 通道 | 类型 | 说明 |
+|------|------|------|
+| C1 | inode 恢复 | 遍历 inode B+tree，按删除置信度（5 级）分级，重建 extent 映射 |
+| C2 | BMBT 恢复 | 识别空闲空间中的孤儿 BMBT 块，提取 extent 记录 |
+| C3 | 目录恢复 | 识别孤儿目录块，提取文件名 → inode 映射用于关联 |
+| C4 | 日志恢复 | 扫描 journal 环形缓冲区，提取 INODE/BUF/IUNLINK 记录 |
+| C5 | RMAP 恢复 | 遍历 rmap btree，导出物理块 → owner 反向映射 |
+| C6 | 文件雕刻 | 基于文件签名（PDF/PNG/ZIP 等）从未识别块中恢复 |
+| C7 | 扩展属性 | 恢复 symlink 目标路径 + xattr 叶块 + remote xattr 值 |
 
+## 输出结构
+
+```
+RECOVER/
+├── files/           ← 恢复的数据文件
+├── symlinks/        ← 符号链接目标路径
+├── xattr/           ← 扩展属性条目
+├── rmap_dump.txt    ← RMAP 反向映射导出
+├── journal_scan.txt ← Journal 扫描结果
+└── manifest.json    ← 统一恢复清单（含统计信息）
+```
+
+## 构建
+
+### 依赖
+
+```bash
+# CentOS
+yum install libtool libuuid libuuid-devel libblkid-devel
+
+# Ubuntu
+apt install libtool uuid-dev libblkid-dev
+```
+
+### 编译
+
+```bash
 make
+# 可执行文件: db/xfsrecover
+```
 
-如果make失败的话，需安装以下rpm包再make：
-centos:
+### 部署到服务器
 
-yum install libtool
+```bash
+rsync -avz ./ ubuntu@<host>:/mnt/work/xfs_recover/
+ssh ubuntu@<host> 'cd /mnt/work/xfs_recover && make clean && make -j$(nproc)'
+```
 
-yum install libuuid libuuid-devel  
+## 使用
 
-yum install  libblkid-devel 
+```bash
+sudo ./db/xfsrecover /dev/sdb1
+```
 
-ubuntu:
+执行完毕后，在当前目录的 `RECOVER/` 下即为恢复出的数据。
 
-apt get glibtoolize
+## 测试
 
-apt install uuid-dev
+测试脚本位于 `testfw/` 目录，通过向空闲空间注入合成的 XFS 块来验证各通道。
 
-apt install libblkid-dev
+```bash
+# C3: 目录块恢复测试
+sudo bash testfw/tc3_dir.sh
 
-make成功后，在 db 目录下会编译生成 xfsrecover 可执行文件。
+# C6 + C7: 文件雕刻 + symlink/xattr 综合测试
+sudo bash testfw/tc67_carve_attr.sh
+```
 
-之后 cd 到你想恢复数据的目标目录，比如此处目标目录为 /data1 , xfs_recover目录为 /data1/xfs_recover ，执行：
+测试日志输出到 `/mnt/work/logs/`，恢复输出到 `/mnt/work/recover_out/`。
 
-cd /data1
+## 架构
 
-./xfs_recover/db/xfsrecover /dev/sdb1      # /dev/sdb1 为你想恢复数据的文件系统。
-
-执行完毕后会在 /data1 下产生 RECOVER 目录，其中的文件就是恢复出来的数据。
-
+详见 `PLAN.md`（完整设计）和 `PROGRESS.md`（当前进展）。

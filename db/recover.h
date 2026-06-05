@@ -113,6 +113,8 @@ typedef struct {
 #define RECOV_FLAG_HAS_JOURNAL   (1 << 1)
 #define RECOV_FLAG_VERBOSE       (1 << 2)
 #define RECOV_FLAG_NO_CARVE      (1 << 3)
+#define RECOV_FLAG_SCAN_FREED    (1 << 4)  /* M1: also scan freed inode slots */
+#define RECOV_FLAG_STRICT_VERIFY (1 << 5)  /* M1: reject inodes failing dinode_verify_fast */
 
 	/* collected during Pass 1 */
 	struct {

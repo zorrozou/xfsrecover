@@ -22,12 +22,118 @@
 
 /* ─── Deletion classification ─── */
 
+/*
+ * Sanity-verify a buffer purports to be an XFS dinode.
+ * Returns 1 if accepted, 0 if rejected.
+ *
+ * Mirrors the conservative checks of libxfs/xfs_inode_buf.c::xfs_dinode_verify
+ * but tolerates "deleted" inodes (di_mode == 0, di_nlink == 0).
+ *
+ * For V5 filesystems we additionally verify the di_uuid matches the FS UUID
+ * and the di_ino matches the slot we read it from — these alone reject the
+ * vast majority of mis-identified blocks (mkfs residue, journal blocks,
+ * BMBT/dir/attr blocks that happen to land in an "inode chunk").
+ */
+static int
+dinode_verify_fast(struct xfs_mount *mp, struct xfs_dinode *dip,
+		   xfs_ino_t expected_ino)
+{
+	uint16_t magic;
+	uint8_t  fmt, afmt, ver;
+	uint16_t mode;
+
+	magic = be16_to_cpu(dip->di_magic);
+	if (magic != XFS_DINODE_MAGIC)
+		return 0;
+
+	ver = dip->di_version;
+	if (ver < 1 || ver > 3)
+		return 0;
+
+	fmt = dip->di_format;
+	if (fmt > XFS_DINODE_FMT_UUID + 2) /* tolerate META (=6) on new kernels */
+		return 0;
+
+	afmt = dip->di_aformat;
+	/* afmt 0 (DEV) only for special files; LOCAL/EXTENTS/BTREE valid; tolerate UUID */
+	if (afmt > XFS_DINODE_FMT_UUID + 2)
+		return 0;
+
+	/* di_forkoff in 8-byte units; cap at literal area size */
+	if (dip->di_forkoff != 0) {
+		int boff = (int)dip->di_forkoff << 3;
+		int litino = XFS_LITINO(mp, dip->di_version);
+		if (boff > litino)
+			return 0;
+	}
+
+	/* mode sanity: either 0 (freed) or a recognized file type */
+	mode = be16_to_cpu(dip->di_mode);
+	if (mode != 0) {
+		uint16_t type = mode & S_IFMT;
+		if (type != S_IFREG && type != S_IFDIR && type != S_IFLNK &&
+		    type != S_IFCHR && type != S_IFBLK && type != S_IFIFO &&
+		    type != S_IFSOCK)
+			return 0;
+	}
+
+	/* V3 (V5 FS): di_uuid + di_ino self-identify */
+	if (ver == 3) {
+		if (xfs_sb_version_hascrc(&mp->m_sb)) {
+			if (memcmp(&dip->di_uuid, &mp->m_sb.sb_meta_uuid,
+				   sizeof(uuid_t)) != 0 &&
+			    memcmp(&dip->di_uuid, &mp->m_sb.sb_uuid,
+				   sizeof(uuid_t)) != 0)
+				return 0;
+		}
+		if (be64_to_cpu(dip->di_ino) != expected_ino)
+			return 0;
+	}
+
+	return 1;
+}
+
+/* Get nextents accounting for NREXT64 flag (V5 FS, di_flags2 bit 4).
+ *
+ * The NREXT64 layout was added to the kernel xfs_dinode struct as a union;
+ * older libxfs trees don't have di_big_nextents.  We read raw bytes:
+ *   di_nextents       at offset 36 (__be32)        when NREXT64=0
+ *   di_big_nextents   at offset 32 (__be64)        when NREXT64=1
+ * which is the location of (di_v3_pad/di_flushiter) in the legacy union.
+ *
+ * di_flags2 lives at offset 200 in V3 inodes; bit 4 == 0x10 == NREXT64.
+ */
+#ifndef XFS_DIFLAG2_NREXT64
+#define XFS_DIFLAG2_NREXT64  (1ULL << 4)
+#endif
+
+static inline uint64_t
+dinode_get_nextents(struct xfs_dinode *dip)
+{
+	uint8_t *raw = (uint8_t *)dip;
+	uint64_t flags2 = 0;
+
+	/* V3 inode? di_version == 3 lives at offset 4 */
+	if (dip->di_version == 3) {
+		/* di_flags2 is at offset 200 in V3 dinode */
+		memcpy(&flags2, raw + 200, sizeof(flags2));
+		flags2 = be64_to_cpu(flags2);
+		if (flags2 & XFS_DIFLAG2_NREXT64) {
+			uint64_t big;
+			memcpy(&big, raw + 32, sizeof(big)); /* di_big_nextents @32 */
+			return be64_to_cpu(big);
+		}
+	}
+	return be32_to_cpu(dip->di_nextents);
+}
+
+
 static int
 classify_inode(struct xfs_dinode *dip)
 {
 	uint16_t di_mode = be16_to_cpu(dip->di_mode);
 	uint64_t di_nlink = be32_to_cpu(dip->di_nlink);
-	uint32_t di_nextents = be32_to_cpu(dip->di_nextents);
+	uint64_t di_nextents = dinode_get_nextents(dip);
 
 	/*
 	 * Multi-tier approach:
@@ -258,8 +364,28 @@ recover_inode_process(recovery_context_t *ctx,
 {
 	recovered_inode_t *ri;
 	int tier;
-	uint16_t di_mode = be16_to_cpu(dip->di_mode);
-	uint8_t di_fmt = dip->di_format;
+	uint16_t di_mode;
+	uint8_t di_fmt;
+
+	/*
+	 * Magic / version / forkoff / V5 di_uuid+di_ino self-identification.
+	 * Reject blocks that don't actually look like a dinode — this filters
+	 * mkfs residue, journal blocks, and stray BMBT/dir blocks that happen
+	 * to land in an apparent inode chunk.
+	 *
+	 * In strict mode we reject; without it we still skip the obviously
+	 * impossible (bad magic) but tolerate the rest for max recall.
+	 */
+	if (be16_to_cpu(dip->di_magic) != XFS_DINODE_MAGIC)
+		return 0;
+
+	if (ctx->flags & RECOV_FLAG_STRICT_VERIFY) {
+		if (!dinode_verify_fast(ctx->mp, dip, ino))
+			return 0;
+	}
+
+	di_mode = be16_to_cpu(dip->di_mode);
+	di_fmt  = dip->di_format;
 
 	tier = classify_inode(dip);
 	if (tier == DEL_NONE)
@@ -277,7 +403,7 @@ recover_inode_process(recovery_context_t *ctx,
 	ri->di_size = be64_to_cpu(dip->di_size);
 	ri->del_tier = tier;
 	ri->fmt = di_fmt;
-	ri->nextents = be32_to_cpu(dip->di_nextents);
+	ri->nextents = (int)dinode_get_nextents(dip);
 
 	ctx->stats.inodes_deleted++;
 

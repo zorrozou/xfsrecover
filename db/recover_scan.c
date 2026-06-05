@@ -281,17 +281,29 @@ scan_ag_inodes(recovery_context_t *ctx, xfs_agnumber_t agno,
 					continue;
 
 				for (j = 0; j < inodes_per_block; j++) {
-					agino = rec_agino + blk * inodes_per_block + j;
+					int slot = blk * inodes_per_block + j;
+					int is_free = 0;
+					agino = rec_agino + slot;
 
-					/* Skip free inodes per inobt free mask */
+					/* Determine free state from inobt freemask */
 					{
 						xfs_inobt_rec_t *rp;
 						uint64_t freemask;
 						rp = XFS_INOBT_REC_ADDR(mp, block, i + 1);
 						freemask = be64_to_cpu(rp->ir_free);
-						if (freemask & (1ULL << (blk * inodes_per_block + j)))
-							continue;
+						is_free = !!(freemask & (1ULL << slot));
 					}
+
+					/*
+					 * In SCAN_FREED mode we look at every slot,
+					 * relying on dinode magic+UUID+ino verification
+					 * inside recover_inode_process to filter junk.
+					 *
+					 * Without it we keep the conservative behavior:
+					 * only allocated slots.
+					 */
+					if (is_free && !(ctx->flags & RECOV_FLAG_SCAN_FREED))
+						continue;
 
 					ctx->stats.inodes_total++;
 
@@ -362,13 +374,18 @@ scan_ag_inodes(recovery_context_t *ctx, xfs_agnumber_t agno,
 								continue;
 
 							for (k = 0; k < inodes_per_block; k++) {
-								if (irec.ir_free & (1ULL << (blk * inodes_per_block + k)))
+								int slot = blk * inodes_per_block + k;
+								int is_free =
+								    !!(irec.ir_free & (1ULL << slot));
+
+								if (is_free &&
+								    !(ctx->flags & RECOV_FLAG_SCAN_FREED))
 									continue;
 								ctx->stats.inodes_total++;
 								recover_inode_process(ctx,
 									(struct xfs_dinode *)((char *)dip + k * isize),
 									XFS_AGINO_TO_INO(mp, agno,
-										irec.ir_startino + blk * inodes_per_block + k),
+										irec.ir_startino + slot),
 									agno,
 									chunk_agbno + blk, k);
 							}

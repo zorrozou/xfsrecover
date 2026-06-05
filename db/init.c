@@ -425,13 +425,28 @@ int main(int argc, char **argv)
         struct xfs_buf  *bp;
         unsigned int    agcount;
 		int retval;
+		int extra_flags = 0;
+		int argi;
 
-	if (argc != 2) {
-		fprintf(stderr, "argument error!\n");
+	if (argc < 2) {
+		fprintf(stderr, "usage: xfsrecover [-r] [-s] [-q] <device>\n"
+				"  -r  scan freed inode slots (higher recall)\n"
+				"  -s  strict dinode verification (uuid+ino+CRC)\n"
+				"  -q  quieter (suppress per-block VERBOSE)\n");
 		exit(1);
 	}
 
-        fsdevice = argv[1];
+	/* Parse leading -options.  Last positional arg is device. */
+	for (argi = 1; argi < argc - 1; argi++) {
+		const char *a = argv[argi];
+		if (a[0] != '-') break;
+		if (!strcmp(a, "-r")) extra_flags |= RECOV_FLAG_SCAN_FREED;
+		else if (!strcmp(a, "-s")) extra_flags |= RECOV_FLAG_STRICT_VERIFY;
+		else if (!strcmp(a, "-q")) extra_flags |= 0x10000;  /* quiet sentinel */
+		else { fprintf(stderr, "unknown option %s\n", a); exit(2); }
+	}
+
+        fsdevice = argv[argi];
         if (!x.disfile)
                 x.volname = fsdevice;
         else
@@ -523,7 +538,9 @@ int main(int argc, char **argv)
 		rctx.mp = mp;
 		rctx.device_path = fsdevice;
 		rctx.output_dir = RECOVER_DIR;
-		rctx.flags = RECOV_FLAG_VERBOSE;
+		rctx.flags = RECOV_FLAG_VERBOSE | extra_flags;
+		if (extra_flags & 0x10000)
+			rctx.flags &= ~RECOV_FLAG_VERBOSE;
 		rctx.device_fd = open(fsdevice, O_RDONLY);
 		if (rctx.device_fd < 0) {
 			perror("open(device)");

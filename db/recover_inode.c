@@ -477,6 +477,148 @@ recover_inode_walk_extents(recovery_context_t *ctx,
 	return 0;
 }
 
+/* M4/D4 — interpret an inline (LOCAL format) data fork.
+ *
+ * For a regular file: it's just bytes (already handled by old path).
+ * For a directory  : it's xfs_dir2_sf_hdr + entries.  We extract
+ *                    (child_ino, name, parent_ino) into ctx->dir_entries.
+ * For a symlink    : it's the raw target string.
+ *
+ * Returns 1 if we consumed the data as something semantic (dir/symlink)
+ * and don't want it dumped as raw bytes; 0 to fall through to the old
+ * "dump raw inline data" path.
+ */
+static int
+recover_inode_local_semantic(recovery_context_t *ctx, recovered_inode_t *ri,
+			     struct xfs_dinode *dip,
+			     void *fork_ptr, int fork_size)
+{
+	uint16_t mode = ri->di_mode;
+	uint16_t type = mode & S_IFMT;
+
+	if (type == S_IFDIR) {
+		/* xfs_dir2_sf_hdr {count, i8count, parent[8]} */
+		uint8_t count, i8count;
+		int hdr_size, i;
+		uint8_t *p;
+
+		if (fork_size < 6) return 0;
+		count   = ((uint8_t *)fork_ptr)[0];
+		i8count = ((uint8_t *)fork_ptr)[1];
+		hdr_size = (i8count == 0) ? 6 : 10;
+		if (count == 0)
+			return 1;  /* empty dir, no entries */
+
+		/* Parent inode is the next 4 or 8 bytes after count/i8count.
+		 * Stored big-endian. */
+		xfs_ino_t parent_ino;
+		if (i8count == 0) {
+			parent_ino = ((uint64_t)((uint8_t *)fork_ptr)[2] << 24)
+				   | ((uint64_t)((uint8_t *)fork_ptr)[3] << 16)
+				   | ((uint64_t)((uint8_t *)fork_ptr)[4] <<  8)
+				   |  (uint64_t)((uint8_t *)fork_ptr)[5];
+		} else {
+			parent_ino = 0;
+			for (int b = 0; b < 8; b++)
+				parent_ino = (parent_ino << 8) |
+					((uint8_t *)fork_ptr)[2 + b];
+		}
+
+		ri->parent_ino = parent_ino;
+
+		/* Walk entries.  Each entry:
+		 *   u8 namelen
+		 *   u8 offset[2]
+		 *   u8 name[namelen]
+		 *   u8 filetype  (V3 / V5 only — ftype=1 in superblock)
+		 *   u8 ino[4 or 8]   (depends on i8count)
+		 */
+		int v3_ftype = xfs_sb_version_hascrc(&ctx->mp->m_sb) ? 1 : 0;
+		int ino_sz = (i8count == 0) ? 4 : 8;
+		p = (uint8_t *)fork_ptr + hdr_size;
+		uint8_t *end = (uint8_t *)fork_ptr + fork_size;
+
+		for (i = 0; i < count; i++) {
+			uint8_t namelen;
+			char namebuf[256];
+			xfs_ino_t child_ino;
+
+			if (p + 3 > end) break;
+			namelen = p[0];
+			if (namelen == 0 || namelen > 255) break;
+			if (p + 3 + namelen + (v3_ftype?1:0) + ino_sz > end) break;
+
+			memcpy(namebuf, p + 3, namelen);
+			namebuf[namelen] = '\0';
+
+			uint8_t *ino_p = p + 3 + namelen + (v3_ftype?1:0);
+			child_ino = 0;
+			for (int b = 0; b < ino_sz; b++)
+				child_ino = (child_ino << 8) | ino_p[b];
+
+			/* Reuse the existing dir_entries[] table; parent here
+			 * is THIS inode (ri->ino). */
+			if (ctx->dir_entry_count >= ctx->dir_entry_cap) {
+				int newcap = ctx->dir_entry_cap ? ctx->dir_entry_cap * 2 : 256;
+				void *q = realloc(ctx->dir_entries,
+					newcap * sizeof(*ctx->dir_entries));
+				if (!q) break;
+				ctx->dir_entries = q;
+				ctx->dir_entry_cap = newcap;
+			}
+			ctx->dir_entries[ctx->dir_entry_count].ino = child_ino;
+			ctx->dir_entries[ctx->dir_entry_count].parent_ino = ri->ino;
+			ctx->dir_entries[ctx->dir_entry_count].name = strdup(namebuf);
+			ctx->dir_entry_count++;
+
+			p += 3 + namelen + (v3_ftype?1:0) + ino_sz;
+		}
+
+		if (ctx->flags & RECOV_FLAG_VERBOSE)
+			printf("  C1: sf-dir ino=%llu parent=%llu count=%d\n",
+				(unsigned long long)ri->ino,
+				(unsigned long long)parent_ino, count);
+		return 1;
+	}
+
+	if (type == S_IFLNK) {
+		/* sf-symlink: fork data is the target path string, length = di_size */
+		uint64_t target_len = ri->di_size;
+		if (target_len == 0 || target_len > (uint64_t)fork_size) return 0;
+
+		char outpath[4096];
+		snprintf(outpath, sizeof(outpath),
+			"%s/symlinks/sf_ino%llu.txt",
+			ctx->output_dir,
+			(unsigned long long)ri->ino);
+		int fd = open(outpath, O_CREAT | O_WRONLY | O_TRUNC, 0644);
+		if (fd >= 0) {
+			ssize_t w = write(fd, fork_ptr, target_len);
+			(void)w;
+			ssize_t w2 = write(fd, "\n", 1);
+			(void)w2;
+			close(fd);
+		}
+		ctx->stats.chan[CHAN_C7]++;
+		{
+			char relpath[512];
+			snprintf(relpath, sizeof(relpath),
+				"symlinks/sf_ino%llu.txt",
+				(unsigned long long)ri->ino);
+			manifest_add_file(ctx, RECOV_TYPE_C7, ri->ino,
+				"sf_symlink", relpath, target_len);
+		}
+		if (ctx->flags & RECOV_FLAG_VERBOSE)
+			printf("  C1: sf-symlink ino=%llu len=%llu\n",
+				(unsigned long long)ri->ino,
+				(unsigned long long)target_len);
+		return 1;
+	}
+
+	/* Regular file LOCAL — fall through to raw dump */
+	return 0;
+}
+
 int
 recover_inode_local(recovery_context_t *ctx,
 		    recovered_inode_t *ri,
@@ -484,17 +626,24 @@ recover_inode_local(recovery_context_t *ctx,
 {
 	struct xfs_mount *mp = ctx->mp;
 	int fork_size;
+	void *fork_ptr;
+	int handled;
 
 	fork_size = XFS_DFORK_SIZE(dip, mp, XFS_DATA_FORK);
 	if (fork_size <= 0)
 		return 0;
+	fork_ptr = XFS_DFORK_PTR(dip, XFS_DATA_FORK);
 
+	/* M4/D4: try semantic handlers (sf-dir / sf-symlink) first */
+	handled = recover_inode_local_semantic(ctx, ri, dip, fork_ptr, fork_size);
+	if (handled)
+		return 0;
+
+	/* Fall back to "dump as raw bytes" for regular files */
 	ri->local_data = malloc(fork_size);
 	if (!ri->local_data)
 		return -1;
-
-	memcpy(ri->local_data, XFS_DFORK_PTR(dip, XFS_DATA_FORK), fork_size);
+	memcpy(ri->local_data, fork_ptr, fork_size);
 	ri->local_len = fork_size;
-
 	return 0;
 }

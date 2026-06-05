@@ -139,7 +139,8 @@ typedef struct {
 
 	/* C3 directory entry correlation */
 	struct {
-		xfs_ino_t   ino;
+		xfs_ino_t   ino;        /* child inode */
+		xfs_ino_t   parent_ino; /* parent dir inode (M3+) */
 		char        *name;
 	} *dir_entries;
 	int             dir_entry_count;

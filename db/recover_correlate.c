@@ -255,6 +255,109 @@ recover_output_inode(recovery_context_t *ctx, recovered_inode_t *ri)
 	return 0;
 }
 
+/* ─── M4: path-tree synthesis ─── */
+
+/* For each ino in dir_entries[], walk up via parent_ino to root.
+ * Returns malloc'd string like "a/b/c/file.txt", or NULL if no path.
+ * Caller frees.  Uses simple cycle guard (max 64 levels). */
+static char *
+build_path_for_ino(recovery_context_t *ctx, xfs_ino_t target_ino)
+{
+	xfs_ino_t cur = target_ino;
+	char *segments[64];
+	int nseg = 0;
+	int i;
+
+	while (nseg < 64) {
+		const char *name = NULL;
+		xfs_ino_t parent = 0;
+		for (i = 0; i < ctx->dir_entry_count; i++) {
+			if (ctx->dir_entries[i].ino == cur) {
+				name = ctx->dir_entries[i].name;
+				parent = ctx->dir_entries[i].parent_ino;
+				break;
+			}
+		}
+		if (!name)
+			break;
+		segments[nseg++] = strdup(name);
+		if (parent == 0 || parent == cur)
+			break;
+		cur = parent;
+	}
+
+	if (nseg == 0)
+		return NULL;
+
+	/* Concatenate in reverse order */
+	size_t total = 0;
+	for (i = 0; i < nseg; i++)
+		total += strlen(segments[i]) + 1;
+	char *path = malloc(total + 1);
+	if (!path) {
+		for (i = 0; i < nseg; i++) free(segments[i]);
+		return NULL;
+	}
+	path[0] = '\0';
+	for (i = nseg - 1; i >= 0; i--) {
+		strcat(path, segments[i]);
+		if (i > 0) strcat(path, "/");
+		free(segments[i]);
+	}
+	return path;
+}
+
+/* For every recovered file with non-zero ino, try to fill in a
+ * synthesized "tree path".  Updates rf->path if a path was built.
+ * Also creates symlinks under <output>/tree/<path> → <output>/<rf->path>
+ */
+static void
+synthesize_tree(recovery_context_t *ctx)
+{
+	recovered_file_t *rf;
+	char tree_dir[4096];
+	snprintf(tree_dir, sizeof(tree_dir), "%s/tree", ctx->output_dir);
+	mkdir(tree_dir, 0755);  /* may already exist */
+
+	for (rf = ctx->file_list; rf; rf = rf->next) {
+		char *spath;
+		if (rf->ino == 0)
+			continue;
+		spath = build_path_for_ino(ctx, rf->ino);
+		if (!spath)
+			continue;
+
+		/* mkdir -p <tree_dir>/<dirname(spath)> */
+		char tree_path[8192];
+		snprintf(tree_path, sizeof(tree_path), "%s/%s", tree_dir, spath);
+		char *slash = strrchr(tree_path, '/');
+		if (slash) {
+			*slash = '\0';
+			char tmp[8192];
+			snprintf(tmp, sizeof(tmp), "mkdir -p '%s'", tree_path);
+			int rc = system(tmp);
+			(void)rc;
+			*slash = '/';
+		}
+
+		/* symlink -f <output_dir>/<rf->path> tree/<spath>
+		 * (use ../<rf->path> from tree dir) */
+		char rel_target[8192];
+		snprintf(rel_target, sizeof(rel_target), "../%s", rf->path);
+		unlink(tree_path);  /* in case of re-run */
+		if (symlink(rel_target, tree_path) == 0) {
+			/* Update manifest's path to the synthesized one */
+			char *new_path = malloc(strlen("tree/") + strlen(spath) + 1);
+			if (new_path) {
+				sprintf(new_path, "tree/%s", spath);
+				free(rf->path);
+				rf->path = new_path;
+			}
+		}
+		free(spath);
+	}
+}
+
 /* ─── Finalize ─── */
 
 int
@@ -265,6 +368,10 @@ recover_output_finish(recovery_context_t *ctx)
 
 	if (!manifest_fp)
 		return 0;
+
+	/* M4: synthesize path tree before writing manifest, so the path
+	 * field reflects the symbolic location. */
+	synthesize_tree(ctx);
 
 	/* Write all entries from file_list */
 	for (rf = ctx->file_list; rf; rf = rf->next) {

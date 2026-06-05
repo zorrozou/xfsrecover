@@ -54,6 +54,7 @@ dir_add_name(recovery_context_t *ctx, xfs_ino_t ino, char *name, int namelen,
 	}
 
 	ctx->dir_entries[ctx->dir_entry_count].ino = ino;
+	ctx->dir_entries[ctx->dir_entry_count].parent_ino = parent_ino;
 	ctx->dir_entries[ctx->dir_entry_count].name = malloc(namelen + 1);
 	if (!ctx->dir_entries[ctx->dir_entry_count].name)
 		return -1;
@@ -61,8 +62,6 @@ dir_add_name(recovery_context_t *ctx, xfs_ino_t ino, char *name, int namelen,
 	ctx->dir_entries[ctx->dir_entry_count].name[namelen] = '\0';
 	ctx->dir_entry_count++;
 
-	(void)parent_ino;  /* M3: parent_ino captured but not yet used by Correlator;
-			    * M4 will plumb it through to recovered_inode_t.parent_ino */
 	return 0;
 }
 

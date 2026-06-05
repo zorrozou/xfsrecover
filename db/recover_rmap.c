@@ -18,10 +18,18 @@
 
 /*
  * Walk the RMAP B+tree for one AG.
+ * outfd: dump file (always written)
+ * orphan_dispatch: when nonzero, for INODE-owner records the function reads
+ *   the underlying physical block and runs it through process_free_block-style
+ *   magic dispatch (recover_bmbt_process / recover_dir_process / etc.).
+ *   This catches blocks that BNO Pass 3 missed because they're still marked
+ *   "allocated" but their owner inode has been freed/reclaimed (corruption
+ *   or freed-but-not-yet-rebalanced state).
  */
 static int
 walk_rmap_tree(recovery_context_t *ctx, xfs_agnumber_t agno,
-		xfs_agblock_t root, int nlevels, FILE *outfd)
+		xfs_agblock_t root, int nlevels, FILE *outfd,
+		int orphan_dispatch)
 {
 	struct xfs_mount *mp = ctx->mp;
 	struct xfs_btree_block *block;
@@ -96,6 +104,35 @@ walk_rmap_tree(recovery_context_t *ctx, xfs_agnumber_t agno,
 				is_unwritten ? "UNWRITTEN " : "");
 
 			count++;
+
+			/* M3/C5: orphan dispatch — the BMBT bit on rm_offset
+			 * means the physical block IS a BMBT block (not a
+			 * data extent).  Hand it to recover_bmbt_process so
+			 * its bb_owner attribution kicks in.  This catches
+			 * BMBT blocks that BNO/AGFL Pass 3 missed (still
+			 * marked allocated). */
+			if (orphan_dispatch && is_bmbt && !XFS_RMAP_NON_INODE_OWNER(owner)) {
+				int bsize = mp->m_sb.sb_blocksize;
+				void *pbuf;
+				xfs_daddr_t bdaddr;
+				bdaddr = XFS_AGB_TO_DADDR(mp, agno, startblock);
+				pbuf = malloc(bsize);
+				if (pbuf) {
+					ssize_t n = pread(ctx->device_fd, pbuf,
+						bsize, (off_t)bdaddr * BBSIZE);
+					if (n == bsize) {
+						/* read_inode_chunk-style */
+						uint32_t blk_magic =
+							be32_to_cpu(*(uint32_t *)pbuf);
+						if (blk_magic == XFS_BMAP_CRC_MAGIC ||
+						    blk_magic == XFS_BMAP_MAGIC)
+							recover_bmbt_process(ctx,
+								(struct xfs_btree_block *)pbuf,
+								agno, startblock);
+					}
+					free(pbuf);
+				}
+			}
 		}
 	} else {
 		/* Internal node — recurse into children */
@@ -109,7 +146,7 @@ walk_rmap_tree(recovery_context_t *ctx, xfs_agnumber_t agno,
 
 			child_blk = be32_to_cpu(pp[i]);
 			walk_rmap_tree(ctx, agno, child_blk,
-					nlevels - 1, outfd);
+					nlevels - 1, outfd, orphan_dispatch);
 		}
 	}
 
@@ -171,7 +208,8 @@ recover_rmap_walk(recovery_context_t *ctx)
 			printf("  AG %u RMAP: root=%u levels=%d\n",
 				agno, root, nlevels);
 
-		n = walk_rmap_tree(ctx, agno, root, nlevels, outfd);
+		n = walk_rmap_tree(ctx, agno, root, nlevels, outfd,
+			/* orphan_dispatch */ 1);
 		if (n > 0) {
 			total_records += n;
 			if (ctx->flags & RECOV_FLAG_VERBOSE)

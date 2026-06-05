@@ -36,9 +36,12 @@ dir3_data_entsize(int namelen)
 			XFS_DIR2_DATA_ALIGN);
 }
 
-/* Store a name mapping for later correlation */
+/* Store a name mapping for later correlation.
+ * parent_ino: the dir inode that owned this block (V5 dir3 only),
+ * 0 if unknown (V4 / no owner). */
 static int
-dir_add_name(recovery_context_t *ctx, xfs_ino_t ino, char *name, int namelen)
+dir_add_name(recovery_context_t *ctx, xfs_ino_t ino, char *name, int namelen,
+	     xfs_ino_t parent_ino)
 {
 	if (ctx->dir_entry_count >= ctx->dir_entry_cap) {
 		int newcap = ctx->dir_entry_cap ? ctx->dir_entry_cap * 2 : 256;
@@ -58,6 +61,8 @@ dir_add_name(recovery_context_t *ctx, xfs_ino_t ino, char *name, int namelen)
 	ctx->dir_entries[ctx->dir_entry_count].name[namelen] = '\0';
 	ctx->dir_entry_count++;
 
+	(void)parent_ino;  /* M3: parent_ino captured but not yet used by Correlator;
+			    * M4 will plumb it through to recovered_inode_t.parent_ino */
 	return 0;
 }
 
@@ -70,12 +75,16 @@ recover_dir_process(recovery_context_t *ctx, void *buf,
 	uint32_t magic = be32_to_cpu(*(uint32_t *)buf);
 	int v5, hdr_size, offset, end;
 	int count = 0;
+	xfs_ino_t parent_ino = 0;
 
 	switch (magic) {
 	case XFS_DIR3_DATA_MAGIC:
 	case XFS_DIR3_BLOCK_MAGIC:
 		v5 = 1;
 		hdr_size = sizeof(struct xfs_dir3_data_hdr);
+		/* M3/C1: owner inode at xfs_dir3_blk_hdr.owner */
+		parent_ino = be64_to_cpu(
+			((struct xfs_dir3_data_hdr *)buf)->hdr.owner);
 		break;
 	case XFS_DIR2_DATA_MAGIC:
 	case XFS_DIR2_BLOCK_MAGIC:
@@ -121,7 +130,8 @@ recover_dir_process(recovery_context_t *ctx, void *buf,
 			if (ino > 0) {
 				dir_add_name(ctx, ino,
 					     (char *)entry->name,
-					     entry->namelen);
+					     entry->namelen,
+					     parent_ino);
 				count++;
 			}
 		}
@@ -131,8 +141,8 @@ recover_dir_process(recovery_context_t *ctx, void *buf,
 
 	ctx->stats.chan[CHAN_C3]++;
 	if (ctx->flags & RECOV_FLAG_VERBOSE && count > 0)
-		printf("  C3: dir block ag=%u agbno=%u entries=%d\n",
-			agno, agbno, count);
+		printf("  C3: dir block ag=%u agbno=%u entries=%d parent=%llu\n",
+			agno, agbno, count, (unsigned long long)parent_ino);
 
 	return 0;
 }

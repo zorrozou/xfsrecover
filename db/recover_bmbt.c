@@ -16,10 +16,12 @@
 static int process_bmbt_leaf(recovery_context_t *ctx,
 			      struct xfs_btree_block *block,
 			      xfs_agnumber_t agno,
-			      xfs_agblock_t agbno);
+			      xfs_agblock_t agbno,
+			      xfs_ino_t owner_ino);
 static int walk_bmbt_children(recovery_context_t *ctx,
 			       struct xfs_btree_block *block,
-			       xfs_agnumber_t agno, int level);
+			       xfs_agnumber_t agno, int level,
+			       xfs_ino_t owner_ino);
 
 /* Write recovered data blocks from an extent record */
 static int
@@ -27,7 +29,8 @@ recover_bmbt_extent(recovery_context_t *ctx,
 		     xfs_bmbt_irec_t *irec,
 		     xfs_agnumber_t agno,
 		     xfs_agblock_t agbno,
-		     int ext_seq)
+		     int ext_seq,
+		     xfs_ino_t owner_ino)
 {
 	struct xfs_mount *mp = ctx->mp;
 	char outpath[4096];
@@ -36,8 +39,17 @@ recover_bmbt_extent(recovery_context_t *ctx,
 	int outfd;
 	uint64_t total;
 
-	snprintf(outpath, sizeof(outpath), "%s/files/bmb_%u_%u_ext%d.recovered",
-		ctx->output_dir, agno, agbno, ext_seq);
+	/* Output file name carries owner inode if known — that gives M3
+	 * a much cleaner cross-reference than the old "bmb_<ag>_<agbno>" form. */
+	if (owner_ino)
+		snprintf(outpath, sizeof(outpath),
+			"%s/files/bmb_ino%llu_ext%d.recovered",
+			ctx->output_dir,
+			(unsigned long long)owner_ino, ext_seq);
+	else
+		snprintf(outpath, sizeof(outpath),
+			"%s/files/bmb_%u_%u_ext%d.recovered",
+			ctx->output_dir, agno, agbno, ext_seq);
 
 	outfd = open(outpath, O_CREAT | O_WRONLY | O_TRUNC | O_LARGEFILE, 0644);
 	if (outfd < 0) {
@@ -87,11 +99,22 @@ recover_bmbt_extent(recovery_context_t *ctx,
 	{
 		char relpath[512];
 		char mname[256];
-		snprintf(relpath, sizeof(relpath), "files/bmb_%u_%u_ext%d.recovered",
-			agno, agbno, ext_seq);
-		snprintf(mname, sizeof(mname), "bmb_%u_%u_ext%d",
-			agno, agbno, ext_seq);
-		manifest_add_file(ctx, RECOV_TYPE_C2, 0, mname, relpath, total);
+		if (owner_ino) {
+			snprintf(relpath, sizeof(relpath),
+				"files/bmb_ino%llu_ext%d.recovered",
+				(unsigned long long)owner_ino, ext_seq);
+			snprintf(mname, sizeof(mname),
+				"bmb_ino%llu_ext%d",
+				(unsigned long long)owner_ino, ext_seq);
+		} else {
+			snprintf(relpath, sizeof(relpath),
+				"files/bmb_%u_%u_ext%d.recovered",
+				agno, agbno, ext_seq);
+			snprintf(mname, sizeof(mname),
+				"bmb_%u_%u_ext%d",
+				agno, agbno, ext_seq);
+		}
+		manifest_add_file(ctx, RECOV_TYPE_C2, owner_ino, mname, relpath, total);
 	}
 
 	if (ctx->flags & RECOV_FLAG_VERBOSE)
@@ -104,12 +127,15 @@ recover_bmbt_extent(recovery_context_t *ctx,
 	return 0;
 }
 
-/* Process a BMBT leaf block — extract extent records */
+/* Process a BMBT leaf block — extract extent records.
+ * owner_ino: inode that owns this BMBT block (from bb_u.l.bb_owner),
+ *            0 if unknown. */
 static int
 process_bmbt_leaf(recovery_context_t *ctx,
 		   struct xfs_btree_block *block,
 		   xfs_agnumber_t agno,
-		   xfs_agblock_t agbno)
+		   xfs_agblock_t agbno,
+		   xfs_ino_t owner_ino)
 {
 	struct xfs_mount *mp = ctx->mp;
 	xfs_bmbt_rec_t *rec;
@@ -125,7 +151,8 @@ process_bmbt_leaf(recovery_context_t *ctx,
 		libxfs_bmbt_disk_get_all(&rec[i], &irec);
 
 		if (irec.br_blockcount > 0)
-			recover_bmbt_extent(ctx, &irec, agno, agbno, ext_seq++);
+			recover_bmbt_extent(ctx, &irec, agno, agbno,
+				ext_seq++, owner_ino);
 	}
 
 	return 0;
@@ -136,7 +163,8 @@ static int
 walk_bmbt_children(recovery_context_t *ctx,
 		    struct xfs_btree_block *block,
 		    xfs_agnumber_t agno,
-		    int level)
+		    int level,
+		    xfs_ino_t owner_ino)
 {
 	struct xfs_mount *mp = ctx->mp;
 	xfs_bmbt_ptr_t *pp;
@@ -159,9 +187,10 @@ walk_bmbt_children(recovery_context_t *ctx,
 
 		struct xfs_btree_block *child = bp->b_addr;
 		if (level == 1) {
-			process_bmbt_leaf(ctx, child, agno, 0);
+			process_bmbt_leaf(ctx, child, agno, 0, owner_ino);
 		} else {
-			walk_bmbt_children(ctx, child, agno, level - 1);
+			walk_bmbt_children(ctx, child, agno, level - 1,
+				owner_ino);
 		}
 		libxfs_putbuf(bp);
 	}
@@ -180,6 +209,7 @@ recover_bmbt_process(recovery_context_t *ctx,
 	(void)ctx->mp;
 	uint32_t magic;
 	int level;
+	xfs_ino_t owner_ino = 0;
 
 	magic = be32_to_cpu(block->bb_magic);
 	if (magic != XFS_BMAP_CRC_MAGIC && magic != XFS_BMAP_MAGIC)
@@ -187,15 +217,24 @@ recover_bmbt_process(recovery_context_t *ctx,
 
 	level = be16_to_cpu(block->bb_level);
 
+	/* M3/C1: V5 BMBT blocks self-identify the owning inode in their
+	 * long-form header (bb_u.l.bb_owner).  This lets the recovered
+	 * extents be cross-referenced to a specific inode without
+	 * Correlator guessing. */
+	if (magic == XFS_BMAP_CRC_MAGIC)
+		owner_ino = be64_to_cpu(block->bb_u.l.bb_owner);
+
 	if (ctx->flags & RECOV_FLAG_VERBOSE)
-		printf("  C2: BMBT block at ag=%u agbno=%u level=%d numrecs=%u\n",
+		printf("  C2: BMBT block at ag=%u agbno=%u level=%d "
+			"numrecs=%u owner=%llu\n",
 			agno, agbno, level,
-			be16_to_cpu(block->bb_numrecs));
+			be16_to_cpu(block->bb_numrecs),
+			(unsigned long long)owner_ino);
 
 	if (level == 0) {
-		process_bmbt_leaf(ctx, block, agno, agbno);
+		process_bmbt_leaf(ctx, block, agno, agbno, owner_ino);
 	} else {
-		walk_bmbt_children(ctx, block, agno, level);
+		walk_bmbt_children(ctx, block, agno, level, owner_ino);
 	}
 
 	return 0;

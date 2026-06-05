@@ -108,6 +108,7 @@ recover_attr_leaf_process(recovery_context_t *ctx, void *buf,
 	char outpath[4096];
 	int outfd;
 	int entries_out = 0;
+	xfs_ino_t owner_ino = 0;
 
 	magic = be16_to_cpu(*(uint16_t *)((char *)buf + 8));
 
@@ -121,6 +122,8 @@ recover_attr_leaf_process(recovery_context_t *ctx, void *buf,
 		struct xfs_attr3_leafblock *leaf = buf;
 		count = be16_to_cpu(leaf->hdr.count);
 		hdr_size = sizeof(struct xfs_attr3_leaf_hdr);
+		/* M3/C1: V5 attr leaf carries owner in da3_blkinfo (offset 48) */
+		owner_ino = be64_to_cpu(leaf->hdr.info.owner);
 	} else {
 		xfs_attr_leafblock_t *leaf = buf;
 		count = be16_to_cpu(leaf->hdr.count);
@@ -186,17 +189,19 @@ recover_attr_leaf_process(recovery_context_t *ctx, void *buf,
 
 	ctx->stats.chan[CHAN_C7]++;
 
-		/* Register in unified manifest */
+		/* Register in unified manifest with owner attribution (M3/C1) */
 		{
 			char relpath[512];
 			snprintf(relpath, sizeof(relpath), "xattr/attr_%u_%u.txt",
 				agno, agbno);
-			manifest_add_file(ctx, RECOV_TYPE_C7, 0, "xattr_leaf", relpath, 0);
+			manifest_add_file(ctx, RECOV_TYPE_C7, owner_ino,
+				"xattr_leaf", relpath, 0);
 		}
 
 	if (ctx->flags & RECOV_FLAG_VERBOSE)
-		printf("  C7: xattr leaf at ag=%u agbno=%u entries=%d\n",
-			agno, agbno, entries_out);
+		printf("  C7: xattr leaf at ag=%u agbno=%u entries=%d owner=%llu\n",
+			agno, agbno, entries_out,
+			(unsigned long long)owner_ino);
 
 	return 1;
 }

@@ -429,10 +429,11 @@ int main(int argc, char **argv)
 		int argi;
 
 	if (argc < 2) {
-		fprintf(stderr, "usage: xfsrecover [-r] [-s] [-q] <device>\n"
+		fprintf(stderr, "usage: xfsrecover [-r] [-s] [-q] [-J] <device>\n"
 				"  -r  scan freed inode slots (higher recall)\n"
 				"  -s  strict dinode verification (uuid+ino+CRC)\n"
-				"  -q  quieter (suppress per-block VERBOSE)\n");
+				"  -q  quieter (suppress per-block VERBOSE)\n"
+				"  -J  skip journal scan (M5 work-in-progress)\n");
 		exit(1);
 	}
 
@@ -442,6 +443,7 @@ int main(int argc, char **argv)
 		if (a[0] != '-') break;
 		if (!strcmp(a, "-r")) extra_flags |= RECOV_FLAG_SCAN_FREED;
 		else if (!strcmp(a, "-s")) extra_flags |= RECOV_FLAG_STRICT_VERIFY;
+		else if (!strcmp(a, "-J")) extra_flags |= RECOV_FLAG_NO_JOURNAL;
 		else if (!strcmp(a, "-q")) extra_flags |= 0x10000;  /* quiet sentinel */
 		else { fprintf(stderr, "unknown option %s\n", a); exit(2); }
 	}

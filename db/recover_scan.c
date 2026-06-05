@@ -109,7 +109,8 @@ run_recovery(recovery_context_t *ctx)
 		recover_rmap_walk(ctx);
 
 	/* Pass 5: Journal scan (C4) */
-	recover_journal_scan(ctx);
+	if (!(ctx->flags & RECOV_FLAG_NO_JOURNAL))
+		recover_journal_scan(ctx);
 
 	/* Finalize output */
 	recover_output_finish(ctx);
@@ -176,6 +177,56 @@ pass1_ag_headers(recovery_context_t *ctx)
 				agno,
 				ctx->ag_info[agno].bno_root,
 				ctx->ag_info[agno].cnt_root);
+
+		/* M2/B1: scan AGFL — the freelist holds blocks that have
+		 * been released from btrees but not yet returned to the
+		 * BNO tree.  These often contain orphan BMBT/dir/symlink/attr
+		 * blocks recently belonging to deleted files.  Magic-dispatch
+		 * each one through process_free_block (defined below). */
+		{
+			struct xfs_buf *agfl_bp;
+			xfs_daddr_t agfl_daddr;
+			__be32 *agfl_bno;
+			int agfl_size, hits = 0;
+			int bsize = mp->m_sb.sb_blocksize;
+			void *pbuf;
+
+			agfl_daddr = XFS_AG_DADDR(mp, agno, XFS_AGFL_DADDR(mp));
+			agfl_bp = read_meta_buf(mp, agfl_daddr,
+				XFS_FSS_TO_BB(mp, 1));
+			if (agfl_bp) {
+				/* V5 AGFL has CRC header at the start; pre-V5 starts at offset 0.
+				 * The bno array is at offsetof(xfs_agfl, agfl_bno) for V5.
+				 */
+				int has_crc = xfs_sb_version_hascrc(&mp->m_sb);
+				int hdr_off = has_crc ?
+					(int)offsetof(struct xfs_agfl, agfl_bno) : 0;
+				agfl_size = (mp->m_sb.sb_sectsize - hdr_off) /
+					(int)sizeof(__be32);
+				agfl_bno = (__be32 *)((char *)agfl_bp->b_addr + hdr_off);
+
+				for (int k = 0; k < agfl_size; k++) {
+					xfs_agblock_t fbno = be32_to_cpu(agfl_bno[k]);
+					xfs_daddr_t bdaddr;
+					if (fbno == 0 || fbno == NULLAGBLOCK)
+						continue;
+					/* Bound to AG size to defend against random data */
+					if (fbno >= mp->m_sb.sb_agblocks)
+						continue;
+					bdaddr = XFS_AGB_TO_DADDR(mp, agno, fbno);
+					pbuf = read_inode_chunk(ctx, bdaddr, bsize);
+					if (!pbuf)
+						continue;
+					process_free_block(ctx, pbuf, agno, fbno);
+					free(pbuf);
+					hits++;
+				}
+				libxfs_putbuf(agfl_bp);
+				if (ctx->flags & RECOV_FLAG_VERBOSE)
+					printf("  AG %u AGFL: scanned %d entries\n",
+						agno, hits);
+			}
+		}
 
 		libxfs_putbuf(agf_bp);
 		libxfs_putbuf(agi_bp);
@@ -252,6 +303,8 @@ scan_ag_inodes(recovery_context_t *ctx, xfs_agnumber_t agno,
 			struct xfs_inobt_rec_incore irec;
 			xfs_agblock_t chunk_agbno;
 			int nblocks;
+			uint16_t holemask;
+			int chunk_inodes;
 
 			xfs_inobt_btrec_to_irec(mp,
 				(union xfs_btree_rec *)XFS_INOBT_REC_ADDR(mp, block, i + 1),
@@ -259,13 +312,29 @@ scan_ag_inodes(recovery_context_t *ctx, xfs_agnumber_t agno,
 			rec_agino = irec.ir_startino;
 			chunk_agbno = XFS_AGINO_TO_AGBNO(mp, rec_agino);
 
-			/* Guard: chunk at AG block 0 overlaps metadata 
-			 * (superblock/AGF/AGI/AGFL). Dirty inobt on 
-			 * heavily-modified FS can contain stale records 
-			 * with startino=0. Skip them. */ 
-			if (chunk_agbno == 0) 
+			/* Guard: chunk at AG block 0 overlaps metadata
+			 * (superblock/AGF/AGI/AGFL). Dirty inobt on
+			 * heavily-modified FS can contain stale records
+			 * with startino=0. Skip them. */
+			if (chunk_agbno == 0)
 				continue;
 
+			/* M2/A4 sparse-inode support.
+			 * On sparse-inode filesystems an inobt record may have
+			 * a non-zero holemask: each bit covers
+			 * XFS_INODES_PER_HOLEMASK_BIT (= XFS_INODES_PER_CHUNK/16 = 4)
+			 * inodes; a set bit means those inode positions are NOT
+			 * actually backed by allocated blocks (the underlying agbno
+			 * is not part of the inode chunk).
+			 *
+			 * For "full" chunk records (holemask == 0) ir_count is 64
+			 * (XFS_INODES_PER_CHUNK).  On sparse records ir_count gives
+			 * the actual allocated inode count.
+			 */
+			holemask = irec.ir_holemask;
+			chunk_inodes = irec.ir_count;
+			if (chunk_inodes == 0)
+				chunk_inodes = XFS_INODES_PER_CHUNK;
 
 			nblocks = (XFS_INODES_PER_CHUNK * isize) / bsize;
 
@@ -273,6 +342,25 @@ scan_ag_inodes(recovery_context_t *ctx, xfs_agnumber_t agno,
 			for (int blk = 0; blk < nblocks; blk++) {
 				xfs_daddr_t chunk_daddr;
 				struct xfs_dinode *dip;
+				int holebit_lo, holebit_hi, blk_inodes_per_holebit;
+				int blk_is_hole;
+
+				/* M2/A4: skip sparse holes — those agbno's are not
+				 * inode storage; reading them returns dir/bmbt/free
+				 * blocks and would feed garbage to verify_fast. */
+				blk_inodes_per_holebit = XFS_INODES_PER_HOLEMASK_BIT;
+				holebit_lo = (blk * inodes_per_block) / blk_inodes_per_holebit;
+				holebit_hi = ((blk + 1) * inodes_per_block - 1) /
+					     blk_inodes_per_holebit;
+				blk_is_hole = 1;
+				for (int hb = holebit_lo; hb <= holebit_hi; hb++) {
+					if (!(holemask & (1U << hb))) {
+						blk_is_hole = 0;
+						break;
+					}
+				}
+				if (blk_is_hole)
+					continue;
 
 				chunk_daddr = XFS_AGB_TO_DADDR(mp, agno,
 					chunk_agbno + blk);
@@ -348,6 +436,7 @@ scan_ag_inodes(recovery_context_t *ctx, xfs_agnumber_t agno,
 						struct xfs_inobt_rec_incore irec;
 						xfs_agblock_t chunk_agbno;
 						int nblocks;
+						uint16_t holemask;
 
 						xfs_inobt_btrec_to_irec(mp,
 							(union xfs_btree_rec *)XFS_INOBT_REC_ADDR(mp, child_blk_ptr, j + 1),
@@ -360,12 +449,29 @@ scan_ag_inodes(recovery_context_t *ctx, xfs_agnumber_t agno,
 				if (chunk_agbno == 0)
 					continue;
 
+						holemask = irec.ir_holemask;
 						nblocks = (XFS_INODES_PER_CHUNK * isize) / bsize;
 
 						for (int blk = 0; blk < nblocks; blk++) {
 							struct xfs_dinode *dip;
 							xfs_daddr_t chunk_daddr;
 							int k;
+							int holebit_lo, holebit_hi;
+							int blk_is_hole;
+
+							/* M2/A4 sparse hole skip — same as leaf path */
+							holebit_lo = (blk * inodes_per_block) /
+								XFS_INODES_PER_HOLEMASK_BIT;
+							holebit_hi = ((blk + 1) * inodes_per_block - 1) /
+								XFS_INODES_PER_HOLEMASK_BIT;
+							blk_is_hole = 1;
+							for (int hb = holebit_lo; hb <= holebit_hi; hb++) {
+								if (!(holemask & (1U << hb))) {
+									blk_is_hole = 0; break;
+								}
+							}
+							if (blk_is_hole)
+								continue;
 
 							chunk_daddr = XFS_AGB_TO_DADDR(mp, agno,
 								chunk_agbno + blk);

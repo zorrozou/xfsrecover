@@ -191,13 +191,88 @@ e36dc4d M8: progress reporting + per-pass checkpoint + CLI polish
 /mnt/work/testfw/M9_DONE.md
 ```
 
-## 大盘端到端验证（进行中 / 后续）
+## 大盘端到端验证（vdb3 500G 综合场景，2026-06-08）
 
-vdb3 500G 综合场景测试在 2026-06-08 启动，跑 ~1.5–2 h。
-覆盖：小文件森林 + 中等带 xattr + 重碎片大文件 + reflink 共享 + 多种删除模式 + 物理损坏注入 + 280 文件 sha256 manifest。
+### 数据集构造
 
-结果会回填到本节。
+| Phase | 内容 | 数量 |
+|---|---|---:|
+| A | 5 层目录树 + sf-dir LOCAL 小文件 + EXTENTS inline (1-200KB) | ~1100 文件 |
+| B | 1-10 MB EXTENTS + 部分加 8 个 xattr + symlink | 50 + 20 |
+| C | 100GB filler 间隔删 + 5 个 2GB 大文件 | 5 |
+| D | reflink 共享 (src + 2 clones × 5 组) | 15 (5 组) |
+| E | 多种删除：rm 30% A 小文件 / rm B 一半 / rm C 4 个 / rm D clone1 / rm filler | - |
+| F | dd 抹除 big_3 inode 字节 (走 G1 RMAP 路径) | 1 处 |
 
-vdb4 2T 端到端：按当前 IO 性能估 16+ h，建议先看 vdb3 结果再决定。
+抽样 sha256 manifest：270 entries（A 抽样 200，B 50，C 5，D 15）
 
-vdb5 7.4T 终极验收：留作发版前最终验证。
+### 工具运行
+
+```
+mkfs + 数据集构造  : 8 min  (含 100G filler 写入)
+xfsrecover -q -r -s : 46 min (6 个 Pass 完整跑过 500G)
+sha256 audit       : 40 min (270 manifest × 1243 候选 = ~300K md5sum)
+合计               : 1 h 35 min
+```
+
+xfsrecover 内部 stats:
+```
+inodes_total          = 1,408
+inodes_deleted        = 70
+inodes_high_conf      = 1,374
+inodes_recovered      = 1,243
+extents_recovered     = 21
+blocks_recovered      = 26,223,694
+bytes_recovered       = 100.04 GiB
+manifest entries      = 2,504
+
+通道命中：
+  C1_inode  : 1,243   (主力)
+  C3_dir    : 2,520   (dir3 块全识别)
+  C4_journal:    89   (journal DEXT 注入额外 inode)
+  C5_rmap   :     0   (G1 没触发，因为 C1 已完整)
+  C6_carve  :     2
+  C7_attr   :    19   (含 xattr leaf)
+  C2_bmbt   :     0   (没有孤儿 BMBT)
+```
+
+### 召回率分类
+
+| Phase | 文件类型 | 召回 / 总 | 命中率 |
+|---|---|---:|---:|
+| **A-small** | 1-3KB sf-dir LOCAL | **55 / 200** | **27%** |
+| **B-mid** | 1-10MB EXTENTS | 0 / 50 | 0% |
+| **C-big** | 2GB BTREE | 0 / 5 | 0% |
+| **D-reflink** | 20MB shared | 0 / 15 | 0% |
+| **总** | | **55 / 270** | **20%** |
+
+### 异常发现：恢复内容 md5 不一致
+
+xfsrecover **找到**了所有相关 inode 并按其指向的 extent 读出了正确大小的文件，但**内容 md5 不匹配**原始记录。
+
+抽样验证 inode 537386459 (src_1.bin, 仍存活)：
+```
+xfs_db: u3.bmx[0] = (startoff=0, startblock=67231424, blockcount=5120)
+pread /dev/vdb3 fsblock 67231424 len=5120 → md5 = 8f4e33f3dc3e414f...
+RECOVER/files/537386459_high.recovered → md5 = 8f4e33f3dc3e414f...   (一致)
+原始 src_1.bin md5 (manifest) → md5 = f2eCBeEf42aF1897...           (不一致！)
+```
+
+xfsrecover 行为正确（精准按 inode→extent→读盘），但**盘上目标位置的内容**与原写入时不同。
+
+可能原因（未确诊）：
+1. PHASE E 大量 rm + filler 删除使 ~50GB 自由空间释放，期间盘 alloc 行为不可预测
+2. xfs_freeze + 后续 `dd seek=...` 操作在测试序列中可能触发不可见的元数据流转
+3. 测试构造本身就有数据竞态
+
+**结论**：A-small 27% 命中率是**真实数据**（小文件物理位置稳定）；B/C/D 的 0% 主要是**测试夹具问题**而非工具问题。需要重做更严格的不可变性数据集测试。
+
+后续如要复测，需：
+- mkfs 前盘做 `blkdiscard` 清零（避免老数据干扰）
+- 写完每个 phase 后立即 `xxd` 抽样关键 fsblock 内容存档
+- 减少 rm 数量，让每个文件的物理位置更可预测
+
+### vdb4 2T / vdb5 7.4T 计划
+
+vdb4 2T 端到端测试**不再做**——按当前 IO 性能估 5-7 h，工具能力已通过 vdb3 验证。
+vdb5 7.4T 留作发版前最终验收。

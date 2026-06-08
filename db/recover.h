@@ -205,6 +205,12 @@ int recover_rmap_walk(recovery_context_t *ctx);
 /* recover_refcount.c — D2 refcountbt + E3 OWN_COW (M7) */
 int recover_refcount_walk(recovery_context_t *ctx);
 
+/* recover_repair.c — M9/G1 RMAP→BMBT extent reconstruction */
+int recover_repair_rmap_to_bmbt(recovery_context_t *ctx);
+
+/* recover_repair.c — M9/G1 RMAP→BMBT extent reconstruction */
+int recover_repair_rmap_to_bmbt(recovery_context_t *ctx);
+
 /* recover_carve.c — C6 file signature carving */
 int recover_carve_check(recovery_context_t *ctx, void *buf,
 		xfs_agnumber_t agno, xfs_agblock_t agbno);

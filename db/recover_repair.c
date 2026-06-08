@@ -1,0 +1,270 @@
+/*
+ * M9/G1 — Reconstruct BMBT extent maps from RMAP records.
+ *
+ * Inspired by fs/xfs/scrub/bmap_repair.c.  When an inode core is gone
+ * (zeroed by xfs_inode_uninit, or physically damaged) but the rmapbt
+ * still carries (block, owner=ino, offset) tuples, we can rebuild
+ * the file's extent map by:
+ *   1. Walking the rmapbt across every AG, collecting all records
+ *      whose owner is a regular inode (not a special metadata owner).
+ *   2. Grouping by owner ino.
+ *   3. For each ino, sorting the records by file offset (XFS_RMAP_OFF).
+ *   4. Stitching them into a recovered_inode_t and pushing it through
+ *      the standard recover_output_inode path so the data blocks get
+ *      copied out exactly the same way as a Pass-2 inode discovery.
+ *
+ * Skips inos that have already been processed (Pass 2 inobt walk or
+ * journal injection) — those have authoritative metadata.  This pass
+ * is the last-resort backstop for inodes the upstream channels missed.
+ *
+ * Bounds:
+ *  - Only inode-owner records are considered (owner != negative
+ *    metadata sentinels).
+ *  - Records flagged as BMBT block owners (rm_offset & BMBT_BLOCK)
+ *    or attr-fork (rm_offset & ATTR_FORK) are skipped — those are
+ *    metadata segments, not data extents.
+ *  - We don't have the original di_size, so output is truncated to the
+ *    sum of recovered block lengths × bsize.  Better to output a
+ *    block-aligned superset than to lose tail bytes.
+ *  - Anti-OOM: cap collected records per ino at 65536; cap unique
+ *    inos at 65536.  Beyond either limit a warning is logged.
+ */
+#include "libxfs.h"
+#include "recover.h"
+#include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
+
+#define MAX_RMAP_PER_INO   65536
+#define MAX_RMAP_INOS      65536
+
+struct rmap_seg {
+	uint64_t        startblock;     /* fsblock-style: agno-prefixed */
+	uint32_t        blockcount;
+	uint64_t        fileoff;        /* file logical offset (blocks) */
+	uint32_t        flags;          /* unwritten etc. */
+};
+
+struct rmap_owner_bucket {
+	xfs_ino_t       ino;
+	int             nseg;
+	int             cap;
+	struct rmap_seg *segs;
+};
+
+static int
+seg_cmp(const void *a, const void *b)
+{
+	const struct rmap_seg *sa = a;
+	const struct rmap_seg *sb = b;
+	if (sa->fileoff < sb->fileoff) return -1;
+	if (sa->fileoff > sb->fileoff) return  1;
+	return 0;
+}
+
+static struct rmap_owner_bucket *
+find_or_add_owner(struct rmap_owner_bucket *buckets, int *n, int max,
+		  xfs_ino_t ino)
+{
+	for (int i = 0; i < *n; i++)
+		if (buckets[i].ino == ino) return &buckets[i];
+	if (*n >= max) return NULL;
+	buckets[*n].ino  = ino;
+	buckets[*n].nseg = 0;
+	buckets[*n].cap  = 0;
+	buckets[*n].segs = NULL;
+	(*n)++;
+	return &buckets[*n - 1];
+}
+
+/* Walk one AG's rmapbt, append qualifying inode records into buckets. */
+static void
+collect_rmap_inodes(recovery_context_t *ctx, xfs_agnumber_t agno,
+		    xfs_agblock_t root, int nlevels,
+		    struct rmap_owner_bucket *buckets, int *nb, int max_b)
+{
+	struct xfs_mount *mp = ctx->mp;
+	struct xfs_btree_block *block;
+	struct xfs_buf *bp;
+	xfs_daddr_t daddr;
+	int i, nrecs;
+
+	if (root == 0 || nlevels == 0)
+		return;
+
+	daddr = XFS_AGB_TO_DADDR(mp, agno, root);
+	bp = read_meta_buf(mp, daddr, XFS_FSS_TO_BB(mp, 1));
+	if (!bp)
+		return;
+	block = bp->b_addr;
+
+	if (be16_to_cpu(block->bb_level) == 0) {
+		nrecs = be16_to_cpu(block->bb_numrecs);
+		for (i = 0; i < nrecs; i++) {
+			struct xfs_rmap_rec *rec = XFS_RMAP_REC_ADDR(block, i + 1);
+			uint32_t startblock = be32_to_cpu(rec->rm_startblock);
+			uint32_t blockcount = be32_to_cpu(rec->rm_blockcount);
+			uint64_t owner      = be64_to_cpu(rec->rm_owner);
+			uint64_t offset     = be64_to_cpu(rec->rm_offset);
+
+			/* Skip metadata sentinels (high bit set) */
+			if (XFS_RMAP_NON_INODE_OWNER(owner))
+				continue;
+			/* Skip BMBT block segments (those are metadata, not file data) */
+			if (XFS_RMAP_IS_BMBT_BLOCK(offset))
+				continue;
+			/* Skip attr-fork data — we only reconstruct data fork */
+			if (XFS_RMAP_IS_ATTR_FORK(offset))
+				continue;
+
+			struct rmap_owner_bucket *ob =
+				find_or_add_owner(buckets, nb, max_b, owner);
+			if (!ob) continue;  /* hit MAX_RMAP_INOS */
+			if (ob->nseg >= MAX_RMAP_PER_INO) continue;
+
+			if (ob->nseg >= ob->cap) {
+				int nc = ob->cap ? ob->cap * 2 : 8;
+				struct rmap_seg *p = realloc(ob->segs,
+					nc * sizeof(*p));
+				if (!p) continue;
+				ob->segs = p;
+				ob->cap = nc;
+			}
+			ob->segs[ob->nseg].startblock =
+				(uint64_t)agno * mp->m_sb.sb_agblocks + startblock;
+			ob->segs[ob->nseg].blockcount = blockcount;
+			ob->segs[ob->nseg].fileoff    = XFS_RMAP_OFF(offset);
+			ob->segs[ob->nseg].flags      =
+				(offset & XFS_RMAP_OFF_UNWRITTEN) ? 1 : 0;
+			ob->nseg++;
+		}
+	} else {
+		xfs_rmap_ptr_t *pp;
+		nrecs = be16_to_cpu(block->bb_numrecs);
+		pp = XFS_RMAP_PTR_ADDR(block, 1, nrecs);
+		for (i = 0; i < nrecs; i++) {
+			xfs_agblock_t child = be32_to_cpu(pp[i]);
+			collect_rmap_inodes(ctx, agno, child, nlevels - 1,
+				buckets, nb, max_b);
+		}
+	}
+	libxfs_putbuf(bp);
+}
+
+/* Heuristic: did we already recover this inode through a more reliable
+ * channel?  Check if the unified file_list has any entry with the same
+ * ino.  This is O(N) per ino; with linked-list and N up to a few k, fine. */
+static int
+inode_already_recovered(recovery_context_t *ctx, xfs_ino_t ino)
+{
+	recovered_file_t *rf;
+	for (rf = ctx->file_list; rf; rf = rf->next) {
+		if (rf->ino == ino) return 1;
+	}
+	return 0;
+}
+
+int
+recover_repair_rmap_to_bmbt(recovery_context_t *ctx)
+{
+	struct xfs_mount *mp = ctx->mp;
+	xfs_agnumber_t agno;
+	struct rmap_owner_bucket *buckets;
+	int nb = 0;
+	int rebuilt = 0;
+
+	if (!(ctx->flags & RECOV_FLAG_HAS_RMAPBT))
+		return 0;
+
+	buckets = calloc(MAX_RMAP_INOS, sizeof(*buckets));
+	if (!buckets) return -1;
+
+	if (ctx->flags & RECOV_FLAG_VERBOSE)
+		printf("Pass 6: M9/G1 RMAP→BMBT reconstruction\n");
+
+	/* 1. Collect all inode-owner records from every AG. */
+	for (agno = 0; agno < mp->m_sb.sb_agcount; agno++) {
+		xfs_agblock_t root;
+		int nlevels;
+		struct xfs_buf *agf_bp;
+		struct xfs_agf *agf;
+		xfs_daddr_t daddr;
+
+		daddr = XFS_AG_DADDR(mp, agno, XFS_AGF_DADDR(mp));
+		agf_bp = read_meta_buf(mp, daddr, XFS_FSS_TO_BB(mp, 1));
+		if (!agf_bp) continue;
+		agf = XFS_BUF_TO_AGF(agf_bp);
+		root    = be32_to_cpu(agf->agf_roots[XFS_BTNUM_RMAP]);
+		nlevels = be32_to_cpu(agf->agf_levels[XFS_BTNUM_RMAP]);
+		libxfs_putbuf(agf_bp);
+		if (root == 0 || nlevels == 0)
+			continue;
+		collect_rmap_inodes(ctx, agno, root, nlevels,
+			buckets, &nb, MAX_RMAP_INOS);
+	}
+
+	if (ctx->flags & RECOV_FLAG_VERBOSE)
+		printf("  G1: collected %d unique inode owners\n", nb);
+
+	/* 2. For each owner not yet recovered, sort + emit. */
+	for (int i = 0; i < nb; i++) {
+		struct rmap_owner_bucket *ob = &buckets[i];
+		if (ob->nseg == 0) continue;
+
+		if (inode_already_recovered(ctx, ob->ino)) {
+			if (ctx->flags & RECOV_FLAG_VERBOSE)
+				printf("  G1: ino=%llu already recovered, skip\n",
+					(unsigned long long)ob->ino);
+			continue;
+		}
+
+		qsort(ob->segs, ob->nseg, sizeof(*ob->segs), seg_cmp);
+
+		recovered_inode_t *ri = calloc(1, sizeof(*ri));
+		if (!ri) continue;
+		ri->ino       = ob->ino;
+		ri->del_tier  = DEL_MEDIUM;     /* RMAP gives less metadata than C1/C4 */
+		ri->fmt       = XFS_DINODE_FMT_EXTENTS;
+		ri->n_extents = 0;
+		ri->extents   = calloc(ob->nseg, sizeof(*ri->extents));
+		if (!ri->extents) { free(ri); continue; }
+
+		uint64_t total_blocks = 0;
+		for (int s = 0; s < ob->nseg; s++) {
+			ri->extents[ri->n_extents].startoff   = ob->segs[s].fileoff;
+			ri->extents[ri->n_extents].startblock = ob->segs[s].startblock;
+			ri->extents[ri->n_extents].blockcount = ob->segs[s].blockcount;
+			ri->extents[ri->n_extents].flag       = ob->segs[s].flags;
+			ri->n_extents++;
+			total_blocks += ob->segs[s].blockcount;
+		}
+		ri->nextents  = ri->n_extents;
+		/* No authoritative size from RMAP — output the block-aligned
+		 * superset.  Downstream tools can truncate if metadata gives
+		 * a real size later. */
+		ri->di_size   = total_blocks * mp->m_sb.sb_blocksize;
+
+		if (ctx->flags & RECOV_FLAG_VERBOSE)
+			printf("  G1: rebuilt ino=%llu nseg=%d size=%llu\n",
+				(unsigned long long)ob->ino, ob->nseg,
+				(unsigned long long)ri->di_size);
+
+		ctx->stats.inodes_recovered++;
+		ctx->stats.chan[CHAN_C5]++;  /* charge to the RMAP channel */
+		recover_output_inode(ctx, ri);
+		rebuilt++;
+
+		free(ri->extents);
+		free(ri);
+	}
+
+	/* Cleanup */
+	for (int i = 0; i < nb; i++)
+		free(buckets[i].segs);
+	free(buckets);
+
+	if (ctx->flags & RECOV_FLAG_VERBOSE)
+		printf("  G1: rebuilt %d inodes from RMAP\n", rebuilt);
+
+	return rebuilt;
+}

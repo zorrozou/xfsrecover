@@ -163,6 +163,32 @@ run_recovery(recovery_context_t *ctx)
 		}
 	}
 
+	/* Pass 6: M9/G1 RMAP → BMBT reconstruction (last-resort backstop).
+	 * Runs only when rmapbt is present.  Picks up inodes that none of
+	 * Pass 2 (inobt) / Pass 5 (journal DEXT) found. */
+	if (ctx->flags & RECOV_FLAG_HAS_RMAPBT) {
+		if (!(done & (1u << 7))) {
+			recover_progress(ctx, "Pass 6: RMAP→BMBT reconstruction (G1)");
+			recover_repair_rmap_to_bmbt(ctx);
+			recover_pass_done(ctx, 7);
+		} else {
+			fprintf(stderr, "Pass 6: skipped (checkpoint)\n");
+		}
+	}
+
+	/* Pass 6: M9/G1 RMAP → BMBT reconstruction (last-resort backstop).
+	 * Runs only when rmapbt is present.  Picks up inodes that none of
+	 * Pass 2 (inobt) / Pass 5 (journal DEXT) found. */
+	if (ctx->flags & RECOV_FLAG_HAS_RMAPBT) {
+		if (!(done & (1u << 7))) {
+			recover_progress(ctx, "Pass 6: RMAP→BMBT reconstruction (G1)");
+			recover_repair_rmap_to_bmbt(ctx);
+			recover_pass_done(ctx, 7);
+		} else {
+			fprintf(stderr, "Pass 6: skipped (checkpoint)\n");
+		}
+	}
+
 	recover_progress(ctx, "Finalizing output");
 
 	/* Finalize output */

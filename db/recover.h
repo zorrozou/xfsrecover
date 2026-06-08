@@ -116,6 +116,7 @@ typedef struct {
 #define RECOV_FLAG_SCAN_FREED    (1 << 4)  /* M1: also scan freed inode slots */
 #define RECOV_FLAG_STRICT_VERIFY (1 << 5)  /* M1: reject inodes failing dinode_verify_fast */
 #define RECOV_FLAG_NO_JOURNAL    (1 << 6)  /* M2: skip journal scan (debug/M5) */
+#define RECOV_FLAG_HAS_REFLINK   (1 << 7)  /* M7: refcount btree present */
 #define RECOV_FLAG_NO_JOURNAL    (1 << 6)  /* M2: skip journal scan (debug/M5) */
 
 	/* collected during Pass 1 */
@@ -123,8 +124,10 @@ typedef struct {
 		xfs_agblock_t   bno_root;   /* per-AG? No, single root per AG */
 		xfs_agblock_t   cnt_root;
 		xfs_agblock_t   rmap_root;
+		xfs_agblock_t   refc_root;   /* M7: refcount btree root */
 		int             bno_levels;
 		int             cnt_levels;
+		int             refc_levels; /* M7 */
 	} *ag_info;                     /* indexed by agno */
 
 	/* statistics */
@@ -188,6 +191,12 @@ int recover_dir_process(recovery_context_t *ctx, void *buf,
 
 /* recover_rmap.c — C5 RMAP btree walk (Pass 4) */
 int recover_rmap_walk(recovery_context_t *ctx);
+
+/* recover_refcount.c — D2 refcountbt + E3 OWN_COW (M7) */
+int recover_refcount_walk(recovery_context_t *ctx);
+
+/* recover_refcount.c — D2 refcountbt + E3 OWN_COW (M7) */
+int recover_refcount_walk(recovery_context_t *ctx);
 
 /* recover_carve.c — C6 file signature carving */
 int recover_carve_check(recovery_context_t *ctx, void *buf,

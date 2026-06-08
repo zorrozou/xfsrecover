@@ -108,6 +108,10 @@ run_recovery(recovery_context_t *ctx)
 	if (ctx->flags & RECOV_FLAG_HAS_RMAPBT)
 		recover_rmap_walk(ctx);
 
+	/* Pass 4.5: Refcount btree walk (D2/E3) */
+	if (ctx->flags & RECOV_FLAG_HAS_REFLINK)
+		recover_refcount_walk(ctx);
+
 	/* Pass 5: Journal scan (C4) */
 	if (!(ctx->flags & RECOV_FLAG_NO_JOURNAL))
 		recover_journal_scan(ctx);
@@ -170,6 +174,15 @@ pass1_ag_headers(recovery_context_t *ctx)
 			ctx->flags |= RECOV_FLAG_HAS_RMAPBT;
 			ctx->ag_info[agno].rmap_root =
 				be32_to_cpu(agf->agf_roots[XFS_BTNUM_RMAP]);
+		}
+
+		/* M7: refcount btree (reflink feature) */
+		if (xfs_sb_version_hasreflink(&mp->m_sb)) {
+			ctx->flags |= RECOV_FLAG_HAS_REFLINK;
+			ctx->ag_info[agno].refc_root =
+				be32_to_cpu(agf->agf_refcount_root);
+			ctx->ag_info[agno].refc_levels =
+				be32_to_cpu(agf->agf_refcount_level);
 		}
 
 		if (ctx->flags & RECOV_FLAG_VERBOSE)

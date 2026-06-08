@@ -13,7 +13,7 @@ HFILES = addr.h agf.h agfl.h agi.h attr.h attrshort.h bit.h block.h bmap.h \
 	sig.h strvec.h text.h type.h write.h attrset.h symlink.h fsmap.h \
 	fuzz.h
 CFILES = $(HFILES:.h=.c) btdump.c info.c \
-	recover_scan.c recover_inode.c recover_bmbt.c recover_correlate.c recover_dir.c recover_rmap.c recover_journal.c recover_carve.c recover_attr.c
+	recover_scan.c recover_inode.c recover_bmbt.c recover_correlate.c recover_dir.c recover_rmap.c recover_journal.c recover_carve.c recover_attr.c recover_refcount.c
 LSRCFILES = xfs_admin.sh xfs_ncheck.sh xfs_metadump.sh
 
 LLDLIBS	= $(LIBXFS) $(LIBXLOG) $(LIBFROG) $(LIBUUID) $(LIBRT) $(LIBPTHREAD)

@@ -70,6 +70,35 @@ dir_lookup_name(recovery_context_t *ctx, xfs_ino_t ino)
 	return NULL;
 }
 
+/* ─── M6: claim-extent dedup ─── */
+
+int
+recover_claim_extent(recovery_context_t *ctx,
+		     xfs_fsblock_t start, xfs_filblks_t len)
+{
+	int i;
+	if (len == 0) return 1;
+	for (i = 0; i < ctx->claimed_count; i++) {
+		xfs_fsblock_t a_start = ctx->claimed[i].start;
+		xfs_filblks_t a_len   = ctx->claimed[i].len;
+		/* overlap: [a_start, a_start+a_len) ∩ [start, start+len) */
+		if (start < a_start + a_len && a_start < start + len)
+			return 0;
+	}
+	if (ctx->claimed_count >= ctx->claimed_cap) {
+		int newcap = ctx->claimed_cap ? ctx->claimed_cap * 2 : 256;
+		void *p = realloc(ctx->claimed,
+				newcap * sizeof(*ctx->claimed));
+		if (!p) return 1;  /* skip dedup, behave as no-op */
+		ctx->claimed = p;
+		ctx->claimed_cap = newcap;
+	}
+	ctx->claimed[ctx->claimed_count].start = start;
+	ctx->claimed[ctx->claimed_count].len   = len;
+	ctx->claimed_count++;
+	return 1;
+}
+
 /* ─── Output initialization ─── */
 
 int
@@ -173,6 +202,12 @@ recover_output_inode(recovery_context_t *ctx, recovered_inode_t *ri)
 			write(fd, ri->local_data, ri->local_len);
 		close(fd);
 	} else if (ri->n_extents > 0) {
+		/* M6: claim regions to dedup against C2/C6 later */
+		for (int i = 0; i < ri->n_extents; i++) {
+			recover_claim_extent(ctx, ri->extents[i].startblock,
+				ri->extents[i].blockcount);
+		}
+
 		/* Copy data blocks from device */
 		buf = malloc(bsize);
 		if (!buf)

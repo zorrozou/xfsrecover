@@ -150,9 +150,24 @@ process_bmbt_leaf(recovery_context_t *ctx,
 
 		libxfs_bmbt_disk_get_all(&rec[i], &irec);
 
-		if (irec.br_blockcount > 0)
-			recover_bmbt_extent(ctx, &irec, agno, agbno,
-				ext_seq++, owner_ino);
+		if (irec.br_blockcount == 0)
+			continue;
+
+		/* M6 dedup: skip if region was already claimed by C1
+		 * (the inode whose BMBT this is may have been picked up
+		 * by Pass 2). */
+		if (!recover_claim_extent(ctx, irec.br_startblock,
+					   irec.br_blockcount)) {
+			if (ctx->flags & RECOV_FLAG_VERBOSE)
+				printf("  C2: skip (already claimed) "
+					"start=%llu len=%llu\n",
+					(unsigned long long)irec.br_startblock,
+					(unsigned long long)irec.br_blockcount);
+			continue;
+		}
+
+		recover_bmbt_extent(ctx, &irec, agno, agbno,
+			ext_seq++, owner_ino);
 	}
 
 	return 0;

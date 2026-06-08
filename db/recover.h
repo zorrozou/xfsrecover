@@ -145,6 +145,16 @@ typedef struct {
 	} *dir_entries;
 	int             dir_entry_count;
 	int             dir_entry_cap;
+
+	/* M6 — claimed (startblock, len) interval set, used to dedup
+	 * across C1/C2/C6 so the same physical region isn't recovered
+	 * multiple times. */
+	struct claimed_extent {
+		xfs_fsblock_t start;
+		xfs_filblks_t len;
+	} *claimed;
+	int             claimed_count;
+	int             claimed_cap;
 } recovery_context_t;
 
 /* ─── API ─── */
@@ -201,6 +211,16 @@ int recover_output_finish(recovery_context_t *ctx);
 int manifest_add_file(recovery_context_t *ctx, int type,
 		xfs_ino_t ino, const char *name, const char *path, uint64_t size);
 const char *dir_lookup_name(recovery_context_t *ctx, xfs_ino_t ino);
+
+/* M6 — claim a physical region; returns 1 if newly claimed,
+ * 0 if any overlap with previously claimed regions (caller should skip). */
+int recover_claim_extent(recovery_context_t *ctx,
+		xfs_fsblock_t start, xfs_filblks_t len);
+
+/* M6 — claim a physical region; returns 1 if newly claimed,
+ * 0 if any overlap with previously claimed regions (caller should skip). */
+int recover_claim_extent(recovery_context_t *ctx,
+		xfs_fsblock_t start, xfs_filblks_t len);
 
 
 /* shared buffer helper */

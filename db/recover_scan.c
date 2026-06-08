@@ -542,6 +542,64 @@ pass2_inode_btree(recovery_context_t *ctx)
 
 /* ─── Pass 3: Free space scan (magic dispatch) ─── */
 
+/* M6/E1 — recognize a dir3 hash leaf / B+tree node block.
+ *
+ * Layout: same xfs_da3_blkinfo at offset 0 (in V5) so magic@offset 8 is 16-bit.
+ * These don't carry direntries (those live in DATA blocks), but da3_blkinfo
+ * carries the owning inode at offset 48.  We extract that for attribution
+ * and emit a manifest entry — without this, the block is misidentified by
+ * recover_carve_check (no signature match) and silently dropped.
+ *
+ * Returns 1 if handled, 0 if not a dir3 hash/node block.
+ */
+static int
+recognize_dir3_node(recovery_context_t *ctx, void *buf,
+		    xfs_agnumber_t agno, xfs_agblock_t agbno,
+		    uint16_t magic8)
+{
+	xfs_ino_t owner_ino = 0;
+
+	switch (magic8) {
+	case 0x3df1:  /* XFS_DIR3_LEAF1_MAGIC */
+	case 0x3dff:  /* XFS_DIR3_LEAFN_MAGIC */
+	case 0x3ebe:  /* XFS_DA3_NODE_MAGIC   */
+		/* da3_blkinfo.owner @ offset 48 (8 bytes BE) */
+		owner_ino = ((uint64_t)((uint8_t *)buf)[48] << 56) |
+			    ((uint64_t)((uint8_t *)buf)[49] << 48) |
+			    ((uint64_t)((uint8_t *)buf)[50] << 40) |
+			    ((uint64_t)((uint8_t *)buf)[51] << 32) |
+			    ((uint64_t)((uint8_t *)buf)[52] << 24) |
+			    ((uint64_t)((uint8_t *)buf)[53] << 16) |
+			    ((uint64_t)((uint8_t *)buf)[54] <<  8) |
+			    ((uint64_t)((uint8_t *)buf)[55]);
+		ctx->stats.chan[CHAN_C3]++;
+		if (ctx->flags & RECOV_FLAG_VERBOSE)
+			printf("  C3: dir3 hash/node magic=0x%x owner=%llu @ag=%u agbno=%u\n",
+				magic8, (unsigned long long)owner_ino, agno, agbno);
+		{
+			char relpath[512];
+			char mname[128];
+			snprintf(relpath, sizeof(relpath),
+				"meta/dir_idx_%u_%u.bin", agno, agbno);
+			snprintf(mname, sizeof(mname),
+				"dir_idx_%u_%u_magic_%04x", agno, agbno, magic8);
+			manifest_add_file(ctx, RECOV_TYPE_C7, owner_ino,
+				mname, relpath, 0);
+		}
+		return 1;
+
+	case 0xd2f1:  /* XFS_DIR2_LEAF1_MAGIC (V4)  */
+	case 0xd2ff:  /* XFS_DIR2_LEAFN_MAGIC (V4)  */
+	case 0xfebe:  /* XFS_DA_NODE_MAGIC    (V4)  */
+		ctx->stats.chan[CHAN_C3]++;
+		if (ctx->flags & RECOV_FLAG_VERBOSE)
+			printf("  C3: dir2 hash/node magic=0x%x (V4 no owner) @ag=%u agbno=%u\n",
+				magic8, agno, agbno);
+		return 1;
+	}
+	return 0;
+}
+
 /*
  * Process a single free block — check magic and dispatch.
  * Called for every block in every free extent.
@@ -576,11 +634,20 @@ process_free_block(recovery_context_t *ctx, void *buf,
 	case XFS_ATTR3_RMT_MAGIC:
 		recover_attr_remote_process(ctx, buf, agno, agbno);
 		break;
+	case XFS_DIR3_FREE_MAGIC:  /* free-index block */
+	case XFS_DIR2_FREE_MAGIC:
+		ctx->stats.chan[CHAN_C3]++;
+		if (ctx->flags & RECOV_FLAG_VERBOSE)
+			printf("  C3: dir free-idx magic=0x%x @ag=%u agbno=%u\n",
+				magic, agno, agbno);
+		break;
 	default:
 		/* Xattr leaf magic is at offset 8, not 0 */
 		if (magic8 == XFS_ATTR3_LEAF_MAGIC ||
 		    magic8 == XFS_ATTR_LEAF_MAGIC)
 			recover_attr_leaf_process(ctx, buf, agno, agbno);
+		else if (recognize_dir3_node(ctx, buf, agno, agbno, magic8))
+			/* handled */;
 		else
 			recover_carve_check(ctx, buf, agno, agbno);
 		break;

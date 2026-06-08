@@ -181,6 +181,8 @@ bash /mnt/work/testfw/cases/M9/tc_M90_rmap_rebuild.sh
 - `PLAN.md`         — 9 个里程碑设计与实现计划（本项目蓝图）
 - `TEST_RESULTS.md` — 各里程碑测试结果与召回率
 - `db/M5_JOURNAL_BUG_TODO.md` — 历史 segfault 调研记录（M5 已修复，归档）
+- `docs/refactor-plan.md` — 📌 **待实现**：抽离为独立项目的重构方案
+- `docs/refactor-plan.md` — 📌 **待实现**：抽离为独立项目的重构方案
 
 ## 已知限制 / 推迟项
 

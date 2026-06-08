@@ -117,6 +117,8 @@ typedef struct {
 #define RECOV_FLAG_STRICT_VERIFY (1 << 5)  /* M1: reject inodes failing dinode_verify_fast */
 #define RECOV_FLAG_NO_JOURNAL    (1 << 6)  /* M2: skip journal scan (debug/M5) */
 #define RECOV_FLAG_HAS_REFLINK   (1 << 7)  /* M7: refcount btree present */
+#define RECOV_FLAG_NO_CHECKPOINT (1 << 8)  /* M8: don't read/write .checkpoint */
+#define RECOV_FLAG_NO_CHECKPOINT (1 << 8)  /* M8: don't read/write .checkpoint */
 #define RECOV_FLAG_NO_JOURNAL    (1 << 6)  /* M2: skip journal scan (debug/M5) */
 
 	/* collected during Pass 1 */
@@ -158,6 +160,14 @@ typedef struct {
 	} *claimed;
 	int             claimed_count;
 	int             claimed_cap;
+	/* M8 — checkpoint state.  Each completed pass is recorded so
+	 * that a restart can skip ahead.  passes_done is a bitmap of
+	 * pass indices (0..7).  start_time captures when the *current
+	 * run* began for ETA estimates.  cp_path points into output_dir. */
+	uint32_t        passes_done;
+	time_t          start_time;
+	time_t          last_progress;  /* last time we emitted a progress line */
+	char            cp_path[4096];
 } recovery_context_t;
 
 /* ─── API ─── */
@@ -195,9 +205,6 @@ int recover_rmap_walk(recovery_context_t *ctx);
 /* recover_refcount.c — D2 refcountbt + E3 OWN_COW (M7) */
 int recover_refcount_walk(recovery_context_t *ctx);
 
-/* recover_refcount.c — D2 refcountbt + E3 OWN_COW (M7) */
-int recover_refcount_walk(recovery_context_t *ctx);
-
 /* recover_carve.c — C6 file signature carving */
 int recover_carve_check(recovery_context_t *ctx, void *buf,
 		xfs_agnumber_t agno, xfs_agblock_t agbno);
@@ -226,11 +233,11 @@ const char *dir_lookup_name(recovery_context_t *ctx, xfs_ino_t ino);
 int recover_claim_extent(recovery_context_t *ctx,
 		xfs_fsblock_t start, xfs_filblks_t len);
 
-/* M6 — claim a physical region; returns 1 if newly claimed,
- * 0 if any overlap with previously claimed regions (caller should skip). */
-int recover_claim_extent(recovery_context_t *ctx,
-		xfs_fsblock_t start, xfs_filblks_t len);
-
+/* M8 — progress + checkpoint (recover_correlate.c). */
+void recover_progress(recovery_context_t *ctx, const char *fmt, ...);
+void recover_pass_done(recovery_context_t *ctx, int pass_idx);
+int  recover_checkpoint_load(recovery_context_t *ctx);
+void recover_checkpoint_clear(recovery_context_t *ctx);
 
 /* shared buffer helper */
 struct xfs_buf *read_meta_buf(struct xfs_mount *mp, xfs_daddr_t daddr, int nbbs);

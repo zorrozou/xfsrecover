@@ -427,25 +427,67 @@ int main(int argc, char **argv)
 		int retval;
 		int extra_flags = 0;
 		int argi;
+		const char *output_dir_arg = NULL;
 
-	if (argc < 2) {
-		fprintf(stderr, "usage: xfsrecover [-r] [-s] [-q] [-J] <device>\n"
-				"  -r  scan freed inode slots (higher recall)\n"
-				"  -s  strict dinode verification (uuid+ino+CRC)\n"
-				"  -q  quieter (suppress per-block VERBOSE)\n"
-				"  -J  skip journal scan (M5 work-in-progress)\n");
-		exit(1);
+	/* M8/F6 — argv handling.  Long-form help / version are recognized
+	 * even with no positional device argument. */
+	if (argc < 2 ||
+	    !strcmp(argv[1], "-h") || !strcmp(argv[1], "--help")) {
+		fprintf(stderr,
+			"xfsrecover — XFS data recovery tool\n"
+			"\n"
+			"Usage:\n"
+			"  xfsrecover [options] <device>\n"
+			"\n"
+			"Options:\n"
+			"  -r           scan freed inode slots (higher recall on dirty FS)\n"
+			"  -s           strict dinode verification (uuid+ino self-id)\n"
+			"  -q           quieter (suppress per-block VERBOSE)\n"
+			"  -J           skip journal scan (Pass 5)\n"
+			"  -o <dir>     output directory (default: ./RECOVER)\n"
+			"  -N           do not read/write .checkpoint (no resume)\n"
+			"  -h, --help   show this help and exit\n"
+			"  -V, --version show version and exit\n"
+			"\n"
+			"Output layout:\n"
+			"  <output>/files/         recovered file data (C1, C2, C6)\n"
+			"  <output>/symlinks/      recovered symlink targets (C7)\n"
+			"  <output>/xattr/         recovered xattr entries (C7)\n"
+			"  <output>/cow_blocks/    CoW staging extents (E3)\n"
+			"  <output>/tree/          synthesized path tree (M4)\n"
+			"  <output>/manifest.json  unified recovery manifest\n"
+			"  <output>/.checkpoint    per-pass progress (M8)\n");
+		exit(argc < 2 ? 1 : 0);
+	}
+	if (!strcmp(argv[1], "-V") || !strcmp(argv[1], "--version")) {
+		fprintf(stderr, "xfsrecover (M8) — built on top of xfsprogs db\n");
+		exit(0);
 	}
 
-	/* Parse leading -options.  Last positional arg is device. */
-	for (argi = 1; argi < argc - 1; argi++) {
+	/* Parse leading options.  Last positional arg is device.
+	 * We allow argi to scan through argv[1..argc-1]; the last
+	 * non-option arg (or argv[argc-1]) is the device. */
+	for (argi = 1; argi < argc; argi++) {
 		const char *a = argv[argi];
-		if (a[0] != '-') break;
+		if (a[0] != '-') break;  /* hit the device positional */
 		if (!strcmp(a, "-r")) extra_flags |= RECOV_FLAG_SCAN_FREED;
 		else if (!strcmp(a, "-s")) extra_flags |= RECOV_FLAG_STRICT_VERIFY;
 		else if (!strcmp(a, "-J")) extra_flags |= RECOV_FLAG_NO_JOURNAL;
+		else if (!strcmp(a, "-N")) extra_flags |= RECOV_FLAG_NO_CHECKPOINT;
 		else if (!strcmp(a, "-q")) extra_flags |= 0x10000;  /* quiet sentinel */
-		else { fprintf(stderr, "unknown option %s\n", a); exit(2); }
+		else if (!strcmp(a, "-o")) {
+			if (argi + 1 >= argc) {
+				fprintf(stderr, "-o requires an argument\n");
+				exit(2);
+			}
+			output_dir_arg = argv[++argi];
+		}
+		else { fprintf(stderr, "unknown option %s — try -h\n", a); exit(2); }
+	}
+
+	if (argi >= argc) {
+		fprintf(stderr, "missing device argument — try -h\n");
+		exit(2);
 	}
 
         fsdevice = argv[argi];
@@ -539,7 +581,7 @@ int main(int argc, char **argv)
 		memset(&rctx, 0, sizeof(rctx));
 		rctx.mp = mp;
 		rctx.device_path = fsdevice;
-		rctx.output_dir = RECOVER_DIR;
+		rctx.output_dir = output_dir_arg ? (char *)output_dir_arg : RECOVER_DIR;
 		rctx.flags = RECOV_FLAG_VERBOSE | extra_flags;
 		if (extra_flags & 0x10000)
 			rctx.flags &= ~RECOV_FLAG_VERBOSE;

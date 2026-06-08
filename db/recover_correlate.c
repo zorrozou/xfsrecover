@@ -15,9 +15,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+#include <stdarg.h>
 #include <unistd.h>
 #include <fcntl.h>
 #include <errno.h>
+#include <time.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 
@@ -110,6 +112,12 @@ recover_output_init(recovery_context_t *ctx)
 	if (!ctx->output_dir) {
 		ctx->output_dir = "RECOVER";
 	}
+
+	/* M8: stamp the run start time and pre-compute checkpoint path */
+	ctx->start_time = time(NULL);
+	ctx->last_progress = ctx->start_time;
+	snprintf(ctx->cp_path, sizeof(ctx->cp_path),
+		"%s/.checkpoint", ctx->output_dir);
 
 	/* Create output directory structure */
 	snprintf(path, sizeof(path), "%s/files", ctx->output_dir);
@@ -510,5 +518,133 @@ recover_output_finish(recovery_context_t *ctx)
 	free(output_files_dir);
 	output_files_dir = NULL;
 
+	/* M8: clean up checkpoint on successful finish */
+	recover_checkpoint_clear(ctx);
+
 	return 0;
+}
+
+/* ─── M8: progress + checkpoint ─── */
+
+/* Throttled progress line.  In VERBOSE mode always prints.  In quiet
+ * mode, prints only if ≥5 s elapsed since last call.  A msg starting
+ * with "Pass" forces emission so that pass boundaries are always
+ * visible (cheap callers in pass init).  Format:
+ *   [HH:MM:SS] <msg>
+ */
+void
+recover_progress(recovery_context_t *ctx, const char *fmt, ...)
+{
+	time_t now = time(NULL);
+	int verbose = !!(ctx->flags & RECOV_FLAG_VERBOSE);
+	int force = (fmt && strncmp(fmt, "Pass", 4) == 0);
+
+	if (!verbose && !force && now - ctx->last_progress < 5)
+		return;
+	ctx->last_progress = now;
+
+	long elapsed = (long)(now - ctx->start_time);
+	long h = elapsed / 3600;
+	long m = (elapsed % 3600) / 60;
+	long s = elapsed % 60;
+
+	fprintf(stderr, "[%02ld:%02ld:%02ld] ", h, m, s);
+	va_list ap;
+	va_start(ap, fmt);
+	vfprintf(stderr, fmt, ap);
+	va_end(ap);
+	fputc('\n', stderr);
+	fflush(stderr);
+}
+
+void
+recover_pass_done(recovery_context_t *ctx, int pass_idx)
+{
+	if (pass_idx < 0 || pass_idx > 31)
+		return;
+	ctx->passes_done |= (1u << pass_idx);
+
+	if (ctx->flags & RECOV_FLAG_NO_CHECKPOINT)
+		return;
+	if (!ctx->cp_path[0])
+		return;
+
+	/* Atomic write: temp + rename */
+	char tmp[4096 + 8];
+	snprintf(tmp, sizeof(tmp), "%s.tmp", ctx->cp_path);
+	FILE *f = fopen(tmp, "w");
+	if (!f) return;
+	fprintf(f,
+		"{\"version\":1,\"device\":\"%s\","
+		"\"passes_done\":%u,\"start_time\":%ld,"
+		"\"timestamp\":%ld}\n",
+		ctx->device_path ? ctx->device_path : "",
+		ctx->passes_done,
+		(long)ctx->start_time,
+		(long)time(NULL));
+	fflush(f);
+	fsync(fileno(f));
+	fclose(f);
+	if (rename(tmp, ctx->cp_path) != 0)
+		unlink(tmp);
+}
+
+/* Parse .checkpoint and populate ctx->passes_done.  Returns 1 on hit
+ * (existing checkpoint with matching device), 0 if absent / mismatch. */
+int
+recover_checkpoint_load(recovery_context_t *ctx)
+{
+	if (ctx->flags & RECOV_FLAG_NO_CHECKPOINT)
+		return 0;
+	if (!ctx->cp_path[0])
+		return 0;
+
+	FILE *f = fopen(ctx->cp_path, "r");
+	if (!f)
+		return 0;
+	char buf[4096];
+	size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+	fclose(f);
+	if (n == 0)
+		return 0;
+	buf[n] = '\0';
+
+	/* Hand-rolled JSON-ish parser — match "passes_done":N and "device":"..." */
+	const char *p_dev = strstr(buf, "\"device\":\"");
+	const char *p_pas = strstr(buf, "\"passes_done\":");
+	if (!p_dev || !p_pas)
+		return 0;
+
+	p_dev += strlen("\"device\":\"");
+	const char *q = strchr(p_dev, '"');
+	if (!q) return 0;
+	if (ctx->device_path) {
+		size_t dl = strlen(ctx->device_path);
+		if ((size_t)(q - p_dev) != dl ||
+		    memcmp(p_dev, ctx->device_path, dl) != 0) {
+			fprintf(stderr,
+				"checkpoint device mismatch — ignoring stale .checkpoint\n");
+			return 0;
+		}
+	}
+
+	p_pas += strlen("\"passes_done\":");
+	uint32_t pd = (uint32_t)strtoul(p_pas, NULL, 10);
+	ctx->passes_done = pd;
+
+	if (pd != 0) {
+		fprintf(stderr,
+			"resuming from .checkpoint (passes_done=0x%x)\n", pd);
+		return 1;
+	}
+	return 0;
+}
+
+void
+recover_checkpoint_clear(recovery_context_t *ctx)
+{
+	if (ctx->flags & RECOV_FLAG_NO_CHECKPOINT)
+		return;
+	if (ctx->cp_path[0])
+		unlink(ctx->cp_path);
 }

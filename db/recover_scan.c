@@ -76,6 +76,7 @@ int
 run_recovery(recovery_context_t *ctx)
 {
 	int ret;
+	uint32_t done;
 
 	if (!ctx || !ctx->mp || !ctx->device_path)
 		return -1;
@@ -85,36 +86,84 @@ run_recovery(recovery_context_t *ctx)
 	if (ret)
 		return ret;
 
+	/* M8: try to resume from a previous checkpoint */
+	recover_checkpoint_load(ctx);
+	done = ctx->passes_done;
+
 	/* Pass 1: AG headers */
-	ret = pass1_ag_headers(ctx);
-	if (ret) {
-		fprintf(stderr, "Pass 1 failed: %d\n", ret);
-		return ret;
+	if (!(done & (1u << 1))) {
+		recover_progress(ctx, "Pass 1: AG headers");
+		ret = pass1_ag_headers(ctx);
+		if (ret) {
+			fprintf(stderr, "Pass 1 failed: %d\n", ret);
+			return ret;
+		}
+		recover_pass_done(ctx, 1);
+	} else {
+		/* Pass 1 still must run to populate ag_info[] in-memory,
+		 * but it's cheap (one read per AG). */
+		pass1_ag_headers(ctx);
+		fprintf(stderr, "Pass 1: skipped (replayed for ag_info)\n");
 	}
 
 	/* Pass 2: Inode B+tree walk (C1) */
-	ret = pass2_inode_btree(ctx);
-	if (ret) {
-		fprintf(stderr, "Pass 2 failed: %d\n", ret);
-		return ret;
+	if (!(done & (1u << 2))) {
+		recover_progress(ctx, "Pass 2: inode btree walk (C1)");
+		ret = pass2_inode_btree(ctx);
+		if (ret) {
+			fprintf(stderr, "Pass 2 failed: %d\n", ret);
+			return ret;
+		}
+		recover_pass_done(ctx, 2);
+	} else {
+		fprintf(stderr, "Pass 2: skipped (checkpoint)\n");
 	}
 
 	/* Pass 3: Free space scan (magic dispatch) */
-	ret = pass3_free_space(ctx);
-	if (ret && (ctx->flags & RECOV_FLAG_VERBOSE))
-		fprintf(stderr, "Pass 3: errors encountered\n");
+	if (!(done & (1u << 3))) {
+		recover_progress(ctx, "Pass 3: free space scan");
+		ret = pass3_free_space(ctx);
+		if (ret && (ctx->flags & RECOV_FLAG_VERBOSE))
+			fprintf(stderr, "Pass 3: errors encountered\n");
+		recover_pass_done(ctx, 3);
+	} else {
+		fprintf(stderr, "Pass 3: skipped (checkpoint)\n");
+	}
 
 	/* Pass 4: RMAP B+tree walk (C5) */
-	if (ctx->flags & RECOV_FLAG_HAS_RMAPBT)
-		recover_rmap_walk(ctx);
+	if (ctx->flags & RECOV_FLAG_HAS_RMAPBT) {
+		if (!(done & (1u << 4))) {
+			recover_progress(ctx, "Pass 4: RMAP btree walk (C5)");
+			recover_rmap_walk(ctx);
+			recover_pass_done(ctx, 4);
+		} else {
+			fprintf(stderr, "Pass 4: skipped (checkpoint)\n");
+		}
+	}
 
 	/* Pass 4.5: Refcount btree walk (D2/E3) */
-	if (ctx->flags & RECOV_FLAG_HAS_REFLINK)
-		recover_refcount_walk(ctx);
+	if (ctx->flags & RECOV_FLAG_HAS_REFLINK) {
+		if (!(done & (1u << 5))) {
+			recover_progress(ctx, "Pass 4.5: refcount btree (D2/E3)");
+			recover_refcount_walk(ctx);
+			recover_pass_done(ctx, 5);
+		} else {
+			fprintf(stderr, "Pass 4.5: skipped (checkpoint)\n");
+		}
+	}
 
 	/* Pass 5: Journal scan (C4) */
-	if (!(ctx->flags & RECOV_FLAG_NO_JOURNAL))
-		recover_journal_scan(ctx);
+	if (!(ctx->flags & RECOV_FLAG_NO_JOURNAL)) {
+		if (!(done & (1u << 6))) {
+			recover_progress(ctx, "Pass 5: journal scan (C4)");
+			recover_journal_scan(ctx);
+			recover_pass_done(ctx, 6);
+		} else {
+			fprintf(stderr, "Pass 5: skipped (checkpoint)\n");
+		}
+	}
+
+	recover_progress(ctx, "Finalizing output");
 
 	/* Finalize output */
 	recover_output_finish(ctx);

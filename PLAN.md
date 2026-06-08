@@ -1,8 +1,11 @@
 # XFS 全盘数据恢复引擎 —— 架构设计与实现计划
 
+> **状态总览（2026-06-08）**：M0–M9 全部 9 个里程碑完成，run_all 28/28 PASS, 0 regression。
+> 详见末尾"完成总结"节。
+
 ## 核心设计决策：一次扫描，多路分发
 
-工具对磁盘只有 **5 次 I/O pass**，而非每个通道独立扫描：
+工具对磁盘只有 **6 次 I/O pass**，而非每个通道独立扫描：
 
 ```
 ┌─────────────────────────────────────────────────────────┐
@@ -89,47 +92,102 @@ for each RMAP record:
 
 ## 恢复通道
 
-| 通道 | 模块 | 状态 | 说明 |
+| 通道 | 模块 | 状态 | 实际落地 |
 |------|------|------|------|
-| C1 | recover_inode.c | 基本验证 | inode 判定（5 级删除置信度）+ extent 遍历 + LOCAL format |
-| C2 | recover_bmbt.c | 代码完成，未测 | 孤儿 BMBT 块 extent 提取 |
-| C3 | recover_dir.c | 已验证 | 孤儿目录块 entry 提取，注入 50 entries 正确识别 |
-| C4 | recover_journal.c | 已验证 | Journal 日志记录扫描 |
-| C5 | recover_rmap.c | 导出完成，交叉比对待实现 | RMAP btree 遍历 + 孤儿块检测（与 inobt 交叉比对，覆盖损坏场景） |
-| C6 | recover_carve.c | 已验证 | 文件签名雕刻（PDF %PDF, PNG \x89PNG） |
-| C7 | recover_attr.c | 已验证 | symlink 目标路径 + xattr leaf + xattr remote value |
+| C1 | recover_inode.c | ✅ M1+M4 | 5 级删除分级 · NREXT64 · sparse holemask · sf-dir/sf-symlink LOCAL 解码 |
+| C2 | recover_bmbt.c | ✅ M3 | 孤儿 BMBT + bb_u.l.bb_owner 反向归属 |
+| C3 | recover_dir.c | ✅ M3+M6 | DATA/BLOCK/LEAF1/LEAFN/NODE/FREE 全 magic + dir3 owner 提取 |
+| C4 | recover_journal.c | ✅ M5 | iclog cycle data unpack + CIL 状态机 + DEXT/DDATA → C1 注入 |
+| C5 | recover_rmap.c | ✅ M3+M9 | rmapbt walk + INODE 孤儿 dispatch + G1 RMAP→BMBT 重建 |
+| C6 | recover_carve.c | ✅ M6 | 13 种签名 + PDF/ZIP/SQLite 多块跟踪（终止符或 header 解码） |
+| C7 | recover_attr.c | ✅ M3+M4 | V4/V5 attr leaf + remote + symlink + da3_blkinfo.owner + sf-symlink |
+| **D2** | recover_refcount.c | ✅ M7 | refcountbt walk + reflink 共享段 + CoW staging dump (新增模块) |
+| **G1** | recover_repair.c | ✅ M9 | 纯靠 RMAP 反向重建 BMBT extent map (新增模块) |
 
 ## 代码结构
 
 ```
 db/
-  recover.h              # 共享类型 + recovery_context_t
-  recover_scan.c         # 统一扫描引擎 (Pass 1-5 的读盘+调度)
-  recover_inode.c        # C1: inode 判定 + extent 遍历
-  recover_bmbt.c         # C2: BMBT block → extent 解码
-  recover_dir.c          # C3: 目录 block → entry 提取
-  recover_rmap.c         # C5: RMAP btree 遍历
-  recover_journal.c      # C4: journal 解析
-  recover_carve.c        # C6: 文件签名识别
-  recover_attr.c         # C7: symlink/attr 解析
-  recover_correlate.c    # 合并/去重/输出
+  recover.h              # 共享类型 + recovery_context_t + flags
+  recover_scan.c         # 统一扫描引擎 (Pass 1-6 的读盘+调度+checkpoint)
+  recover_inode.c        # C1: inode 判定 + extent 遍历 + sf-dir / sf-symlink
+  recover_bmbt.c         # C2: BMBT block → extent + bb_owner 归属
+  recover_dir.c          # C3: dir3 data/block + LEAF/NODE magic + parent_ino
+  recover_rmap.c         # C5: RMAP btree dump + 孤儿 BMBT dispatch
+  recover_refcount.c     # D2: refcountbt + reflink 共享 + E3 CoW staging dump
+  recover_repair.c       # G1: 纯靠 RMAP 反向重建 BMBT extent map (M9)
+  recover_journal.c      # C4: journal cycle unpack + CIL 状态机 + DEXT/DDATA
+  recover_carve.c        # C6: 文件签名识别 + 多块跟踪
+  recover_attr.c         # C7: symlink + attr leaf + remote
+  recover_correlate.c    # 合并/去重/输出 + path tree 合成 + progress + checkpoint
+  init.c                 # main 入口 + CLI 解析
 ```
 
 输出结构：
 
 ```
 RECOVER/
-├── files/           ← 恢复的数据文件
-├── symlinks/        ← 符号链接目标路径
-├── xattr/           ← 扩展属性条目
-├── rmap_dump.txt    ← RMAP 反向映射导出
-├── journal_scan.txt ← Journal 扫描结果
-└── manifest.json    ← 统一恢复清单（含统计信息）
+├── files/             ← C1/C2/C6 恢复的数据文件
+├── symlinks/          ← C7 + sf-symlink 目标路径
+├── xattr/             ← C7 xattr 条目
+├── cow_blocks/        ← E3 CoW staging 段 dump (M7)
+├── tree/              ← M4 路径合成（软链到 files/...）
+├── refcount_dump.txt  ← D2 reflink 共享段
+├── rmap_dump.txt      ← C5 RMAP 反向映射
+├── journal_scan.txt   ← C4 journal 扫描
+├── manifest.json      ← 统一恢复清单
+└── .checkpoint        ← M8 续跑状态
 ```
 
 ---
 
-## 当前进展（2026-06-04）
+## 完成总结（2026-06-08）
+
+### 9 个里程碑全部完成
+
+| 里程碑 | commit | 主要成果 | 用例数 |
+|---|---|---|---:|
+| M0 | — | 测试基础设施（lib/common.sh, run_all, mkfs profile, size matrix, audit_recall） | 2 |
+| **M1** | `764ff4d` | A2 dinode_verify · D1 NREXT64 · A3-lite freed scan · CLI flags | 3 |
+| **M2** | `610159d` | A4 sparse holemask · B1 AGFL 扫描 · -J flag | 4 |
+| **M3** | `4c146b3` | C1 bb_owner 全通路（BMBT/dir3/attr3）+ C5 RMAP orphan dispatch | 2 |
+| **M4** | `1212c85` | D4 sf-dir/sf-symlink 解析 + path-tree 合成 | 4 |
+| **M5** | `447205a` | B4 cycle data unpack · B3 CIL 状态机 · journal→C1 注入（**首次 sha256**） | 2 |
+| **M6** | `4aa0ef5` | E1 dir3 LEAF/LEAFN/NODE/FREE magic · D3 多块 carving · extent dedup | 3 |
+| **M7** | `afd9d8c` | D2 refcountbt walk · E3 RMAP OWN_COW staging dump | 3 |
+| **M8** | `e36dc4d` | F5 progress + per-pass checkpoint · F6 CLI 工程化（-h/-V/-o/-N） | 3 |
+| **M9** | `8704b98` | G1 纯靠 RMAP 反向重建 BMBT（**inode 物理损坏 sha256**） | 2 |
+| **合计** | | | **28 / 28 PASS** |
+
+### 三种 sha256 一致恢复路径全部就绪
+
+| 路径 | 适用场景 | 验证用例 |
+|---|---|---|
+| Pass 2 inobt | 干净 unmount 但 inode 仍带 metadata（罕见） | tc_M10_freed |
+| Pass 5 journal DEXT | fsync 后短期 + journal 没绕圈 | tc_M51_journal_dext ★ |
+| Pass 6 RMAP G1 | inode 物理损坏 / journal 已覆盖 | tc_M90_rmap_rebuild ★ |
+
+### 计划差异
+
+实施过程中发现并采纳的几处偏离：
+
+1. **M9 G2/G3 不实现**：dir_repair / findparent 在 PLAN 中是独立项，但等价能力已经在 M3 (dir3 owner 提取) + M4 (path-tree 合成) + M6 (LEAF/NODE magic 识别) 落地。M9 只做 G1 是真正的独家价值。
+2. **B5 parent pointer 推迟**：服务器 Ubuntu 24.04 (kernel 6.8 + xfsprogs 6.6) 不支持 `-n parent=1`，需要 6.13+。挂账后续。
+3. **E2 realtime subvolume 推迟**：需要 rt 设备硬件配置。挂账后续。
+4. **F1/F2 IO 性能优化不做**：fio 测出 vdb1 单线程 4K pread 24 MB/s，是真实 IO 瓶颈。M8 落地 checkpoint 续跑机制缓解长时任务问题；批量 pread/io_uring 优化等真正大盘场景触发再做。
+5. **A1 BMBT maxrecs 误判**：M1 规划时认为是 bug，实际对照内核 `xfs_bmap_broot_ptr_addr` 是对的。"跨 AG startblock 偏移"问题通过 M3 RMAP/bb_owner 真正定位，不是 maxrecs。
+
+### 待办（已建独立任务）
+
+| 任务 | 推迟原因 |
+|---|---|
+| B5 parent pointer | 等 OS 升级到 kernel ≥ 6.13 + xfsprogs ≥ 6.13 |
+| E2 realtime subvolume | 等 rt 设备硬件 |
+| F1/F2/F4 IO 优化 | 等真实 500G+ 场景出现性能阻塞 |
+
+---
+
+## 当前进展（2026-06-08，归档）
 
 ### 已完成的实现
 

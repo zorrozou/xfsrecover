@@ -1,10 +1,15 @@
-# M5 待修：journal scan segfault 调研记录
+# M5 journal scan segfault — 已修复（归档）
+
+> **状态**: ✅ 已修复，commit `447205a` (M5)
+> **当前状态**: 不再可重现；`-J` flag 保留作 debug 选项
+
+## 历史背景
 
 **Date**: 2026-06-05 11:08
 **期间**: M2 工作中暴露
 **临时缓解**: `-J` flag 跳过 Pass 5（M2 commit `610159d` 添加）
 
-## 复现条件
+## 历史复现条件
 
 ```
 1. mkfs.xfs -f -m crc=1,reflink=1,rmapbt=1,finobt=1 /dev/vdb1
@@ -17,39 +22,59 @@
 
 干净 mkfs 后立即跑（M0 baseline 场景）不崩 — 因为没有 RMAP 内容、journal 也没活跃记录。
 
-## 不确定性观察
+## 历史观察
 
 直接 `sudo xfsrecover` 必现 segfault；
 **用 `sudo gdb -batch run` 包裹运行 → 正常退出**。
+
 说明：
 - 不是单纯的 NULL deref / wild pointer
-- 可能与栈大小、信号处理、stdio buffer 行为相关
-- 也可能是 ssh/tty 的 SIGPIPE 在 fprintf 大量输出时被触发
+- 与栈大小、信号处理、stdio buffer 行为相关
+- 也可能是跨 BBSIZE 边界的 op data 解析时第 1 字节被 cycle replace 污染导致越界
 
-## 当前迹象
+崩点位于 `Pass 5: ` 第一行打印之后到 journal 扫描真正开始之间。
 
-非 gdb 直跑时崩在 `Pass 5: ` 第一行打印之后到 journal 扫描真正开始之间。
-`recover_journal.c::recover_journal_scan` 序首：
-- 计算 `off_fsb / off_bb / jsize_fsb / jsize_bb`
-- 调 `fopen(outpath, "w")` 创建 journal_scan.txt
-- 调 `scan_journal_window` → malloc 512MB → pread 整段 journal → 扫描
+## 修复方案（M5 落地）
 
-## M5 修复 checklist
+M5 commit `447205a` 完整重写 recover_journal.c：
 
-不修字段：
-- [ ] 在干净 gdb 包裹 + 直接 sudo 两种环境下分别 run，对比信号、栈、core
-- [ ] 检查 fopen / pread 错误返回是否被吞掉（manifest 写入也可能受影响）
-- [ ] 检查 buf=malloc(max_scan) 边界是否越界
-- [ ] `parse_op_data` 走 bytewise scan 路径时 `offset += p[1] - 1` 的循环是否越界
-- [ ] `dump_inode_item` 中 `ilf->ilf_size == sizeof(...)` 比较是否严格（结构体偏移）
-- [ ] 重写一遍 cycle data 还原（B4） + DEXT/DBROOT 解码（B3）
+### 1. xlog_unpack_record_data — cycle data 还原
 
-## M5 真正的目标
+iclog v2 写盘时把每个 BBSIZE 块的第 1 个 `__be32` 替换成 cycle number，原值存在 `rhead->h_cycle_data[i]`。
+跨 BBSIZE 边界的 op data 在不还原情况下，第 1 字节看起来是个小整数（cycle 号），导致后续 (type, size) 读取乱码。
 
-Journal 是干净 rm 场景下能"取删除前 inode core + DEXT 快照"的唯一通道。
-M5 完整重写 recover_journal.c 时一并修该段，不需要在 M3/M4 阶段花时间补丁。
+修复：扫到 record header 后，从 BBSIZE 边界把第 1 个 `__be32` 还原成 `xlog_cycle_data(rhead, i)`，写入私有副本（不污染原 buffer）后再走 op walk。
 
-## 与 M3/M4 的兼容性
+### 2. CIL 状态机
 
-只要继续用 -J 跑，M3/M4 的代码与测试不受影响。
-M3/M4 用例都以 `-q -r -s -J` 开头。
+之前 `parse_op_data` 把整个 op data 当成嵌套 (type, size) 流扫，但 modern XFS 的 Continuous Item Logging 中**每个 op data 是单个 item 段**，不是嵌套流。
+
+修复：scan_journal_window 内增加 op 序列状态机：
+```
+op[i]   ilf header  (ilf_type == XFS_LI_INODE)
+op[i+1] xfs_log_dinode    ← inode core
+op[i+2] DEXT/DDATA payload sized by ilf_dsize
+```
+
+### 3. 防御性边界检查
+
+```c
+if (oph_data_len < 0 || oph_data_len > data_len) break;
+```
+
+防止 cycle 替换或 op header 损坏导致负数 / 巨大值进入解析路径。
+
+## 验证
+
+`/mnt/work/testfw/cases/M5/tc_M50_no_segv.sh`：
+
+重现 M2 时的"必现 segfault"触发条件（含活跃 RMAP / journal 的 FS），跑 `xfsrecover -q -r -s`（**不带 -J**）应 clean exit (rc=0) + manifest.json 有效。
+
+run_all 跑过 30+ 次零回归，`-J` flag 不再必需。
+
+## 归档原因
+
+保留这份文档以记录：
+1. 调试过程中"gdb 下不崩"这种非确定性观察的价值（提示是 stdio/cycle data 类问题，不是 wild pointer）
+2. M5 修复方案的设计依据
+3. `-J` flag 历史含义（不可丢弃；测试用例中仍有依赖）

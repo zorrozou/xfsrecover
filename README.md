@@ -1,29 +1,79 @@
-# XFS 误删除文件恢复工具
+# xfsrecover — XFS 数据恢复工具
 
-恢复 XFS 文件系统上已删除的文件。采用单次扫描多路分发架构（5-pass I/O + 7 通道处理）。
+恢复 XFS 文件系统上误删除或元数据损坏的文件。基于 xfsprogs 的 `xfs_db` 改造，新增 7 个恢复通道 + 6 遍扫描架构。
 
-## 恢复通道
+## 现状
+
+- **9 个里程碑全部完成**（M1–M9，commit `8704b98`）
+- run_all 回归 **28/28 PASS, 0 regression**
+- 三种 sha256 一致恢复路径**已经过端到端验证**
+
+## 核心特性
+
+### 三种 sha256 一致的恢复路径
+
+| 路径 | 适用场景 | 实现里程碑 | 端到端用例 |
+|---|---|---|---|
+| Pass 2 inobt | 干净 unmount 但 inode 未清空（罕见） | M1 | tc_M10_freed |
+| Pass 5 journal DEXT | fsync 过的文件 + journal 未绕圈覆盖 | M5 ★ | tc_M51_journal_dext |
+| Pass 6 RMAP→BMBT | inode 物理损坏 / journal 已覆盖 | M9 ★ | tc_M90_rmap_rebuild |
+
+三条路径相互兜底——只要 **inode 字段 / journal commit / RMAP 三者中至少一个完整**，删除/损坏的文件就有机会恢复完整 sha256 一致的内容。
+
+### 7 个恢复通道
 
 | 通道 | 类型 | 说明 |
-|------|------|------|
-| C1 | inode 恢复 | 遍历 inode B+tree，按删除置信度（5 级）分级，重建 extent 映射 |
-| C2 | BMBT 恢复 | 识别空闲空间中的孤儿 BMBT 块，提取 extent 记录 |
-| C3 | 目录恢复 | 识别孤儿目录块，提取文件名 → inode 映射用于关联 |
-| C4 | 日志恢复 | 扫描 journal 环形缓冲区，提取 INODE/BUF/IUNLINK 记录 |
-| C5 | RMAP 恢复 | 遍历 rmap btree，导出物理块 → owner 反向映射 |
-| C6 | 文件雕刻 | 基于文件签名（PDF/PNG/ZIP 等）从未识别块中恢复 |
-| C7 | 扩展属性 | 恢复 symlink 目标路径 + xattr 叶块 + remote xattr 值 |
+|---|---|---|
+| C1 | inode 恢复 | inobt 遍历，5 级删除置信度，extent map 提取 + LOCAL fork 解码（含 sf-dir / sf-symlink） |
+| C2 | BMBT 块恢复 | 孤儿 BMBT 块识别 + bb_owner 反向归属到原 inode |
+| C3 | 目录恢复 | data block + LEAF/LEAFN/NODE/FREE 全 magic 识别 + dir3.owner 提取 |
+| C4 | journal 恢复 | iclog 循环数据还原（B4） + DEXT/DBROOT/DDATA 解码 + C1 流程注入 |
+| C5 | RMAP 反向映射 | 全 AG rmapbt walk + INODE 孤儿 dispatch + 重建 BMBT |
+| C6 | 文件签名雕刻 | 13 种签名 + PDF/ZIP/SQLite 多块跟踪（终止符或 header 解码） |
+| C7 | 扩展属性 | symlink 目标 + V4/V5 attr leaf + remote xattr + da3_blkinfo.owner 归属 |
+
+### 6 遍扫描架构
+
+```
+Pass 1: AG headers (AGF + AGI + AGFL 含元数据释放区扫描)
+Pass 2: inobt walk → C1 inode 恢复 + sparse holemask 处理
+Pass 3: BNO 自由空间扫描 → magic dispatch 到 C2/C3/C6/C7
+Pass 4: rmapbt walk → C5 + 孤儿 BMBT/INODE owner dispatch
+Pass 4.5: refcountbt walk → reflink 共享段 + CoW staging dump (D2/E3)
+Pass 5: journal scan → cycle data 还原 + CIL 状态机解码 → 注入 C1
+Pass 6: RMAP→BMBT extent reconstruction → 兜底拯救物理损坏 inode (G1)
+```
+
+### 元数据归属
+
+每个恢复出来的文件在 manifest 中带 `ino` 字段：
+- C1 / C4 直接读 inode 自身的 di_ino
+- C2 BMBT 块从 `bb_u.l.bb_owner` 取
+- C3 dir3 块从 `xfs_dir3_data_hdr.hdr.owner` 取
+- C7 attr3 leaf 从 `xfs_da3_blkinfo.owner` 取
+- C5 RMAP 从 `rm_owner` 字段取
+- 通过 dir_entries[] + parent_ino 链合成 `tree/<path>/<file>` 软链结构
+
+### reflink / refcount 感知 (M7)
+
+- 识别 refcountbt 中 refcount > 1 的共享段
+- CoW staging 段（rc_startblock 高位标志）单独 dump 到 `cow_blocks/`
+- 跨通道 (C1/C2/C6) `claimed[]` 区间集去重，防止同一物理段输出多份
 
 ## 输出结构
 
 ```
 RECOVER/
-├── files/           ← 恢复的数据文件
-├── symlinks/        ← 符号链接目标路径
-├── xattr/           ← 扩展属性条目
-├── rmap_dump.txt    ← RMAP 反向映射导出
-├── journal_scan.txt ← Journal 扫描结果
-└── manifest.json    ← 统一恢复清单（含统计信息）
+├── files/             ← C1/C2/C6 恢复的数据文件 (含 ino 编号或 carve 位置)
+├── symlinks/          ← C7 + sf-symlink 目标路径
+├── xattr/             ← C7 xattr leaf + remote 值
+├── cow_blocks/        ← E3 CoW staging 段 dump
+├── tree/              ← M4 合成的目录树（软链到 files/...）
+├── manifest.json      ← 统一恢复清单 (含 ino, type, size, path, channel stats)
+├── refcount_dump.txt  ← D2 reflink 共享段 + CoW 段
+├── rmap_dump.txt      ← C5 RMAP 反向映射
+├── journal_scan.txt   ← C4 journal 扫描结果
+└── .checkpoint        ← M8 per-pass 续跑状态（成功后清理）
 ```
 
 ## 构建
@@ -31,49 +81,123 @@ RECOVER/
 ### 依赖
 
 ```bash
-# CentOS
-yum install libtool libuuid libuuid-devel libblkid-devel
-
-# Ubuntu
-apt install libtool uuid-dev libblkid-dev
+# Ubuntu 24.04
+sudo apt install build-essential libtool autoconf automake \
+                 libuuid1 uuid-dev libblkid-dev libdevmapper-dev \
+                 libinih-dev liburcu-dev pkgconf
 ```
 
 ### 编译
 
 ```bash
 make
-# 可执行文件: db/xfsrecover
+# 二进制：db/xfsrecover
 ```
 
-### 部署到服务器
+### 部署到测试服务器
 
 ```bash
-rsync -avz ./ ubuntu@<host>:/mnt/work/xfs_recover/
+rsync -avz --exclude=.git ./ ubuntu@<host>:/mnt/work/xfs_recover/
 ssh ubuntu@<host> 'cd /mnt/work/xfs_recover && make clean && make -j$(nproc)'
 ```
 
 ## 使用
 
 ```bash
-sudo ./db/xfsrecover /dev/sdb1
+sudo ./db/xfsrecover [options] <device>
+
+Options:
+  -r           扫描 freed inode slot（在 dirty FS 上提升召回率）
+  -s           严格 dinode 校验（uuid + di_ino 自识别）
+  -q           安静模式（抑制 per-block VERBOSE 输出）
+  -J           跳过 journal scan
+  -o <dir>     输出目录（默认 ./RECOVER）
+  -N           不读/写 .checkpoint（不续跑）
+  -h, --help
+  -V, --version
 ```
 
-执行完毕后，在当前目录的 `RECOVER/` 下即为恢复出的数据。
+### 推荐参数
+
+```bash
+# 一般场景
+sudo ./db/xfsrecover -q -r -s /dev/sdb1
+
+# 大盘 + 可中断续跑
+sudo ./db/xfsrecover -q -r -s -o /mnt/recovery/out /dev/sdb1
+# 中断后再次运行同样命令会自动从 .checkpoint 续跑
+
+# 跳过 journal（已知 journal 区损坏时）
+sudo ./db/xfsrecover -q -r -s -J /dev/sdb1
+```
 
 ## 测试
 
-测试脚本位于 `testfw/` 目录，通过向空闲空间注入合成的 XFS 块来验证各通道。
+测试脚本位于 `testfw/`（部署后在 `/mnt/work/testfw/`）。每个里程碑对应一个 cases/ 子目录：
 
-```bash
-# C3: 目录块恢复测试
-sudo bash testfw/tc3_dir.sh
-
-# C6 + C7: 文件雕刻 + symlink/xattr 综合测试
-sudo bash testfw/tc67_carve_attr.sh
+```
+/mnt/work/testfw/cases/
+  M0/   smoke + baseline
+  M1/   freed scan / strict verify / size matrix
+  M2/   sparse holemask / AGFL / dirty / size tier
+  M3/   bb_owner attribution / BMBT injection
+  M4/   sf-dir / sf-symlink / path-tree / sf injection
+  M5/   no-segfault / journal DEXT
+  M6/   dir3 hash-node / multi-block carving / dedup
+  M7/   refcountbt / reflink share / RMAP COW
+  M8/   CLI / checkpoint resume / progress
+  M9/   RMAP→BMBT rebuild / extreme corrupt
 ```
 
-测试日志输出到 `/mnt/work/logs/`，恢复输出到 `/mnt/work/recover_out/`。
+```bash
+# 运行全量回归 (~30 min on vdb1 10G)
+bash /mnt/work/testfw/run_all.sh
 
-## 架构
+# 单里程碑
+bash /mnt/work/testfw/run_all.sh M5
 
-详见 `PLAN.md`（完整设计）和 `PROGRESS.md`（当前进展）。
+# 单用例
+bash /mnt/work/testfw/cases/M9/tc_M90_rmap_rebuild.sh
+```
+
+回归矩阵：
+
+| Milestone | 用例数 | Status |
+|---|---:|---|
+| M0 | 2 | ✅ |
+| M1 | 3 | ✅ |
+| M2 | 4 | ✅ |
+| M3 | 2 | ✅ |
+| M4 | 4 | ✅ |
+| M5 | 2 | ✅ |
+| M6 | 3 | ✅ |
+| M7 | 3 | ✅ |
+| M8 | 3 | ✅ |
+| M9 | 2 | ✅ |
+| **合计** | **28** | **PASS** |
+
+## 文档
+
+- `PLAN.md`         — 9 个里程碑设计与实现计划（本项目蓝图）
+- `TEST_RESULTS.md` — 各里程碑测试结果与召回率
+- `db/M5_JOURNAL_BUG_TODO.md` — 历史 segfault 调研记录（M5 已修复，归档）
+
+## 已知限制 / 推迟项
+
+| 项 | 推迟原因 |
+|---|---|
+| **B5 parent pointer** | 需要 kernel ≥ 6.13 + xfsprogs ≥ 6.13；Ubuntu 24.04 (kernel 6.8 / xfsprogs 6.6) 不支持，等 OS 升级 |
+| **E2 realtime subvolume** | 需要 rt 设备硬件配置（loopback rtdev 或独立块设备） |
+| **F1/F2 批量 pread 优化** | Pass 3 当前 ~24 MB/s（4K pread iodepth=1）。100G 需 ~12 min，500G ~1 h，2T ~4 h。可通过批量 pread 或 iodepth=32 提升 ~10×。M8 已落地 checkpoint 续跑机制缓解长时任务问题，性能优化等真正大盘瓶颈触发再做 |
+
+## 服务器信息（团队内部）
+
+| 项目 | 值 |
+|---|---|
+| 主机 | ubuntu@101.33.207.161 |
+| 设备规划 | vdb1=10G(单元) · vdb2=100G(端到端) · vdb3=500G(大盘) · vdb4=2T(压力) · vdb5=7.4T(终极) |
+| 工作目录 | /mnt/work |
+| 二进制 | /mnt/work/xfs_recover/db/xfsrecover |
+| 测试脚本 | /mnt/work/testfw/cases/ |
+| 日志归档 | /mnt/work/logs/ |
+| 恢复输出 | /mnt/work/recover_out/ |

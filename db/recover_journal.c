@@ -24,6 +24,59 @@
 #include <errno.h>
 #include <unistd.h>
 #include <fcntl.h>
+#include <sys/stat.h>
+
+/* M5/B4 — xlog_unpack_data equivalent.
+ *
+ * iclog v2 writes replace the first __be32 of every BBSIZE-aligned chunk in
+ * the record DATA area with the cycle number.  The original first __be32 of
+ * each chunk is saved in rhead->h_cycle_data[i] (and rhead->h_ext[]
+ * extension headers when h_size > 32K).
+ *
+ * Without unpacking, any inode log item or other op data that happens to
+ * straddle a 512B boundary will see the second 4 bytes onward intact but
+ * the first 4 bytes corrupted to a small cycle integer — typically 1 or 2.
+ *
+ * Implementation: walks first BBTOBB(h_len) chunks, for each chunk i replaces
+ * dp[0..3] with h_cycle_data[i].  Skips beyond i=64 because we don't bother
+ * supporting >32K iclogs in this pass (rare in practice; would need
+ * h_ext[] extension headers we don't capture).
+ */
+static void
+xlog_unpack_record_data(xlog_rec_header_t *rhead, char *dp, int data_len)
+{
+	int max_bb = data_len / BBSIZE;
+	int i;
+	int cap = (int)(sizeof(rhead->h_cycle_data) /
+			sizeof(rhead->h_cycle_data[0]));
+	if (max_bb > cap)
+		max_bb = cap;
+	for (i = 0; i < max_bb; i++) {
+		__be32 saved = rhead->h_cycle_data[i];
+		memcpy(dp + i * BBSIZE, &saved, sizeof(saved));
+	}
+}
+
+/* Forward decl for cross-file use */
+struct journal_inode_snapshot {
+	xfs_ino_t	ino;
+	uint16_t	di_mode;
+	uint64_t	di_size;
+	uint64_t	di_nblocks;
+	uint32_t	di_nextents;
+	int		di_format;
+	int		has_dext;
+	void		*dext_data;
+	uint32_t	dext_size;
+	int		has_ddata;
+	void		*ddata;
+	uint32_t	ddata_size;
+};
+
+/* Inject snapshot into recovered_inode_t and run through C1 output path. */
+static void
+journal_inject_inode(recovery_context_t *ctx,
+		     struct journal_inode_snapshot *snap);
 
 /* ─── Item-level parsers ─── */
 
@@ -36,7 +89,8 @@ peek_item_type(char *data, int offset, int data_len)
 }
 
 static void
-dump_inode_item(FILE *outfd, char *item_data, int item_size, int item_idx)
+dump_inode_item(FILE *outfd, char *item_data, int item_size, int item_idx,
+		recovery_context_t *ctx)
 {
 	struct xfs_inode_log_format *ilf;
 	struct xfs_log_dinode *ldi;
@@ -83,10 +137,59 @@ dump_inode_item(FILE *outfd, char *item_data, int item_size, int item_idx)
 		ldi->di_uid,
 		ldi->di_gid);
 
+	int dext_off = hdr_size + (int)sizeof(struct xfs_log_dinode);
+	int dext_size = 0;
+	void *dext_data = NULL;
+	int ddata_size = 0;
+	void *ddata = NULL;
+
 	if ((ilf_fields & XFS_ILOG_DEXT) && ilf->ilf_dsize > 0) {
 		int nrecs = ilf->ilf_dsize / sizeof(xfs_bmbt_rec_t);
 		fprintf(outfd, "      [extents: %d records, dsize=%u]\n",
 			nrecs, ilf->ilf_dsize);
+		if (dext_off + (int)ilf->ilf_dsize <= item_size) {
+			dext_size = ilf->ilf_dsize;
+			dext_data = item_data + dext_off;
+		}
+	} else if ((ilf_fields & XFS_ILOG_DBROOT) && ilf->ilf_dsize > 0) {
+		fprintf(outfd, "      [bmbt root: dsize=%u]\n", ilf->ilf_dsize);
+		/* DBROOT: bmdr root in same place; don't decode for now */
+	} else if ((ilf_fields & XFS_ILOG_DDATA) && ilf->ilf_dsize > 0) {
+		fprintf(outfd, "      [local data: dsize=%u]\n", ilf->ilf_dsize);
+		if (dext_off + (int)ilf->ilf_dsize <= item_size) {
+			ddata_size = ilf->ilf_dsize;
+			ddata = item_data + dext_off;
+		}
+	}
+
+	/* M5/B3 — Inject this snapshot through the C1 recovery pipeline.
+	 *
+	 * The journal here may carry the snapshot of an inode that was just
+	 * deleted (mode/size/extents still intact at journal commit time
+	 * even though the on-disk inode buffer has since been zeroed by
+	 * xfs_inode_uninit).  This is the only path that can reach those
+	 * fields after a clean rm.
+	 */
+	if (ctx) {
+		struct journal_inode_snapshot snap;
+		memset(&snap, 0, sizeof(snap));
+		snap.ino       = ino;
+		snap.di_mode   = ldi->di_mode;
+		snap.di_size   = ldi->di_size;
+		snap.di_nblocks = ldi->di_nblocks;
+		snap.di_nextents = ldi->di_nextents;
+		snap.di_format = ldi->di_format;
+		if (dext_size > 0) {
+			snap.has_dext   = 1;
+			snap.dext_data  = dext_data;
+			snap.dext_size  = dext_size;
+		}
+		if (ddata_size > 0) {
+			snap.has_ddata = 1;
+			snap.ddata     = ddata;
+			snap.ddata_size = ddata_size;
+		}
+		journal_inject_inode(ctx, &snap);
 	}
 }
 
@@ -162,7 +265,8 @@ dump_efi_item(FILE *outfd, char *item_data, int item_size, int item_idx)
 /* ─── Operation data parser ─── */
 
 static void
-parse_op_data(FILE *outfd, char *data, int data_len, int op_idx)
+parse_op_data(FILE *outfd, char *data, int data_len, int op_idx,
+	      recovery_context_t *ctx)
 {
 	int offset = 0;
 	int item_idx = 0;
@@ -193,7 +297,7 @@ parse_op_data(FILE *outfd, char *data, int data_len, int op_idx)
 		switch (item_type) {
 		case XFS_LI_INODE:
 			dump_inode_item(outfd, data + offset, item_size,
-					item_idx);
+					item_idx, ctx);
 			break;
 		case XFS_LI_BUF:
 			dump_buf_item(outfd, data + offset, item_size,
@@ -234,7 +338,7 @@ parse_op_data(FILE *outfd, char *data, int data_len, int op_idx)
 			    p[1] >= sizeof(struct xfs_inode_log_format) &&
 			    offset + p[1] <= data_len) {
 				dump_inode_item(outfd, data + offset, p[1],
-						item_idx);
+						item_idx, ctx);
 				item_idx++;
 				offset += p[1] - 1;
 			} else if (p[0] == XFS_LI_EFI &&
@@ -254,8 +358,7 @@ parse_op_data(FILE *outfd, char *data, int data_len, int op_idx)
 static int
 scan_journal_window(recovery_context_t *ctx, FILE *outfd,
 		    off_t window_off, size_t window_len,
-		    const char *label)
-{
+		    const char *label){
 	char *buf;
 	ssize_t nread;
 	int records_found = 0;
@@ -324,6 +427,32 @@ scan_journal_window(recovery_context_t *ctx, FILE *outfd,
 
 		records_found++;
 
+		/* M5/B4: unpack cycle data — restore the first __be32 of
+		 * each BBSIZE chunk in the data area from h_cycle_data[].
+		 * Without this, any item that crosses a 512B boundary will
+		 * have its first 4 bytes corrupted.
+		 *
+		 * We unpack into a private copy so subsequent header scans
+		 * for further records still see the original cycle bytes. */
+		int data_len_in_record = record_len - XLOG_HEADER_SIZE;
+		char *unpacked_data = NULL;
+		char *eff_data;  /* effective data pointer for op walking */
+		if (data_len_in_record > 0) {
+			unpacked_data = malloc(data_len_in_record);
+			if (unpacked_data) {
+				memcpy(unpacked_data,
+					buf + pos + XLOG_HEADER_SIZE,
+					data_len_in_record);
+				xlog_unpack_record_data(head, unpacked_data,
+					data_len_in_record);
+				eff_data = unpacked_data;
+			} else {
+				eff_data = buf + pos + XLOG_HEADER_SIZE;
+			}
+		} else {
+			eff_data = buf + pos + XLOG_HEADER_SIZE;
+		}
+
 		fprintf(outfd,
 			"\n=== Record %d @ offset 0x%zx (%s) ===\n"
 			"  magic=0x%x cycle=%u version=%u len=%d ops=%u\n"
@@ -341,8 +470,24 @@ scan_journal_window(recovery_context_t *ctx, FILE *outfd,
 			be32_to_cpu(head->h_fmt));
 
 		/* Walk log operations within this record */
-		int data_len = record_len - XLOG_HEADER_SIZE;
+		int data_len = data_len_in_record;
 		int data_pos = 0;
+
+		/* M5/B3 — CIL state machine.
+		 *
+		 * In modern XFS Continuous Item Logging (CIL) format, each
+		 * op data is a single item segment (not a (type,size)-prefixed
+		 * stream).  The first op of an item is its xfs_inode_log_format
+		 * header (or buf/efi header), and the next ops carry the
+		 * payload (inode core, then DEXT/DBROOT/DDATA based on
+		 * ilf_fields).
+		 *
+		 * We track the most recent ilf seen and consume subsequent ops
+		 * as its payload. */
+		struct xfs_inode_log_format pending_ilf;
+		int   pending_ilf_valid = 0;
+		int   pending_phase     = 0;  /* 0 = expect core; 1 = expect dext/dbroot/ddata */
+		struct journal_inode_snapshot pending_snap;
 
 		for (op = 0; op < num_ops; op++) {
 			xlog_op_header_t *oph;
@@ -353,15 +498,17 @@ scan_journal_window(recovery_context_t *ctx, FILE *outfd,
 			if (data_pos + (int)sizeof(xlog_op_header_t) > data_len)
 				break;
 
-			oph = (xlog_op_header_t *)(buf + pos +
-				XLOG_HEADER_SIZE + data_pos);
+			oph = (xlog_op_header_t *)(eff_data + data_pos);
 			oph_data_len = be32_to_cpu(oph->oh_len);
 
 			/*
 			 * oh_len is the DATA portion only (not including
 			 * the op header).  oh_len == 0 is valid.
+			 * Defensive: bound oph_data_len to prevent runaway.
 			 */
 			op_data_off = data_pos + (int)sizeof(xlog_op_header_t);
+			if (oph_data_len < 0 || oph_data_len > data_len)
+				break;
 			if (op_data_off + oph_data_len > data_len)
 				break;
 
@@ -373,22 +520,210 @@ scan_journal_window(recovery_context_t *ctx, FILE *outfd,
 				oph->oh_clientid,
 				oph->oh_flags);
 
+			char *op_data = eff_data + op_data_off;
+
 			if (oph_data_len > 0) {
-				char *op_data = buf + pos +
-					XLOG_HEADER_SIZE + op_data_off;
+				/* If pending ilf is waiting for payload(s),
+				 * try to identify what this op carries. */
+				if (pending_ilf_valid) {
+					if (pending_phase == 0 &&
+					    oph_data_len >=
+						(int)sizeof(struct xfs_log_dinode)) {
+						struct xfs_log_dinode *ldi =
+							(struct xfs_log_dinode *)op_data;
+						/* Sanity: di_magic is 'IN' = 0x494e */
+						if (ldi->di_magic == 0x494e ||
+						    ldi->di_magic == cpu_to_be16(0x494e)) {
+							/* Capture inode core */
+							pending_snap.di_mode    = ldi->di_mode;
+							pending_snap.di_size    = ldi->di_size;
+							pending_snap.di_nblocks = ldi->di_nblocks;
+							pending_snap.di_nextents = ldi->di_nextents;
+							pending_snap.di_format  = ldi->di_format;
+							fprintf(outfd,
+								"    [INODE-CORE ino=%llu mode=0%o size=%llu fmt=%d nextents=%u]\n",
+								(unsigned long long)pending_snap.ino,
+								(unsigned)ldi->di_mode,
+								(unsigned long long)ldi->di_size,
+								ldi->di_format,
+								ldi->di_nextents);
+							pending_phase = 1;
+						}
+					} else if (pending_phase == 1 &&
+						   pending_ilf.ilf_dsize > 0 &&
+						   oph_data_len == (int)pending_ilf.ilf_dsize) {
+						/* Likely DEXT (extents) or DDATA payload */
+						uint32_t fields = pending_ilf.ilf_fields;
+						if (fields & XFS_ILOG_DEXT) {
+							int nrecs = oph_data_len /
+							    (int)sizeof(xfs_bmbt_rec_t);
+							fprintf(outfd,
+								"    [DEXT %d records, %d bytes]\n",
+								nrecs, oph_data_len);
+							pending_snap.has_dext  = 1;
+							pending_snap.dext_data = op_data;
+							pending_snap.dext_size = oph_data_len;
+						} else if (fields & XFS_ILOG_DDATA) {
+							fprintf(outfd,
+								"    [DDATA %d bytes]\n",
+								oph_data_len);
+							pending_snap.has_ddata = 1;
+							pending_snap.ddata     = op_data;
+							pending_snap.ddata_size = oph_data_len;
+						}
+						/* Inject regardless of fork-fork transitions */
+						if (ctx)
+							journal_inject_inode(ctx, &pending_snap);
+						pending_ilf_valid = 0;
+					} else {
+						/* Anything else terminates the pending ilf;
+						 * inject what we have and reset. */
+						if (ctx && pending_phase >= 1)
+							journal_inject_inode(ctx, &pending_snap);
+						pending_ilf_valid = 0;
+					}
+				}
+
+				/* Recognize a new ilf header: small (~56B) and
+				 * starts with ilf_type = XFS_LI_INODE. */
+				if (!pending_ilf_valid &&
+				    oph_data_len >=
+					(int)sizeof(struct xfs_inode_log_format)) {
+					uint16_t maybe_type =
+						*(uint16_t *)op_data;
+					if (maybe_type == XFS_LI_INODE) {
+						struct xfs_inode_log_format *ilf =
+							(struct xfs_inode_log_format *)op_data;
+						pending_ilf = *ilf;
+						pending_ilf_valid = 1;
+						pending_phase = 0;
+						memset(&pending_snap, 0, sizeof(pending_snap));
+						pending_snap.ino = ilf->ilf_ino;
+						fprintf(outfd,
+							"    [ILF ino=%llu fields=0x%x dsize=%u]\n",
+							(unsigned long long)ilf->ilf_ino,
+							ilf->ilf_fields,
+							ilf->ilf_dsize);
+					}
+				}
+
+				/* Also keep the legacy bytewise-stream parser
+				 * for non-CIL records (BUF/EFI prefixed by
+				 * (type,size) inside a single op). */
 				parse_op_data(outfd, op_data,
-					oph_data_len, op);
+					oph_data_len, op, ctx);
 			}
 
 			data_pos = op_data_off + oph_data_len;
 		}
+
+		/* If a pending ilf still has unresolved payload at end of
+		 * record, inject what we collected so far. */
+		if (ctx && pending_ilf_valid && pending_phase >= 1)
+			journal_inject_inode(ctx, &pending_snap);
+
+		free(unpacked_data);
 	}
 
 	free(buf);
 	return records_found;
 }
 
-/* ─── Public entry point ─── */
+/* M5/B3 — Inject snapshot of an inode found in journal into the C1
+ * recovery flow.  The snapshot carries (at minimum) di_mode/di_size
+ * and possibly an extent list (DEXT) or local data (DDATA).
+ *
+ * For the EXTENTS-format case we decode each xfs_bmbt_rec from snap->dext_data
+ * and add to recovered_inode_t.extents[], then call recover_output_inode
+ * just like the C1 inode_btree walker does.
+ *
+ * Constraint: an inode may appear MULTIPLE times in journal records (each
+ * commit logs it).  We keep a small dedup table by ino — only the first
+ * snapshot wins.  Subsequent records may refine but for now we keep the
+ * earliest seen, since that often is the "before delete" state.
+ */
+#define MAX_JINJ_DEDUP 4096
+static xfs_ino_t jinj_seen[MAX_JINJ_DEDUP];
+static int       jinj_seen_n = 0;
+
+static int jinj_already(xfs_ino_t ino)
+{
+	int i;
+	for (i = 0; i < jinj_seen_n; i++)
+		if (jinj_seen[i] == ino) return 1;
+	if (jinj_seen_n < MAX_JINJ_DEDUP)
+		jinj_seen[jinj_seen_n++] = ino;
+	return 0;
+}
+
+static void
+journal_inject_inode(recovery_context_t *ctx,
+		     struct journal_inode_snapshot *snap)
+{
+	if (snap->ino == 0) return;
+	/* Skip non-regular for now — dirs/symlinks not currently recovered
+	 * from journal pipeline (we only carry their inode metadata; full
+	 * dir data lives in DDATA path which is handled below) */
+	if ((snap->di_mode & 0170000) == 0) return;
+
+	if (jinj_already(snap->ino)) return;
+
+	recovered_inode_t *ri = calloc(1, sizeof(*ri));
+	if (!ri) return;
+	ri->ino       = snap->ino;
+	ri->di_mode   = snap->di_mode;
+	ri->di_size   = snap->di_size;
+	ri->del_tier  = DEL_HIGH;  /* journal-recovered → high confidence */
+	ri->fmt       = snap->di_format;
+	ri->nextents  = (int)snap->di_nextents;
+
+	if (snap->has_dext && snap->dext_size > 0) {
+		int nrecs = snap->dext_size / sizeof(xfs_bmbt_rec_t);
+		if (nrecs > 0) {
+			ri->extents = calloc(nrecs, sizeof(*ri->extents));
+			if (ri->extents) {
+				xfs_bmbt_rec_t *recs = (xfs_bmbt_rec_t *)snap->dext_data;
+				int i;
+				for (i = 0; i < nrecs; i++) {
+					xfs_bmbt_irec_t irec;
+					libxfs_bmbt_disk_get_all(&recs[i], &irec);
+					ri->extents[i].startoff   = irec.br_startoff;
+					ri->extents[i].startblock = irec.br_startblock;
+					ri->extents[i].blockcount = irec.br_blockcount;
+					ri->extents[i].flag       = irec.br_state;
+					ri->n_extents++;
+				}
+			}
+		}
+	}
+
+	if (snap->has_ddata && snap->ddata_size > 0) {
+		ri->local_data = malloc(snap->ddata_size);
+		if (ri->local_data) {
+			memcpy(ri->local_data, snap->ddata, snap->ddata_size);
+			ri->local_len = snap->ddata_size;
+		}
+	}
+
+	if (ctx->flags & RECOV_FLAG_VERBOSE)
+		printf("  C4→C1 inject: ino=%llu mode=0%o size=%llu nextents=%d (from journal)\n",
+			(unsigned long long)snap->ino,
+			(unsigned)snap->di_mode,
+			(unsigned long long)snap->di_size,
+			ri->n_extents);
+
+	ctx->stats.inodes_high_conf++;
+	ctx->stats.chan[CHAN_C4]++;
+	recover_output_inode(ctx, ri);
+
+	/* Cleanup */
+	free(ri->extents);
+	free(ri->local_data);
+	free(ri->name);
+	free(ri);
+}
+
+
 
 int
 recover_journal_scan(recovery_context_t *ctx)

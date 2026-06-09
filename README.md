@@ -182,6 +182,8 @@ bash /mnt/work/testfw/cases/M9/tc_M90_rmap_rebuild.sh
 - `TEST_RESULTS.md` — 各里程碑测试结果与召回率
 - `db/M5_JOURNAL_BUG_TODO.md` — 历史 segfault 调研记录（M5 已修复，归档）
 - `docs/refactor-plan.md` — 📌 **待实现**：抽离为独立项目的重构方案
+- `docs/M10-rmap-consistency.md` — 📌 **待实现**：RMAP 一致性交叉校验（vdb3 测试发现）
+- `docs/M10-rmap-consistency.md` — 📌 **待实现**：RMAP 一致性交叉校验（vdb3 测试发现）
 - `docs/refactor-plan.md` — 📌 **待实现**：抽离为独立项目的重构方案
 
 ## 已知限制 / 推迟项

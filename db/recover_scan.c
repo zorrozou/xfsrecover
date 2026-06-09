@@ -176,16 +176,20 @@ run_recovery(recovery_context_t *ctx)
 		}
 	}
 
-	/* Pass 6: M9/G1 RMAP → BMBT reconstruction (last-resort backstop).
-	 * Runs only when rmapbt is present.  Picks up inodes that none of
-	 * Pass 2 (inobt) / Pass 5 (journal DEXT) found. */
-	if (ctx->flags & RECOV_FLAG_HAS_RMAPBT) {
-		if (!(done & (1u << 7))) {
-			recover_progress(ctx, "Pass 6: RMAP→BMBT reconstruction (G1)");
-			recover_repair_rmap_to_bmbt(ctx);
-			recover_pass_done(ctx, 7);
+	/* Pass 7: G2 — full-device sequential dinode magic scan.
+	 * Catches inode copies the structured passes missed:
+	 *   - journal physical region (INODE-CORE buffer dumps)
+	 *   - inobt-forgotten chunks (chunk released after rm but bytes survived)
+	 *   - mkfs/old-fs residue with valid magic+UUID
+	 * O(device_size) but I/O-bound; ~1-2 min/100GB on sequential reads.
+	 * Skipped if RECOV_FLAG_NO_PHYSSCAN set. */
+	if (!(ctx->flags & RECOV_FLAG_NO_PHYSSCAN)) {
+		if (!(done & (1u << 8))) {
+			recover_progress(ctx, "Pass 7: full-device dinode magic scan (G2)");
+			recover_phys_scan(ctx);
+			recover_pass_done(ctx, 8);
 		} else {
-			fprintf(stderr, "Pass 6: skipped (checkpoint)\n");
+			fprintf(stderr, "Pass 7: skipped (checkpoint)\n");
 		}
 	}
 

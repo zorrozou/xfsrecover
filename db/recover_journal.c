@@ -65,6 +65,7 @@ struct journal_inode_snapshot {
 	uint64_t	di_nblocks;
 	uint32_t	di_nextents;
 	int		di_format;
+	uint64_t	di_lsn;       /* M11: log dinode flush sequence */
 	int		has_dext;
 	void		*dext_data;
 	uint32_t	dext_size;
@@ -179,6 +180,7 @@ dump_inode_item(FILE *outfd, char *item_data, int item_size, int item_idx,
 		snap.di_nblocks = ldi->di_nblocks;
 		snap.di_nextents = ldi->di_nextents;
 		snap.di_format = ldi->di_format;
+		snap.di_lsn    = ldi->di_lsn;  /* M11: log dinode LSN (host endian in CPU log dinode) */
 		if (dext_size > 0) {
 			snap.has_dext   = 1;
 			snap.dext_data  = dext_data;
@@ -540,13 +542,15 @@ scan_journal_window(recovery_context_t *ctx, FILE *outfd,
 							pending_snap.di_nblocks = ldi->di_nblocks;
 							pending_snap.di_nextents = ldi->di_nextents;
 							pending_snap.di_format  = ldi->di_format;
+							pending_snap.di_lsn     = ldi->di_lsn;
 							fprintf(outfd,
-								"    [INODE-CORE ino=%llu mode=0%o size=%llu fmt=%d nextents=%u]\n",
+								"    [INODE-CORE ino=%llu mode=0%o size=%llu fmt=%d nextents=%u lsn=0x%llx]\n",
 								(unsigned long long)pending_snap.ino,
 								(unsigned)ldi->di_mode,
 								(unsigned long long)ldi->di_size,
 								ldi->di_format,
-								ldi->di_nextents);
+								ldi->di_nextents,
+								(unsigned long long)ldi->di_lsn);
 							pending_phase = 1;
 						}
 					} else if (pending_phase == 1 &&
@@ -637,23 +641,55 @@ scan_journal_window(recovery_context_t *ctx, FILE *outfd,
  * and add to recovered_inode_t.extents[], then call recover_output_inode
  * just like the C1 inode_btree walker does.
  *
- * Constraint: an inode may appear MULTIPLE times in journal records (each
- * commit logs it).  We keep a small dedup table by ino — only the first
- * snapshot wins.  Subsequent records may refine but for now we keep the
- * earliest seen, since that often is the "before delete" state.
+ * M11 — earliest-wins is correct for *deleted* inodes (we want the snapshot
+ * before the rm commit) but WRONG for alive inodes whose on-disk buffer is
+ * stale: there we want the LATEST snapshot, since that's what the kernel
+ * would have replayed at mount time to recover the in-memory ifork.
+ *
+ * Strategy: collect all snapshots per-ino into a bucket, then resolve at
+ * end-of-journal-scan:
+ *   - If on-disk LSN exists (recovered_disk_lsn > 0)
+ *     and any journal snapshot's lsn > disk_lsn → use latest journal snapshot
+ *     (replace any existing C1 output for this ino).
+ *   - If on-disk LSN absent (inode was freed/zeroed by rm before umount):
+ *     use earliest valid snapshot (= di_mode != 0, has DEXT or DDATA),
+ *     emitting through the regular C1 path.  This preserves M5 behavior.
  */
-#define MAX_JINJ_DEDUP 4096
-static xfs_ino_t jinj_seen[MAX_JINJ_DEDUP];
-static int       jinj_seen_n = 0;
+#define MAX_JINJ_INO       4096
+#define MAX_JINJ_PER_INO   8
+struct jinj_snap_buf {
+	uint64_t  di_lsn;
+	uint16_t  di_mode;
+	uint64_t  di_size;
+	uint32_t  di_nextents;
+	int       di_format;
+	int       has_dext;
+	void     *dext_data;     /* malloc'd copy */
+	uint32_t  dext_size;
+	int       has_ddata;
+	void     *ddata;         /* malloc'd copy */
+	uint32_t  ddata_size;
+};
+struct jinj_bucket {
+	xfs_ino_t ino;
+	int       nsnaps;
+	struct jinj_snap_buf snaps[MAX_JINJ_PER_INO];
+};
+static struct jinj_bucket jinj_buckets[MAX_JINJ_INO];
+static int                jinj_bucket_n = 0;
 
-static int jinj_already(xfs_ino_t ino)
+static struct jinj_bucket *
+jinj_bucket_find_or_alloc(xfs_ino_t ino)
 {
 	int i;
-	for (i = 0; i < jinj_seen_n; i++)
-		if (jinj_seen[i] == ino) return 1;
-	if (jinj_seen_n < MAX_JINJ_DEDUP)
-		jinj_seen[jinj_seen_n++] = ino;
-	return 0;
+	for (i = 0; i < jinj_bucket_n; i++)
+		if (jinj_buckets[i].ino == ino)
+			return &jinj_buckets[i];
+	if (jinj_bucket_n >= MAX_JINJ_INO)
+		return NULL;
+	jinj_buckets[jinj_bucket_n].ino    = ino;
+	jinj_buckets[jinj_bucket_n].nsnaps = 0;
+	return &jinj_buckets[jinj_bucket_n++];
 }
 
 static void
@@ -661,28 +697,74 @@ journal_inject_inode(recovery_context_t *ctx,
 		     struct journal_inode_snapshot *snap)
 {
 	if (snap->ino == 0) return;
-	/* Skip non-regular for now — dirs/symlinks not currently recovered
-	 * from journal pipeline (we only carry their inode metadata; full
-	 * dir data lives in DDATA path which is handled below) */
-	if ((snap->di_mode & 0170000) == 0) return;
+	(void)ctx;
 
-	if (jinj_already(snap->ino)) return;
+	struct jinj_bucket *b = jinj_bucket_find_or_alloc(snap->ino);
+	if (!b)
+		return;
+	if (b->nsnaps >= MAX_JINJ_PER_INO) {
+		/* Drop oldest (= snaps[0]) to keep the most recent N — payloads
+		 * are malloc'd, so free first. */
+		if (b->snaps[0].dext_data) free(b->snaps[0].dext_data);
+		if (b->snaps[0].ddata)     free(b->snaps[0].ddata);
+		memmove(&b->snaps[0], &b->snaps[1],
+			sizeof(b->snaps[0]) * (MAX_JINJ_PER_INO - 1));
+		b->nsnaps = MAX_JINJ_PER_INO - 1;
+	}
+
+	struct jinj_snap_buf *s = &b->snaps[b->nsnaps];
+	memset(s, 0, sizeof(*s));
+	s->di_lsn      = snap->di_lsn;
+	s->di_mode     = snap->di_mode;
+	s->di_size     = snap->di_size;
+	s->di_nextents = snap->di_nextents;
+	s->di_format   = snap->di_format;
+	if (snap->has_dext && snap->dext_data && snap->dext_size > 0) {
+		s->dext_data = malloc(snap->dext_size);
+		if (s->dext_data) {
+			memcpy(s->dext_data, snap->dext_data, snap->dext_size);
+			s->dext_size = snap->dext_size;
+			s->has_dext  = 1;
+		}
+	}
+	if (snap->has_ddata && snap->ddata && snap->ddata_size > 0) {
+		s->ddata = malloc(snap->ddata_size);
+		if (s->ddata) {
+			memcpy(s->ddata, snap->ddata, snap->ddata_size);
+			s->ddata_size = snap->ddata_size;
+			s->has_ddata  = 1;
+		}
+	}
+	b->nsnaps++;
+}
+
+/* Build a recovered_inode_t from a captured snap and emit it through the
+ * specified output path (recover_output_inode for new, recover_replace_inode
+ * for replay-overwrite). */
+static void
+emit_snap(recovery_context_t *ctx, xfs_ino_t ino,
+	  struct jinj_snap_buf *s, int is_replay)
+{
+	/* Skip non-regular for now */
+	if ((s->di_mode & 0170000) == 0) return;
 
 	recovered_inode_t *ri = calloc(1, sizeof(*ri));
 	if (!ri) return;
-	ri->ino       = snap->ino;
-	ri->di_mode   = snap->di_mode;
-	ri->di_size   = snap->di_size;
-	ri->del_tier  = DEL_HIGH;  /* journal-recovered → high confidence */
-	ri->fmt       = snap->di_format;
-	ri->nextents  = (int)snap->di_nextents;
+	ri->ino       = ino;
+	ri->di_mode   = s->di_mode;
+	ri->di_size   = s->di_size;
+	ri->del_tier  = is_replay ? DEL_NONE : DEL_HIGH;
+	ri->fmt       = s->di_format;
+	ri->nextents  = (int)s->di_nextents;
+	ri->di_lsn    = s->di_lsn;
+	ri->from_journal = 1;
 
-	if (snap->has_dext && snap->dext_size > 0) {
-		int nrecs = snap->dext_size / sizeof(xfs_bmbt_rec_t);
+	if (s->has_dext && s->dext_size > 0) {
+		int nrecs = s->dext_size / sizeof(xfs_bmbt_rec_t);
 		if (nrecs > 0) {
 			ri->extents = calloc(nrecs, sizeof(*ri->extents));
 			if (ri->extents) {
-				xfs_bmbt_rec_t *recs = (xfs_bmbt_rec_t *)snap->dext_data;
+				xfs_bmbt_rec_t *recs = (xfs_bmbt_rec_t *)s->dext_data;
 				int i;
 				for (i = 0; i < nrecs; i++) {
 					xfs_bmbt_irec_t irec;
@@ -697,30 +779,121 @@ journal_inject_inode(recovery_context_t *ctx,
 		}
 	}
 
-	if (snap->has_ddata && snap->ddata_size > 0) {
-		ri->local_data = malloc(snap->ddata_size);
+	if (s->has_ddata && s->ddata_size > 0) {
+		ri->local_data = malloc(s->ddata_size);
 		if (ri->local_data) {
-			memcpy(ri->local_data, snap->ddata, snap->ddata_size);
-			ri->local_len = snap->ddata_size;
+			memcpy(ri->local_data, s->ddata, s->ddata_size);
+			ri->local_len = s->ddata_size;
 		}
 	}
 
 	if (ctx->flags & RECOV_FLAG_VERBOSE)
-		printf("  C4→C1 inject: ino=%llu mode=0%o size=%llu nextents=%d (from journal)\n",
-			(unsigned long long)snap->ino,
-			(unsigned)snap->di_mode,
-			(unsigned long long)snap->di_size,
-			ri->n_extents);
+		printf("  C4→C1 %s: ino=%llu mode=0%o size=%llu nextents=%d lsn=0x%llx\n",
+			is_replay ? "replay" : "inject",
+			(unsigned long long)ino,
+			(unsigned)s->di_mode,
+			(unsigned long long)s->di_size,
+			ri->n_extents,
+			(unsigned long long)s->di_lsn);
 
-	ctx->stats.inodes_high_conf++;
-	ctx->stats.chan[CHAN_C4]++;
-	recover_output_inode(ctx, ri);
+	if (is_replay) {
+		recover_replace_inode(ctx, ri);
+	} else {
+		ctx->stats.inodes_high_conf++;
+		ctx->stats.chan[CHAN_C4]++;
+		recover_output_inode(ctx, ri);
+	}
 
-	/* Cleanup */
 	free(ri->extents);
 	free(ri->local_data);
 	free(ri->name);
 	free(ri);
+}
+
+/* M11 — resolve all journal snapshots and emit final outputs.  Called
+ * after all journal records have been parsed.
+ *
+ * For each ino bucket:
+ *  - Look up on-disk LSN via recover_disk_lsn_lookup().
+ *  - If on-disk record exists:
+ *      Pick latest journal snapshot with mode != 0 AND payload present
+ *      (DEXT for EXTENTS, DDATA for LOCAL).  If its LSN > disk LSN,
+ *      emit as a replay (overwrites the stale C1 output).  Otherwise
+ *      do nothing — the on-disk version Pass 2 wrote is already current.
+ *  - If no on-disk record:
+ *      Pick earliest snapshot with mode != 0 AND payload present (the
+ *      "before delete" state).  Emit as fresh C1.
+ */
+static void
+journal_resolve_snapshots(recovery_context_t *ctx)
+{
+	int b;
+	int replay = !(ctx->flags & RECOV_FLAG_NO_REPLAY);
+
+	for (b = 0; b < jinj_bucket_n; b++) {
+		struct jinj_bucket *bucket = &jinj_buckets[b];
+		if (bucket->nsnaps == 0)
+			continue;
+
+		uint64_t disk_lsn = 0;
+		int has_disk = recover_disk_lsn_lookup(ctx, bucket->ino, &disk_lsn);
+
+		struct jinj_snap_buf *picked = NULL;
+		int is_replay = 0;
+
+		if (has_disk && replay) {
+			/* Find latest snapshot with mode!=0 and payload */
+			int i;
+			for (i = bucket->nsnaps - 1; i >= 0; i--) {
+				struct jinj_snap_buf *s = &bucket->snaps[i];
+				if (s->di_mode == 0)
+					continue;
+				if (!s->has_dext && !s->has_ddata)
+					continue;
+				if (s->di_lsn > disk_lsn) {
+					picked = s;
+					is_replay = 1;
+				}
+				break;  /* latest payload-bearing wins; older are stale */
+			}
+		}
+
+		if (!picked) {
+			/* No on-disk version, OR replay disabled, OR latest journal
+			 * snapshot is older/equal to disk — fall back to the M5
+			 * earliest-payload-bearing snapshot path (deleted-file recovery).
+			 */
+			int i;
+			for (i = 0; i < bucket->nsnaps; i++) {
+				struct jinj_snap_buf *s = &bucket->snaps[i];
+				if (s->di_mode == 0)
+					continue;
+				if (!s->has_dext && !s->has_ddata)
+					continue;
+				picked = s;
+				is_replay = 0;
+				break;
+			}
+			/* Skip if on-disk version exists and we have nothing better
+			 * (don't emit a C4-only entry that duplicates Pass 2). */
+			if (picked && has_disk && !is_replay)
+				picked = NULL;
+		}
+
+		if (picked)
+			emit_snap(ctx, bucket->ino, picked, is_replay);
+	}
+
+	/* Free all bucketed payload memory and reset for next run. */
+	for (b = 0; b < jinj_bucket_n; b++) {
+		struct jinj_bucket *bucket = &jinj_buckets[b];
+		int i;
+		for (i = 0; i < bucket->nsnaps; i++) {
+			free(bucket->snaps[i].dext_data);
+			free(bucket->snaps[i].ddata);
+		}
+	}
+	jinj_bucket_n = 0;
 }
 
 
@@ -811,6 +984,11 @@ recover_journal_scan(recovery_context_t *ctx)
 	}
 
 	fclose(outfd);
+
+	/* M11 — resolve all collected snapshots.  Earliest-wins for deleted
+	 * inodes, latest-wins (replay) for alive inodes whose on-disk fields
+	 * are stale relative to a journal commit. */
+	journal_resolve_snapshots(ctx);
 
 	/* Register in manifest */
 	{

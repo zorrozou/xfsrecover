@@ -648,3 +648,78 @@ recover_checkpoint_clear(recovery_context_t *ctx)
 	if (ctx->cp_path[0])
 		unlink(ctx->cp_path);
 }
+
+/* ─── M11: disk-LSN map + replay ─── */
+
+void
+recover_disk_lsn_record(recovery_context_t *ctx,
+			xfs_ino_t ino, uint64_t di_lsn)
+{
+	if (ino == 0)
+		return;
+	if (ctx->disk_lsn_count >= ctx->disk_lsn_cap) {
+		int newcap = ctx->disk_lsn_cap ? ctx->disk_lsn_cap * 2 : 1024;
+		void *p = realloc(ctx->disk_lsn,
+				newcap * sizeof(*ctx->disk_lsn));
+		if (!p)
+			return;
+		ctx->disk_lsn = p;
+		ctx->disk_lsn_cap = newcap;
+	}
+	ctx->disk_lsn[ctx->disk_lsn_count].ino = ino;
+	ctx->disk_lsn[ctx->disk_lsn_count].di_lsn = di_lsn;
+	ctx->disk_lsn_count++;
+}
+
+int
+recover_disk_lsn_lookup(recovery_context_t *ctx,
+			xfs_ino_t ino, uint64_t *out_lsn)
+{
+	int i;
+	for (i = 0; i < ctx->disk_lsn_count; i++) {
+		if (ctx->disk_lsn[i].ino == ino) {
+			if (out_lsn)
+				*out_lsn = ctx->disk_lsn[i].di_lsn;
+			return 1;
+		}
+	}
+	return 0;
+}
+
+/* M11 — drop a previous C1 manifest entry for this ino so the journal
+ * version replaces (rather than duplicates) the stale C1 output.
+ * Also unclaims any extents previously claimed for this ino so that
+ * the new extent list can re-claim its (correct) physical regions. */
+static void
+manifest_drop_c1_for_ino(recovery_context_t *ctx, xfs_ino_t ino)
+{
+	recovered_file_t **pp = &ctx->file_list;
+	recovered_file_t *p;
+	while ((p = *pp) != NULL) {
+		if (p->type == RECOV_TYPE_C1 && p->ino == ino) {
+			*pp = p->next;
+			free(p->name);
+			free(p->path);
+			free(p);
+			ctx->file_count--;
+			continue;
+		}
+		pp = &p->next;
+	}
+}
+
+int
+recover_replace_inode(recovery_context_t *ctx, recovered_inode_t *ri)
+{
+	if (!ri)
+		return -1;
+
+	/* Drop existing stale C1 manifest entry for this ino so we don't
+	 * end up with two entries pointing at the same recovered file. */
+	manifest_drop_c1_for_ino(ctx, ri->ino);
+
+	/* Output again — recover_output_inode overwrites the existing
+	 * RECOVER/files/<ino>_<tier>.recovered (O_TRUNC) and re-registers a
+	 * fresh manifest entry. */
+	return recover_output_inode(ctx, ri);
+}

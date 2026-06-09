@@ -65,6 +65,8 @@ typedef struct {
 	int             n_extents;
 	char            *local_data; /* for LOCAL format, raw inline data */
 	size_t          local_len;
+	uint64_t        di_lsn;      /* M11: on-disk inode flush LSN (for replay cross-check) */
+	int             from_journal; /* M11: 1 if extents/data came from journal replay */
 
 	/* For correlation (filled in later passes) */
 	char            *name;       /* filename from directory (C3) */
@@ -118,8 +120,7 @@ typedef struct {
 #define RECOV_FLAG_NO_JOURNAL    (1 << 6)  /* M2: skip journal scan (debug/M5) */
 #define RECOV_FLAG_HAS_REFLINK   (1 << 7)  /* M7: refcount btree present */
 #define RECOV_FLAG_NO_CHECKPOINT (1 << 8)  /* M8: don't read/write .checkpoint */
-#define RECOV_FLAG_NO_CHECKPOINT (1 << 8)  /* M8: don't read/write .checkpoint */
-#define RECOV_FLAG_NO_JOURNAL    (1 << 6)  /* M2: skip journal scan (debug/M5) */
+#define RECOV_FLAG_NO_REPLAY     (1 << 9)  /* M11: skip journal-replay (use stale on-disk fields) */
 
 	/* collected during Pass 1 */
 	struct {
@@ -168,6 +169,22 @@ typedef struct {
 	time_t          start_time;
 	time_t          last_progress;  /* last time we emitted a progress line */
 	char            cp_path[4096];
+
+	/* M11 — disk-LSN map for journal-aware replay.
+	 *
+	 * Pass 2 records (ino, di_lsn) for every alive/recovered inode
+	 * it processed.  Pass 5 (journal scan) consults this table when
+	 * deciding whether to override the C1 output with a journal-derived
+	 * snapshot: if journal_lsn > disk_lsn the journal version wins
+	 * (since the on-disk inode buffer is stale relative to the journal
+	 * commit).  An inode whose ino is not in the table is treated as
+	 * "no on-disk version" → journal version always wins. */
+	struct disk_lsn_entry {
+		xfs_ino_t   ino;
+		uint64_t    di_lsn;
+	} *disk_lsn;
+	int             disk_lsn_count;
+	int             disk_lsn_cap;
 } recovery_context_t;
 
 /* ─── API ─── */
@@ -244,6 +261,22 @@ void recover_progress(recovery_context_t *ctx, const char *fmt, ...);
 void recover_pass_done(recovery_context_t *ctx, int pass_idx);
 int  recover_checkpoint_load(recovery_context_t *ctx);
 void recover_checkpoint_clear(recovery_context_t *ctx);
+
+/* M11 — journal-aware inode replay (recover_correlate.c).
+ *
+ * disk_lsn_record(): called by Pass 2 for each alive/recovered inode
+ *   to remember the on-disk di_lsn (so Pass 5 knows whether journal is newer).
+ * disk_lsn_lookup(): returns 1 + sets *out_lsn if ino was seen on disk;
+ *   returns 0 if absent (meaning "no on-disk record" → journal wins).
+ */
+void recover_disk_lsn_record(recovery_context_t *ctx,
+		xfs_ino_t ino, uint64_t di_lsn);
+int  recover_disk_lsn_lookup(recovery_context_t *ctx,
+		xfs_ino_t ino, uint64_t *out_lsn);
+/* Re-emit a recovered inode that was previously output by Pass 2 but
+ * is now superseded by a journal replay (LSN newer).  Removes the old
+ * manifest entry for this ino (type C1) and re-runs the C1 output path. */
+int  recover_replace_inode(recovery_context_t *ctx, recovered_inode_t *ri);
 
 /* shared buffer helper */
 struct xfs_buf *read_meta_buf(struct xfs_mount *mp, xfs_daddr_t daddr, int nbbs);

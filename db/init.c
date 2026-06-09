@@ -444,6 +444,7 @@ int main(int argc, char **argv)
 			"  -s           strict dinode verification (uuid+ino self-id)\n"
 			"  -q           quieter (suppress per-block VERBOSE)\n"
 			"  -J           skip journal scan (Pass 5)\n"
+			"  -R           skip journal-replay (use stale on-disk inode fields)\n"
 			"  -o <dir>     output directory (default: ./RECOVER)\n"
 			"  -N           do not read/write .checkpoint (no resume)\n"
 			"  -h, --help   show this help and exit\n"
@@ -473,6 +474,7 @@ int main(int argc, char **argv)
 		if (!strcmp(a, "-r")) extra_flags |= RECOV_FLAG_SCAN_FREED;
 		else if (!strcmp(a, "-s")) extra_flags |= RECOV_FLAG_STRICT_VERIFY;
 		else if (!strcmp(a, "-J")) extra_flags |= RECOV_FLAG_NO_JOURNAL;
+		else if (!strcmp(a, "-R")) extra_flags |= RECOV_FLAG_NO_REPLAY;
 		else if (!strcmp(a, "-N")) extra_flags |= RECOV_FLAG_NO_CHECKPOINT;
 		else if (!strcmp(a, "-q")) extra_flags |= 0x10000;  /* quiet sentinel */
 		else if (!strcmp(a, "-o")) {

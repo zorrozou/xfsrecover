@@ -1,7 +1,7 @@
 # 测试结果
 
-> 最近一次完整 run_all (M0–M9): **28/28 PASS, 0 regression**
-> 日期: 2026-06-08
+> 最近一次完整 run_all (M0–M11): **29/29 PASS, 0 regression**
+> 日期: 2026-06-09
 > 服务器: ubuntu@101.33.207.161 (Ubuntu 24.04 / kernel 6.8 / xfsprogs 6.6)
 
 ## 全量回归矩阵
@@ -18,7 +18,8 @@
 | M7 | 3 | ~3 min | refcountbt · reflink 共享 · OWN_COW |
 | M8 | 3 | ~3 min | CLI · checkpoint 续跑 · progress 行 |
 | M9 | 2 | ~2 min | RMAP→BMBT 重建 sha256 ★ · 极端损坏鲁棒 |
-| **总** | **28** | **~30 min** | **0 regression** |
+| M11 | 1 | ~1 min | journal-aware inode replay · 4 项断言 |
+| **总** | **29** | **~28 min** | **0 regression** |
 
 ## 关键里程碑（按"价值密度"）
 

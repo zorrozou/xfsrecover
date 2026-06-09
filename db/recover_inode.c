@@ -387,6 +387,14 @@ recover_inode_process(recovery_context_t *ctx,
 	di_mode = be16_to_cpu(dip->di_mode);
 	di_fmt  = dip->di_format;
 
+	/* M11: capture on-disk flush LSN for EVERY V3 inode we see — alive or
+	 * deleted — so Pass 5 can decide whether journal replay should override.
+	 * We do this before the DEL_NONE early-return below. */
+	if (dip->di_version == 3) {
+		uint64_t disk_lsn = be64_to_cpu(dip->di_lsn);
+		recover_disk_lsn_record(ctx, ino, disk_lsn);
+	}
+
 	tier = classify_inode(dip);
 	if (tier == DEL_NONE)
 		return 0;
@@ -404,6 +412,10 @@ recover_inode_process(recovery_context_t *ctx,
 	ri->del_tier = tier;
 	ri->fmt = di_fmt;
 	ri->nextents = (int)dinode_get_nextents(dip);
+
+	/* Also stash on the recovered_inode for diagnostics */
+	if (dip->di_version == 3)
+		ri->di_lsn = be64_to_cpu(dip->di_lsn);
 
 	ctx->stats.inodes_deleted++;
 

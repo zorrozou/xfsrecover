@@ -5,6 +5,7 @@
 ## 现状
 
 - **9 个里程碑全部完成**（M1–M9，commit `8704b98`）
+- **M11 已落地**：journal-aware inode field replay（修复 stale 盘上 inode 字段问题）
 - run_all 回归 **28/28 PASS, 0 regression**
 - 三种 sha256 一致恢复路径**已经过端到端验证**
 
@@ -16,9 +17,10 @@
 |---|---|---|---|
 | Pass 2 inobt | 干净 unmount 但 inode 未清空（罕见） | M1 | tc_M10_freed |
 | Pass 5 journal DEXT | fsync 过的文件 + journal 未绕圈覆盖 | M5 ★ | tc_M51_journal_dext |
+| Pass 5 journal replay | 盘上 inode 字段 stale（journal LSN 更新） | **M11** ★ | tc_M11_journal_replay |
 | Pass 6 RMAP→BMBT | inode 物理损坏 / journal 已覆盖 | M9 ★ | tc_M90_rmap_rebuild |
 
-三条路径相互兜底——只要 **inode 字段 / journal commit / RMAP 三者中至少一个完整**，删除/损坏的文件就有机会恢复完整 sha256 一致的内容。
+四条路径相互兜底——只要 **inode 字段 / journal commit / RMAP 三者中至少一个完整**，删除/损坏的文件就有机会恢复完整 sha256 一致的内容。
 
 ### 7 个恢复通道
 
@@ -111,6 +113,7 @@ Options:
   -s           严格 dinode 校验（uuid + di_ino 自识别）
   -q           安静模式（抑制 per-block VERBOSE 输出）
   -J           跳过 journal scan
+  -R           跳过 journal-replay（M11，强制使用盘上 stale 字段）
   -o <dir>     输出目录（默认 ./RECOVER）
   -N           不读/写 .checkpoint（不续跑）
   -h, --help
@@ -147,6 +150,7 @@ sudo ./db/xfsrecover -q -r -s -J /dev/sdb1
   M7/   refcountbt / reflink share / RMAP COW
   M8/   CLI / checkpoint resume / progress
   M9/   RMAP→BMBT rebuild / extreme corrupt
+  M11/  journal-aware inode replay (stale on-disk fields)
 ```
 
 ```bash
@@ -174,15 +178,15 @@ bash /mnt/work/testfw/cases/M9/tc_M90_rmap_rebuild.sh
 | M7 | 3 | ✅ |
 | M8 | 3 | ✅ |
 | M9 | 2 | ✅ |
-| **合计** | **28** | **PASS** |
+| M11 | 1 | ✅ |
+| **合计** | **29** | **PASS** |
 
 ## 文档
 
 - `PLAN.md`         — 9 个里程碑设计与实现计划（本项目蓝图）
 - `TEST_RESULTS.md` — 各里程碑测试结果与召回率
 - `db/M5_JOURNAL_BUG_TODO.md` — 历史 segfault 调研记录（M5 已修复，归档）
-- `docs/refactor-plan.md` — 📌 **待实现**：抽离为独立项目的重构方案
-- `docs/M10-rmap-consistency.md` — 📌 **待实现**：RMAP 一致性交叉校验（vdb3 测试发现）
+- `docs/M11-journal-replay.md` — ✅ **已实现**：journal-aware inode field replay
 - `docs/M10-rmap-consistency.md` — 📌 **待实现**：RMAP 一致性交叉校验（vdb3 测试发现）
 - `docs/refactor-plan.md` — 📌 **待实现**：抽离为独立项目的重构方案
 

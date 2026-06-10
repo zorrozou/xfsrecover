@@ -52,7 +52,7 @@
 #define SEG_BUF_SIZE      (4 * 1024 * 1024)
 #define SEG_ZERO_GAP      16
 #define SEG_MIN_BLOCKS    1
-#define SEG_MAX_BLOCKS    65536      /* 256 MB at 4K */
+#define SEG_MAX_BLOCKS    (2*1024*1024)   /* 8 GB at 4K — large enough for 4G test files */
 
 /* Quick all-zero check using 64-bit comparisons */
 static int

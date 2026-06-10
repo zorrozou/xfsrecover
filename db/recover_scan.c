@@ -193,6 +193,23 @@ run_recovery(recovery_context_t *ctx)
 		}
 	}
 
+	/* Pass 8: G4 — continuous non-zero segment aggregation scan.
+	 * Sweeps the entire device with bulk pread (4 MB chunks), tracks
+	 * runs of non-zero blocks, and emits each run as a raw segment file.
+	 * No signature filtering — any data the user might want.
+	 * Segment break: 16 consecutive zero blocks (tolerates sparse holes).
+	 * Per-segment cap: 256 MB.  Min: 4 KB.
+	 * Skipped if RECOV_FLAG_NO_SEGSCAN set. */
+	if (!(ctx->flags & RECOV_FLAG_NO_SEGSCAN)) {
+		if (!(done & (1u << 9))) {
+			recover_progress(ctx, "Pass 8: continuous-segment aggregation (G4)");
+			recover_seg_scan(ctx);
+			recover_pass_done(ctx, 9);
+		} else {
+			fprintf(stderr, "Pass 8: skipped (checkpoint)\n");
+		}
+	}
+
 	recover_progress(ctx, "Finalizing output");
 
 	/* Finalize output */

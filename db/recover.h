@@ -122,6 +122,7 @@ typedef struct {
 #define RECOV_FLAG_NO_CHECKPOINT (1 << 8)  /* M8: don't read/write .checkpoint */
 #define RECOV_FLAG_NO_REPLAY     (1 << 9)  /* M11: skip journal-replay (use stale on-disk fields) */
 #define RECOV_FLAG_NO_PHYSSCAN   (1 << 10) /* G2: skip full-device dinode magic scan */
+#define RECOV_FLAG_NO_SEGSCAN    (1 << 11) /* G4: skip continuous-segment aggregation scan */
 
 	/* collected during Pass 1 */
 	struct {
@@ -231,6 +232,9 @@ int recover_repair_rmap_to_bmbt(recovery_context_t *ctx);
 
 /* recover_physscan.c — G2 full-device dinode magic scan (Pass 7) */
 int recover_phys_scan(recovery_context_t *ctx);
+
+/* recover_segscan.c — G4 continuous non-zero segment aggregation (Pass 8) */
+int recover_seg_scan(recovery_context_t *ctx);
 
 /* recover_carve.c — C6 file signature carving */
 int recover_carve_check(recovery_context_t *ctx, void *buf,

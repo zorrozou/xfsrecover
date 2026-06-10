@@ -192,7 +192,69 @@ e36dc4d M8: progress reporting + per-pass checkpoint + CLI polish
 /mnt/work/testfw/M9_DONE.md
 ```
 
-## 大盘端到端验证（vdb3 500G 综合场景，2026-06-08）
+## 大盘端到端验证（vdb3 500G G4 unlimited，2026-06-10）
+
+**这是当前最有意义的能力测试** —— clean rm + clean umount（XFS 设计上"应该 0%"）场景下的真实召回率。
+
+### 数据集构造
+
+24 文件 / ~21 GB：
+- 9 size tier × 2 reps dense (64B → 4GB)
+- 1 sparse 1G (2×1KB at start/end)
+- 1 sparse 10G (8×1MB scattered)
+- 4 fragmented 512MB (interleaved write 强制碎片)
+
+### 工具运行
+
+```
+mkfs + 数据集 + fsync each : ~2 min
+xfsrecover -q -r -s -P     : ~80 min  (Pass 1-8 含 G4 unlimited)
+audit (multi-fp inverted)  : ~10 min
+```
+
+### 召回率结果（基准：clean rm + clean umount，最坏场景）
+
+| Tier | 大小 | MATCH | PARTIAL | MISS | full% | any% |
+|---|---|:---:|:---:|:---:|:---:|:---:|
+| T0_64B | 64 B | 0 | 0 | 2 | 0% | 0% |
+| T1_1K | 1 KB | 0 | 0 | 2 | 0% | 0% |
+| T2_4K | 4 KB | **2** | 0 | 0 | **100%** ✅ | 100% |
+| T3_64K | 64 KB | **2** | 0 | 0 | **100%** ✅ | 100% |
+| T4_1M | 1 MB | **2** | 0 | 0 | **100%** ✅ | 100% |
+| T5_16M | 16 MB | **2** | 0 | 0 | **100%** ✅ | 100% |
+| T6_256M | 256 MB | **2** | 0 | 0 | **100%** ✅ | 100% |
+| T7_1G | 1 GB | **2** | 0 | 0 | **100%** ✅ | 100% |
+| **T8_4G** | **4 GB** | **2** | 0 | 0 | **100%** ✅ | 100% |
+| **T_FRAG_512M** | **4 × 512 MB** | **4** | 0 | 0 | **100%** ✅ | 100% |
+| T_SPARSE_1G | 2×1KB in 1G | 0 | 1 | 0 | 0% | 100% ⭐ |
+| T_SPARSE_10G | 8×1MB in 10G | 0 | 1 | 0 | 0% | 100% ⭐ |
+| **总** | | **18 / 24** | **2 / 24** | **4 / 24** | **75%** | **83%** |
+
+### 关键发现
+
+1. **clean rm + clean umount 不再是 0% 召回天花板**
+   - 之前 vdb3 测试：0/24 (M11 之前)
+   - 现在 vdb3 测试：**18/24 sha256 一致 + 2/24 PARTIAL** = 83% any-hit
+
+2. **碎片文件 100% 召回**（XFS allocator 仍倾向连续分配）
+   - 4 个 fragmented 512 MB 文件全部 sha256 一致
+
+3. **大文件（256 MB - 4 GB）100% 召回**
+   - G4 取消段上限后单个 4 GB 文件能在单段内被找到
+
+4. **sparse 文件 PARTIAL**
+   - 1 GB / 10 GB 稀疏文件的物理 chunks（1 KB / 1 MB）都被 G4 段捞出
+   - audit 识别为多个 PARTIAL hit
+   - 但因 sparse 文件物理布局离散，无法重组为单一文件
+
+5. **≤ 1 KB 子块小文件 0% — 物理极限**
+   - 4 KB 物理块容纳 64 个 64 B 文件 + padding
+   - 删除后 4K 块 byte 模式与原 fingerprint 不一致
+   - 要救需要 inode 元数据 — XFS 已清
+
+详细见 `docs/G2-G3-G4-physscan.md`。
+
+## 大盘端到端验证（vdb3 500G 综合场景，2026-06-08，历史，G4 之前）
 
 ### 数据集构造
 

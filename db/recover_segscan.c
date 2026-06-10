@@ -52,7 +52,11 @@
 #define SEG_BUF_SIZE      (4 * 1024 * 1024)
 #define SEG_ZERO_GAP      16
 #define SEG_MIN_BLOCKS    1
-#define SEG_MAX_BLOCKS    (2*1024*1024)   /* 8 GB at 4K — large enough for 4G test files */
+/* No max-blocks cap by default — let zero-gap detection split segments
+ * naturally.  This gives 4G+ files a chance to live in a single segment.
+ * Set to a finite value (e.g. 2*1024*1024 for 8GB) if disk-output size is
+ * a concern. */
+#define SEG_MAX_BLOCKS    0   /* 0 = unlimited */
 
 /* Quick all-zero check using 64-bit comparisons */
 static int
@@ -198,8 +202,9 @@ recover_seg_scan(recovery_context_t *ctx)
 				seg_end_excl = cur_fsb + 1;
 				zero_run = 0;
 
-				/* Cap segment at SEG_MAX_BLOCKS */
-				if (seg_end_excl - seg_start >= SEG_MAX_BLOCKS) {
+				/* Cap segment at SEG_MAX_BLOCKS (if non-zero) */
+				if (SEG_MAX_BLOCKS > 0 &&
+				    seg_end_excl - seg_start >= SEG_MAX_BLOCKS) {
 					emit_segment(ctx, seg_start,
 						seg_end_excl - seg_start,
 						bsize, &seg_count);

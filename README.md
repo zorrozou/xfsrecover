@@ -5,13 +5,14 @@
 ## 现状
 
 - **9 个里程碑全部完成**（M1–M9，commit `8704b98`）
-- **M11 已落地**：journal-aware inode field replay（修复 stale 盘上 inode 字段问题）
-- run_all 回归 **28/28 PASS, 0 regression**
-- 三种 sha256 一致恢复路径**已经过端到端验证**
+- **M11 已落地**：journal-aware inode field replay
+- **G2/G4 已落地**：全盘 dinode 扫描 + 连续非 0 段聚合（兜底物理恢复）
+- run_all 回归 **28/28 PASS, 0 regression**（M0-M9）
+- vdb3 500GB clean-rm 实测：**75% sha256 一致 + 8% PARTIAL** = 83% any-hit recall
 
 ## 核心特性
 
-### 三种 sha256 一致的恢复路径
+### 五种 sha256 一致的恢复路径
 
 | 路径 | 适用场景 | 实现里程碑 | 端到端用例 |
 |---|---|---|---|
@@ -19,8 +20,18 @@
 | Pass 5 journal DEXT | fsync 过的文件 + journal 未绕圈覆盖 | M5 ★ | tc_M51_journal_dext |
 | Pass 5 journal replay | 盘上 inode 字段 stale（journal LSN 更新） | **M11** ★ | tc_M11_journal_replay |
 | Pass 6 RMAP→BMBT | inode 物理损坏 / journal 已覆盖 | M9 ★ | tc_M90_rmap_rebuild |
+| **Pass 7/8 物理扫描兜底** | **clean rm + clean umount（XFS 设计天花板）** | **G2 + G4** ★★ | **tc_G4_v3** |
 
-四条路径相互兜底——只要 **inode 字段 / journal commit / RMAP 三者中至少一个完整**，删除/损坏的文件就有机会恢复完整 sha256 一致的内容。
+五条路径相互兜底——只要 **inode 字段 / journal commit / RMAP / 物理 byte 残留** 至少一个完整，删除/损坏的文件就有机会恢复。
+
+#### G2/G4 兜底成果（vdb3 500G clean-rm 实测）
+
+| 文件类型 | 召回率 |
+|---|:---:|
+| 4 KB - 4 GB dense 文件 | **100%** sha256 一致 ✅ |
+| 512 MB × 4 fragmented 文件 | **100%** sha256 一致 ✅ |
+| sparse 文件（1G/10G holes） | PARTIAL（数据 chunks 都捞出，无法重组）|
+| ≤ 1KB 子块小文件 | 0%（XFS 物理极限 — 4K 块容纳多文件无法分隔）|
 
 ### 7 个恢复通道
 
@@ -34,7 +45,7 @@
 | C6 | 文件签名雕刻 | 13 种签名 + PDF/ZIP/SQLite 多块跟踪（终止符或 header 解码） |
 | C7 | 扩展属性 | symlink 目标 + V4/V5 attr leaf + remote xattr + da3_blkinfo.owner 归属 |
 
-### 6 遍扫描架构
+### 6 遍扫描架构（+ G2/G4 兜底）
 
 ```
 Pass 1: AG headers (AGF + AGI + AGFL 含元数据释放区扫描)
@@ -43,7 +54,10 @@ Pass 3: BNO 自由空间扫描 → magic dispatch 到 C2/C3/C6/C7
 Pass 4: rmapbt walk → C5 + 孤儿 BMBT/INODE owner dispatch
 Pass 4.5: refcountbt walk → reflink 共享段 + CoW staging dump (D2/E3)
 Pass 5: journal scan → cycle data 还原 + CIL 状态机解码 → 注入 C1
+        + M11 journal-aware inode replay (LSN > on-disk → override)
 Pass 6: RMAP→BMBT extent reconstruction → 兜底拯救物理损坏 inode (G1)
+Pass 7: 全盘 dinode magic 扫描 → 捞 inobt-forgotten + journal-buffer 残留 (G2)
+Pass 8: 全盘连续非 0 段聚合 → photorec 风格兜底，无签名约束 (G4)
 ```
 
 ### 元数据归属
@@ -71,6 +85,7 @@ RECOVER/
 ├── xattr/             ← C7 xattr leaf + remote 值
 ├── cow_blocks/        ← E3 CoW staging 段 dump
 ├── tree/              ← M4 合成的目录树（软链到 files/...）
+├── raw/               ← G4 物理段聚合输出（seg_AG{n}_off{startblk}_len{N}.bin）
 ├── manifest.json      ← 统一恢复清单 (含 ino, type, size, path, channel stats)
 ├── refcount_dump.txt  ← D2 reflink 共享段 + CoW 段
 ├── rmap_dump.txt      ← C5 RMAP 反向映射
@@ -114,6 +129,8 @@ Options:
   -q           安静模式（抑制 per-block VERBOSE 输出）
   -J           跳过 journal scan
   -R           跳过 journal-replay（M11，强制使用盘上 stale 字段）
+  -P           跳过全盘 dinode magic 扫描（Pass 7 / G2）
+  -X           跳过连续段聚合扫描（Pass 8 / G4）
   -o <dir>     输出目录（默认 ./RECOVER）
   -N           不读/写 .checkpoint（不续跑）
   -h, --help
@@ -123,7 +140,7 @@ Options:
 ### 推荐参数
 
 ```bash
-# 一般场景
+# 一般场景（默认含 G2/G4 全盘扫描兜底，500GB 约 80 min）
 sudo ./db/xfsrecover -q -r -s /dev/sdb1
 
 # 大盘 + 可中断续跑
@@ -132,6 +149,10 @@ sudo ./db/xfsrecover -q -r -s -o /mnt/recovery/out /dev/sdb1
 
 # 跳过 journal（已知 journal 区损坏时）
 sudo ./db/xfsrecover -q -r -s -J /dev/sdb1
+
+# 快速模式（跳过 G2 + G4 物理扫描，~30 min on 500GB）
+# 仅当确信文件没经过 clean rm + clean umount 时使用
+sudo ./db/xfsrecover -q -r -s -P -X /dev/sdb1
 ```
 
 ## 测试
@@ -187,6 +208,7 @@ bash /mnt/work/testfw/cases/M9/tc_M90_rmap_rebuild.sh
 - `TEST_RESULTS.md` — 各里程碑测试结果与召回率
 - `db/M5_JOURNAL_BUG_TODO.md` — 历史 segfault 调研记录（M5 已修复，归档）
 - `docs/M11-journal-replay.md` — ✅ **已实现**：journal-aware inode field replay
+- `docs/G2-G3-G4-physscan.md` — ✅ **已实现**：全盘 dinode + 连续段聚合兜底
 - `docs/M10-rmap-consistency.md` — 📌 **待实现**：RMAP 一致性交叉校验（vdb3 测试发现）
 - `docs/refactor-plan.md` — 📌 **待实现**：抽离为独立项目的重构方案
 

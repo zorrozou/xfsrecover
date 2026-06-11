@@ -60,14 +60,23 @@ endif
 HDR_SUBDIRS = include libxfs
 
 LIBFROG_SUBDIR = libfrog
-DLIB_SUBDIRS = libxlog libxcmd libhandle
+# R2 — narrowed for xfsrecover.
+#
+# Original xfsprogs DLIB_SUBDIRS = libxlog libxcmd libhandle.  xfsrecover's
+# db/Makefile (post-R1.3) only links libxfs + libxlog + libfrog, so libxcmd
+# and libhandle are dropped — they were used only by other tools (xfs_io,
+# xfs_repair, ...) that R2 also drops.
+DLIB_SUBDIRS = libxlog
 LIB_SUBDIRS = libxfs $(DLIB_SUBDIRS)
-TOOL_SUBDIRS = copy db estimate fsck fsr growfs io logprint mkfs quota \
-		mdrestore repair rtcp m4 man doc debian spaceman
-
-ifeq ("$(ENABLE_SCRUB)","yes")
-TOOL_SUBDIRS += scrub
-endif
+# R2 — narrowed for xfsrecover.
+#
+# Original xfsprogs TOOL_SUBDIRS pulled 14+ tool dirs (copy / fsr / growfs /
+# io / logprint / mkfs / quota / repair / scrub / ...).  xfsrecover only
+# needs db/, plus po (gettext) for keeping `_()` strings linkable in
+# libxfs.  All other tool subdirs are excluded here — and physically
+# removed from the tree in R2.2 — so a `make` builds only the recovery
+# pipeline.
+TOOL_SUBDIRS = db
 
 ifneq ("$(XGETTEXT)","")
 TOOL_SUBDIRS += po

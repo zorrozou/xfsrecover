@@ -22,9 +22,9 @@
 | Pre-flight 测试修复 | ✅ | `f427653` | M8.0 -X→-Z | 真 baseline 是 28/28，测试 race 1/3 |
 | R1.1 死代码识别 | ✅ | - | - | 静态分析确认 8 个孤岛函数 |
 | R1.2 删除死代码 | ✅ | `86d5f22` (refactor-R1.2-checkpoint) | 28/28 PASS | init.c 611→241 行，merged 到 master |
-| R1.3 db/<topic>.c 闭包压缩 | 🔄 进行中 | - | 跑中 | nm 实证闭包 = `{}`；删 49 模块 link 成功，binary 4.3MB→2.8MB |
-| R1.4 闭包文档化 | ✅ | （在 R1.3 commit 内） | - | docs/db-min-deps.md 已写 |
-| R2 拆出独立仓库 | ⬜ | - | - | git filter-repo |
+| R1.3 db/<topic>.c 闭包压缩 | ✅ | `5116bc9` (refactor-R1.3-checkpoint) | 28/28 PASS | 删 49+47 文件，binary 4.3MB→2.8MB |
+| R1.4 闭包文档化 | ✅ | （在 R1.3 commit 内） | - | docs/db-min-deps.md |
+| R2 拆出独立仓库 | 🔄 进行中 | - | 跑中 | 收窄 Makefile SUBDIRS + 删 16 个无关工具子目录 |
 | R3 构建系统重写 | ⬜ | - | - | Meson |
 | R4 testfw 现代化 | ⬜ | - | - | 本机优先 + env-var |
 | R5 命名/文档 | ⬜ | - | - | manpage / CHANGELOG |

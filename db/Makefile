@@ -5,15 +5,26 @@ include $(TOPDIR)/include/builddefs
 
 LTCOMMAND = xfsrecover
 
-HFILES = addr.h agf.h agfl.h agi.h attr.h attrshort.h bit.h block.h bmap.h \
-	btblock.h bmroot.h check.h command.h convert.h crc.h debug.h \
-	dir2.h dir2sf.h dquot.h echo.h faddr.h field.h \
-	flist.h fprint.h frag.h freesp.h hash.h help.h init.h inode.h input.h \
-	io.h logformat.h malloc.h metadump.h output.h print.h quit.h sb.h \
-	sig.h strvec.h text.h type.h write.h attrset.h symlink.h fsmap.h \
-	fuzz.h
-CFILES = $(HFILES:.h=.c) btdump.c info.c \
-	recover_scan.c recover_inode.c recover_bmbt.c recover_correlate.c recover_dir.c recover_rmap.c recover_journal.c recover_carve.c recover_attr.c recover_refcount.c recover_repair.c recover_physscan.c recover_segscan.c
+# R1.3 — Minimum closure for xfsrecover.
+#
+# Original db/ inherited 49 db/<topic>.c modules (interactive xfs_db
+# command implementations).  Empirical nm-of-objects analysis after
+# R1.2 confirmed our objects (init.o + recover_*.o) reference exactly
+# 0 symbols defined in any non-recover db/<topic>.c file (the only
+# previous reference, type_set_tab_crc/spcrc, was removed in R1.3 as
+# it only mutated the typtab cursor that interactive commands read).
+#
+# CFILES is therefore reduced to: init.c + 13 recover_*.c modules.
+# Run `make` after each edit; if a link error appears, the closure
+# was wrong and a topic must be added back.
+#
+# See docs/db-min-deps.md for the full closure analysis.
+HFILES = init.h recover.h
+CFILES = init.c \
+	recover_scan.c recover_inode.c recover_bmbt.c recover_correlate.c \
+	recover_dir.c recover_rmap.c recover_journal.c recover_carve.c \
+	recover_attr.c recover_refcount.c recover_repair.c \
+	recover_physscan.c recover_segscan.c
 LSRCFILES = xfs_admin.sh xfs_ncheck.sh xfs_metadump.sh
 
 LLDLIBS	= $(LIBXFS) $(LIBXLOG) $(LIBFROG) $(LIBUUID) $(LIBRT) $(LIBPTHREAD)

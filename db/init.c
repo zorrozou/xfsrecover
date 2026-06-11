@@ -11,16 +11,7 @@
 #include "libxfs.h"
 #include "libxlog.h"
 #include <signal.h>
-#include "command.h"
 #include "init.h"
-#include "input.h"
-#include "io.h"
-#include "init.h"
-#include "sig.h"
-#include "output.h"
-#include "malloc.h"
-#include "type.h"
-#include "bmap.h"
 #include "recover.h"
 
 #define RECOVER_DIR "./RECOVER"
@@ -198,10 +189,21 @@ int main(int argc, char **argv)
                 }
         }
 
-        if (xfs_sb_version_hassparseinodes(&mp->m_sb))
-                type_set_tab_spcrc();
-        else if (xfs_sb_version_hascrc(&mp->m_sb))
-                type_set_tab_crc();
+        /*
+         * R1.3 — Removed call to type_set_tab_crc()/type_set_tab_spcrc().
+         *
+         * Those helpers (in db/type.c) only swap the global `typtab`
+         * cursor used by the original interactive xfs_db commands
+         * (db/agi.c, db/agf.c, db/agfl.c, db/block.c, ...).  xfsrecover
+         * never enters the command loop and recover_*.c never touches
+         * `typtab`, so the call was a no-op for our recovery path and
+         * was the *only* reason db/type.c was being linked in (which
+         * in turn dragged in all 49 db/<topic>.c modules transitively).
+         *
+         * Verified by post-link `nm -u init.o recover_*.o`: after this
+         * removal, our objects have zero undefined references against
+         * any non-recover db/ symbol — only libxfs/libxlog/libfrog/libc.
+         */
 
 	printf("agcount: %u\n", agcount);
 	printf("agblocks: %u\n", sbp->sb_agblocks);
@@ -238,4 +240,23 @@ int main(int argc, char **argv)
 	}
 
 	exit(retval ? 1 : 0);
+}
+
+/*
+ * R1.3 — Stub for libxlog's external reference.
+ *
+ * `libxlog.a` (xlog_recover_commit_trans, in xfs_log_recover.c) declares
+ * but never actually calls `xlog_recover_do_trans` — the recovery code
+ * path it lives on is gated off in our usage.  The original db/sb.c
+ * provided a 3-line `return 0;` stub; we inline it here so dropping
+ * sb.c (and the other 48 db/<topic>.c modules) from CFILES leaves a
+ * clean link.
+ *
+ * If a future libxlog upgrade actually calls this, we'll need to provide
+ * a real implementation — but as of xfsprogs 6.10 it's a phantom hook.
+ */
+int xlog_recover_do_trans(struct xlog *log, xlog_recover_t *t, int p)
+{
+	(void)log; (void)t; (void)p;
+	return 0;
 }

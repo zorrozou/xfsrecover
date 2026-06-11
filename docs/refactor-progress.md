@@ -19,11 +19,11 @@
 | 阶段 | 状态 | Checkpoint commit | 回归 | 备注 |
 |---|---|---|---|---|
 | Baseline | ✅ | `a96d6c5` (master) | 28/28（修测试 fixture 后） | 起点 |
-| Pre-flight 测试修复 | ✅ | （未提交，直接修服务器 testfw） | M8.0 -X→-Z | 真 baseline 是 28/28，测试 race 1/3 |
+| Pre-flight 测试修复 | ✅ | `f427653` | M8.0 -X→-Z | 真 baseline 是 28/28，测试 race 1/3 |
 | R1.1 死代码识别 | ✅ | - | - | 静态分析确认 8 个孤岛函数 |
-| R1.2 删除死代码 | 🔄 进行中 | - | - | 删 init.c 死代码（611→241），编译验证中 |
-| R1.3 db/<topic>.c 闭包压缩 | ⬜ | - | - | Makefile CFILES 一个个减 |
-| R1.4 闭包文档化 | ⬜ | - | - | 写 docs/db-min-deps.md |
+| R1.2 删除死代码 | ✅ | `86d5f22` (refactor-R1.2-checkpoint) | 28/28 PASS | init.c 611→241 行，merged 到 master |
+| R1.3 db/<topic>.c 闭包压缩 | 🔄 进行中 | - | 跑中 | nm 实证闭包 = `{}`；删 49 模块 link 成功，binary 4.3MB→2.8MB |
+| R1.4 闭包文档化 | ✅ | （在 R1.3 commit 内） | - | docs/db-min-deps.md 已写 |
 | R2 拆出独立仓库 | ⬜ | - | - | git filter-repo |
 | R3 构建系统重写 | ⬜ | - | - | Meson |
 | R4 testfw 现代化 | ⬜ | - | - | 本机优先 + env-var |

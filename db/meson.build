@@ -1,0 +1,27 @@
+xfsrecover = executable('xfsrecover',
+  [
+    'init.c',
+    'recover_scan.c',
+    'recover_inode.c',
+    'recover_bmbt.c',
+    'recover_correlate.c',
+    'recover_dir.c',
+    'recover_rmap.c',
+    'recover_journal.c',
+    'recover_carve.c',
+    'recover_attr.c',
+    'recover_refcount.c',
+    'recover_repair.c',
+    'recover_physscan.c',
+    'recover_segscan.c',
+  ],
+  c_args : ['-DDEBUG'],
+  dependencies : [
+    libxlog_dep,         # transitively brings libxfs + libfrog
+    libuuid_dep,
+    librt_dep,
+    libpthread_dep,
+  ],
+  include_directories : include_directories('.'),
+  install     : true,
+  install_dir : get_option('sbindir'))

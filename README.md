@@ -99,23 +99,25 @@ RECOVER/
 
 ```bash
 # Ubuntu 24.04
-sudo apt install build-essential libtool autoconf automake \
-                 libuuid1 uuid-dev libblkid-dev libdevmapper-dev \
-                 libinih-dev liburcu-dev pkgconf
+sudo apt install build-essential meson ninja-build pkgconf \
+                 libuuid1 uuid-dev libblkid-dev libdevmapper-dev
 ```
 
 ### 编译
 
 ```bash
-make
-# 二进制：db/xfsrecover
+meson setup build
+meson compile -C build
+# 二进制：build/db/xfsrecover
 ```
+
+R3 之后用 meson 替换了 autotools。`make` 不再可用；老的 `configure` / `Makefile` 都已删除。
 
 ### 部署到测试服务器
 
 ```bash
-rsync -avz --exclude=.git ./ ubuntu@<host>:/mnt/work/xfs_recover/
-ssh ubuntu@<host> 'cd /mnt/work/xfs_recover && make clean && make -j$(nproc)'
+rsync -avz --exclude=.git --exclude=build ./ ubuntu@<host>:/mnt/work/xfs_recover/
+ssh ubuntu@<host> 'cd /mnt/work/xfs_recover && rm -rf build && meson setup build && meson compile -C build'
 ```
 
 ## 使用
@@ -227,7 +229,7 @@ bash /mnt/work/testfw/cases/M9/tc_M90_rmap_rebuild.sh
 | 主机 | ubuntu@101.33.207.161 |
 | 设备规划 | vdb1=10G(单元) · vdb2=100G(端到端) · vdb3=500G(大盘) · vdb4=2T(压力) · vdb5=7.4T(终极) |
 | 工作目录 | /mnt/work |
-| 二进制 | /mnt/work/xfs_recover/db/xfsrecover |
+| 二进制 | /mnt/work/xfs_recover/build/db/xfsrecover |
 | 测试脚本 | /mnt/work/testfw/cases/ |
 | 日志归档 | /mnt/work/logs/ |
 | 恢复输出 | /mnt/work/recover_out/ |

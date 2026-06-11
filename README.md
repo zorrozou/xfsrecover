@@ -1,13 +1,14 @@
 # xfsrecover — XFS 数据恢复工具
 
-恢复 XFS 文件系统上误删除或元数据损坏的文件。基于 xfsprogs 的 `xfs_db` 改造，新增 7 个恢复通道 + 6 遍扫描架构。
+恢复 XFS 文件系统上误删除或元数据损坏的文件。新增 7 个恢复通道 + 8 遍扫描架构。
 
 ## 现状
 
-- **9 个里程碑全部完成**（M1–M9，commit `8704b98`）
+- **9 个里程碑全部完成**（M0–M9）
 - **M11 已落地**：journal-aware inode field replay
 - **G2/G4 已落地**：全盘 dinode 扫描 + 连续非 0 段聚合（兜底物理恢复）
-- run_all 回归 **28/28 PASS, 0 regression**（M0-M9）
+- **重构 R1-R3 完成**：从 xfsprogs fork 抽出独立项目，autotools→meson，仓库 ~140K LoC → ~43K LoC
+- run_all 回归 **28/28 PASS, 0 regression**（M0-M9 + M11）
 - vdb3 500GB clean-rm 实测：**75% sha256 一致 + 8% PARTIAL** = 83% any-hit recall
 
 ## 核心特性
@@ -45,7 +46,7 @@
 | C6 | 文件签名雕刻 | 13 种签名 + PDF/ZIP/SQLite 多块跟踪（终止符或 header 解码） |
 | C7 | 扩展属性 | symlink 目标 + V4/V5 attr leaf + remote xattr + da3_blkinfo.owner 归属 |
 
-### 6 遍扫描架构（+ G2/G4 兜底）
+### 8 遍扫描架构（M0-M9 + G2/G4 兜底）
 
 ```
 Pass 1: AG headers (AGF + AGI + AGFL 含元数据释放区扫描)
@@ -206,13 +207,22 @@ bash /mnt/work/testfw/cases/M9/tc_M90_rmap_rebuild.sh
 
 ## 文档
 
-- `PLAN.md`         — 9 个里程碑设计与实现计划（本项目蓝图）
-- `TEST_RESULTS.md` — 各里程碑测试结果与召回率
-- `db/M5_JOURNAL_BUG_TODO.md` — 历史 segfault 调研记录（M5 已修复，归档）
-- `docs/M11-journal-replay.md` — ✅ **已实现**：journal-aware inode field replay
-- `docs/G2-G3-G4-physscan.md` — ✅ **已实现**：全盘 dinode + 连续段聚合兜底
-- `docs/M10-rmap-consistency.md` — 📌 **待实现**：RMAP 一致性交叉校验（vdb3 测试发现）
-- `docs/refactor-plan.md` — 📌 **待实现**：抽离为独立项目的重构方案
+### 用户面向
+- `README.md`         — 本文（特性 / 编译 / 使用 / 测试）
+- `docs/PROJECT_STRUCTURE.md` — 完整目录树与文件统计
+
+### 设计 / 蓝图
+- `PLAN.md`           — 9 个里程碑设计与实现计划
+- `TEST_RESULTS.md`   — 各里程碑测试结果与召回率
+- `docs/M11-journal-replay.md` — ✅ journal-aware inode field replay
+- `docs/G2-G3-G4-physscan.md`  — ✅ 全盘 dinode + 连续段聚合兜底
+- `docs/M10-rmap-consistency.md` — 📌 待实现：RMAP 一致性交叉校验
+- `docs/M5_JOURNAL_BUG_TODO.md`  — 历史 M5 segfault 调研（已修复，归档）
+
+### 重构 / 工程化
+- `docs/refactor-plan.md`     — 抽离独立项目的总规划（D2 → D3 路径）
+- `docs/refactor-progress.md` — R1-R6 阶段执行进度
+- `docs/db-min-deps.md`       — R1.3 nm 实证闭包分析方法论
 
 ## 已知限制 / 推迟项
 

@@ -6,7 +6,7 @@
 #  无 device → exit 2
 
 set -e
-. /mnt/work/testfw/lib/common.sh
+. "${TESTFW_DIR:-/mnt/work/testfw}/lib/common.sh"
 
 case_init "M8.0_cli"
 

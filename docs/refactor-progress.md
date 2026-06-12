@@ -25,8 +25,8 @@
 | **R1.4** 闭包文档化 | ✅ | +128 | （在 R1.3 commit 内） | docs/db-min-deps.md |
 | **R2** 拆出独立项目 | ✅ | -70,016 | `8ef41a2` ★ `refactor-R2-checkpoint` | 删 16 个无关工具子目录 |
 | **R3** Meson 替换 autotools | ✅ | -2,481 | `98f5cbd` ★ `refactor-R3-checkpoint` | 6 秒 ninja，binary 2.83→2.73 MB |
-| **R3+ cleanup**（本次） | 🔄 | ~-48,000 | （待打标签） | 删 debian/doc/man/po/tools/logs/ + 7 unused include + 3 db scripts |
-| **R4** testfw 现代化 | ⬜ | TBD | – | env-var 驱动，本机优先 |
+| **R3+ cleanup** | ✅ | -47,562 | `c684b2f` ★ `refactor-cleanup-checkpoint` | 删 debian/doc/man/po/tools/logs + 7 unused include + 3 db scripts |
+| **R4** testfw 现代化 | 🔄 | TBD | （待打标签） | env-var 驱动 / 28 cases 入 git / local-run.sh loopback |
 | **R5** manpage / CHANGELOG | ⬜ | TBD | – | man/xfsrecover.8 + CHANGELOG.md |
 | **R6** D3 自包含（可选） | ⬜ | TBD | – | 删 third_party/，自行实现 9 个 libxfs API |
 
@@ -100,13 +100,31 @@
 
 **变化**：~140 文件 / ~-48,000 LoC。
 
-### R4 testfw 现代化（待办）
+### R4 testfw 现代化
 
-当前 testfw 只有 M8 + M11 在 git，M0-M9 的 28 个用例只在测试服 `/mnt/work/testfw/` 上。要做的：
-- 把所有用例从测试服 sync 进 git
-- 用 env-var 驱动 (`MNT` / `DEV` / `TOOL`)，而非 hardcode `/dev/vdb1`
-- 加 `tests/conftest.sh` 替代 `testfw/lib/common.sh`
-- 加本机优先的 `local-run.sh`
+把测试框架从"硬绑生产测试服"改造为"任意主机即跑"：
+
+- **R4.1 sync 28 cases 入 git**：从 `/mnt/work/testfw/cases/M{0..9}/` 拉所有用例到 `testfw/cases/`，包括框架文件 `lib/common.sh / lib_xfs_test.sh / run_all.sh`。删除 `testfw/` 顶层 5 个早期 ad-hoc 脚本（tc_c1_combined / tc1_small / tc2_medium / tc3_dir / tc3_large / tc67_carve_attr）。
+- **R4.2 env-var 化**：lib_xfs_test.sh / lib/common.sh / run_all.sh 全部改成 `${VAR:-default}` 形式：
+  - `WORK` / `LOG_DIR` / `MANIFEST_DIR` / `RECOVER_BASE` / `TARGET_MNT`
+  - `TOOL`（默认 `${WORK}/xfs_recover/build/db/xfsrecover`）
+  - `DEV_TINY` / `DEV_MID` / `DEV_BIG` / `DEV_HUGE` / `DEV_TB`
+  - `ALLOWED_DEVS`（白名单也可被覆盖，loopback 测试时塞自己的设备）
+  - `TESTFW_DIR`（自动从 `BASH_SOURCE` 推断）
+  
+  所有用例的 `. /mnt/work/testfw/lib/common.sh` 改为 `. "${TESTFW_DIR:-/mnt/work/testfw}/lib/common.sh"`。
+  
+  M3.1 / M4.3 注入脚本里 hardcode 的 `/dev/vdb1` 改为 `$DEV_TINY`，Python heredoc 通过 `os.environ["DEV_TINY"]` 拿。
+  
+  M11 用例：`DEV=${DEV_TINY:-/dev/vdb1}` / `DEV=${DEV_BIG:-/dev/vdb3}`，sanity-guard 同时接受 `/dev/vdb[1-5]` 和 `/dev/loopN`。
+
+- **R4.3 写 testfw/local-run.sh**：本机回环跑回归驱动器
+  - 用 `truncate` + `losetup` 创建 sparse 文件 + loop device（默认 256 MB）
+  - 设置完 env-var 后 `bash run_all.sh M0` 跑小盘 milestone
+  - `trap EXIT` 自动清理 loop / mount / tmp
+  - macOS / WSL1 不支持，Linux 才能跑
+
+- **R4.4 服务器回归 + commit + push**：用例对默认值（vdb1..5）跑出来必须 28/28 PASS。
 
 ### R5 manpage / CHANGELOG（待办）
 

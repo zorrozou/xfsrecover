@@ -44,9 +44,16 @@ xfs_recover/
 │   ├── M5_JOURNAL_BUG_TODO.md   ← 历史 segfault 调研
 │   └── PROJECT_STRUCTURE.md ← 本文
 │
-├── testfw/                  ← 测试框架（仅 M11 测试在 git，M0-M9 在测试服）
-│   ├── cases/M11/           ← M11 + G2/G4 测试
-│   └── cases/M8/            ← M8.0 cli flag 测试（pre-flight 修复）
+├── testfw/                  ← 测试框架（28 个 milestone 用例 + M11 + Mall 全部入 git）
+│   ├── run_all.sh           ← 统一回归驱动器（env-var 驱动）
+│   ├── local-run.sh         ← 本机 loopback 测试入口（无需真盘）
+│   ├── lib_xfs_test.sh      ← mkfs/mount/record/verify helpers
+│   ├── lib/common.sh        ← 设备 tier、SIZE_MATRIX、case 框架
+│   └── cases/
+│       ├── M0/  M1/  M2/  M3/  M4/  M5/  M6/  M7/  M8/  M9/
+│       │   (28 个 milestone 用例)
+│       ├── M11/  (M11 journal replay + G4 vdb3 物理扫描)
+│       └── Mall/ (vdb3 综合)
 │
 ├── include/                 ← libxfs/libxlog/libfrog 共享头文件（32 个）
 │   ├── platform_defs.h.in   ← 平台特性模板（meson sed 处理）

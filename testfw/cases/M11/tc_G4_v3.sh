@@ -4,11 +4,13 @@
 # audit reports MATCH (full sha256) or PARTIAL (any fp hit)
 
 set -eu
-DEV=/dev/vdb3
-[[ "$DEV" =~ ^/dev/vdb[1-5]$ ]] || { echo "device $DEV not allowed"; exit 99; }
+DEV=${DEV_BIG:-/dev/vdb3}
+[[ "$DEV" =~ ^/dev/vdb[1-5]$ ]] || [[ "$DEV" =~ ^/dev/loop[0-9]+$ ]] \
+    || { echo "device $DEV not allowed"; exit 99; }
 
-MNT=/mnt/test_vdb3
-WORK=/mnt/work/recover_out/vdb3-G4f-v3
+MNT=${TARGET_MNT:-/mnt/test_vdb3}
+WORK_BASE=${WORK:-/mnt/work}
+WORK=$WORK_BASE/recover_out/vdb3-G4f-v3
 TS=$(date +%Y%m%d_%H%M%S)
 LOG=$WORK/run.$TS.log
 MANIFEST=$WORK/orig_manifest.txt
@@ -120,11 +122,12 @@ sudo umount "$MNT"
 
 # Phase 4: xfsrecover
 echo "[$(date +%T)] PHASE 4: xfsrecover (G4 unlimited)" | tee -a "$LOG"
-sudo /mnt/work/xfs_recover/db/xfsrecover -q -r -s -P -o "$WORK/RECOVER" "$DEV" 2>&1 | sudo tee -a "$LOG" | tail -25
+sudo "${TOOL:-$WORK_BASE/xfs_recover/build/db/xfsrecover}" -q -r -s -P -o "$WORK/RECOVER" "$DEV" 2>&1 | sudo tee -a "$LOG" | tail -25
 
 # Phase 5: audit with multi-fp
 echo "[$(date +%T)] PHASE 5: audit" | tee -a "$LOG"
-sudo python3 /tmp/audit_multifp.py "$FP" "$WORK/RECOVER/raw" "$WORK/audit.tsv" 2>&1 | tee -a "$LOG"
+AUDIT_PY=${AUDIT_PY:-$(dirname "$0")/audit_multifp.py}
+sudo python3 "$AUDIT_PY" "$FP" "$WORK/RECOVER/raw" "$WORK/audit.tsv" 2>&1 | tee -a "$LOG"
 
 echo "[$(date +%T)] DONE" | tee -a "$LOG"
 echo "Manifest:    $MANIFEST"

@@ -58,13 +58,13 @@
 
 set -eu
 
-DEV=/dev/vdb1
-MNT=/mnt/test_m11
-OUT=/mnt/work/recover_out/M11
+DEV=${DEV_TINY:-/dev/vdb1}
+MNT=${TARGET_MNT:-/mnt/test_m11}
+OUT=${OUT:-${WORK:-/mnt/work}/recover_out/M11}
 
 # Sanity guard
-if [[ ! "$DEV" =~ ^/dev/vdb[1-5]$ ]]; then
-    echo "device $DEV not in allowlist"; exit 99
+if [[ ! "$DEV" =~ ^/dev/vdb[1-5]$ ]] && [[ ! "$DEV" =~ ^/dev/loop[0-9]+$ ]]; then
+    echo "device $DEV not in allowlist (vdb1-5 or loopN only)"; exit 99
 fi
 
 cleanup() {
@@ -102,7 +102,7 @@ sudo umount "$MNT"
 
 # Run recovery (replay default ON)
 sudo rm -rf "$OUT"
-sudo /mnt/work/xfs_recover/db/xfsrecover -q -r -s -o "$OUT" "$DEV" >"$OUT".log 2>&1 || {
+sudo "${TOOL:-${WORK:-/mnt/work}/xfs_recover/build/db/xfsrecover}" -q -r -s -o "$OUT" "$DEV" >"$OUT".log 2>&1 || {
     echo "FAIL: xfsrecover exited non-zero"; cat "$OUT".log; exit 1
 }
 
@@ -139,7 +139,7 @@ fi
 
 # Verify -R flag works (disables replay)
 sudo rm -rf "$OUT"
-sudo /mnt/work/xfs_recover/db/xfsrecover -q -r -s -R -o "$OUT" "$DEV" >"$OUT"_R.log 2>&1 || {
+sudo "${TOOL:-${WORK:-/mnt/work}/xfs_recover/build/db/xfsrecover}" -q -r -s -R -o "$OUT" "$DEV" >"$OUT"_R.log 2>&1 || {
     echo "FAIL: xfsrecover -R exited non-zero"; exit 1
 }
 ALIVE_F2=$(ls -1 "$OUT"/files/${ALIVE_INO}_*.recovered 2>/dev/null | head -1 || true)

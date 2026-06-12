@@ -160,33 +160,63 @@ sudo ./db/xfsrecover -q -r -s -P -X /dev/sdb1
 
 ## 测试
 
-测试脚本位于 `testfw/`（部署后在 `/mnt/work/testfw/`）。每个里程碑对应一个 cases/ 子目录：
+测试脚本位于 `testfw/`，所有用例已纳入 git。每个里程碑对应一个 cases/ 子目录：
 
 ```
-/mnt/work/testfw/cases/
-  M0/   smoke + baseline
-  M1/   freed scan / strict verify / size matrix
-  M2/   sparse holemask / AGFL / dirty / size tier
-  M3/   bb_owner attribution / BMBT injection
-  M4/   sf-dir / sf-symlink / path-tree / sf injection
-  M5/   no-segfault / journal DEXT
-  M6/   dir3 hash-node / multi-block carving / dedup
-  M7/   refcountbt / reflink share / RMAP COW
-  M8/   CLI / checkpoint resume / progress
-  M9/   RMAP→BMBT rebuild / extreme corrupt
-  M11/  journal-aware inode replay (stale on-disk fields)
+testfw/
+├── lib_xfs_test.sh         ← 通用 helper（mkfs/mount/record/verify）
+├── lib/common.sh           ← 设备 tier、size matrix、case 框架
+├── run_all.sh              ← 统一回归驱动器
+├── local-run.sh            ← 本机 loopback 测试入口
+└── cases/
+    ├── M0/   smoke + baseline
+    ├── M1/   freed scan / strict verify / size matrix
+    ├── M2/   sparse holemask / AGFL / dirty / size tier
+    ├── M3/   bb_owner attribution / BMBT injection
+    ├── M4/   sf-dir / sf-symlink / path-tree / sf injection
+    ├── M5/   no-segfault / journal DEXT
+    ├── M6/   dir3 hash-node / multi-block carving / dedup
+    ├── M7/   refcountbt / reflink share / RMAP COW
+    ├── M8/   CLI / checkpoint resume / progress
+    ├── M9/   RMAP→BMBT rebuild / extreme corrupt
+    ├── M11/  journal-aware inode replay (stale on-disk fields)
+    └── Mall/ vdb3 综合（多 milestone 联动）
 ```
+
+### 运行（生产测试服 — 默认配置）
 
 ```bash
-# 运行全量回归 (~30 min on vdb1 10G)
-bash /mnt/work/testfw/run_all.sh
+# 全量回归 (~30 min on vdb1 10G)
+bash testfw/run_all.sh
 
 # 单里程碑
-bash /mnt/work/testfw/run_all.sh M5
+bash testfw/run_all.sh M5
 
 # 单用例
-bash /mnt/work/testfw/cases/M9/tc_M90_rmap_rebuild.sh
+bash testfw/cases/M9/tc_M90_rmap_rebuild.sh
 ```
+
+### 运行（本机 / CI — env-var 驱动）
+
+测试框架完全 env-var 化，支持任意主机 / 设备布局：
+
+```bash
+# 本机用 loopback 文件 + 256 MB 小盘跑 M0 smoke（不需要真盘）
+bash testfw/local-run.sh M0
+
+# 自定义大小 + 多个 milestone
+SIZE_MB=512 bash testfw/local-run.sh M0 M5
+
+# 完全自定义环境
+WORK=/var/lib/xfsrecover \
+TOOL=/usr/local/bin/xfsrecover \
+DEV_TINY=/dev/loop42 \
+TARGET_MNT=/mnt/recovery_test \
+ALLOWED_DEVS="/dev/loop42" \
+bash testfw/run_all.sh M0
+```
+
+可用 env-var 见 `testfw/run_all.sh` 头部注释。
 
 回归矩阵：
 

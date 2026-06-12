@@ -152,8 +152,8 @@ sudo ./build/db/xfsrecover -q -r -s /dev/sdb1
 | R1.3 (db/<topic>.c 闭包) | ✅ | -22,964 | `refactor-R1.3-checkpoint` |
 | R2 (xfsprogs 工具树) | ✅ | -70,016 | `refactor-R2-checkpoint` |
 | R3 (autotools → meson) | ✅ | -2,481 | `refactor-R3-checkpoint` |
-| R3+ cleanup（本次提交）| 🔄 | ~-48,000 | (待打标签) |
-| R4 (testfw 现代化) | ⬜ | TBD | – |
+| R3+ cleanup | ✅ | -47,562 | `refactor-cleanup-checkpoint` |
+| **R4 (testfw 现代化)** | ✅ | +1,830 | `refactor-R4-checkpoint` |
 | R5 (manpage / CHANGELOG) | ⬜ | TBD | – |
 | R6 (D3 自包含，可选) | ⬜ | TBD | – |
 
@@ -163,8 +163,8 @@ sudo ./build/db/xfsrecover -q -r -s /dev/sdb1
 - **B5 parent pointer**（等 kernel ≥ 6.13 + xfsprogs ≥ 6.13）
 - **E2 realtime subvolume**（等 rt 设备硬件）
 - **F1/F2 大盘 IO 优化**（Pass 3 当前 ~24 MB/s，可批量 pread 提升 10×）
-- **R4 testfw 现代化**：env-var 驱动、本机优先
 - **R5 命名 / 文档**：man/xfsrecover.8、CHANGELOG.md
+- **R6 D3 自包含**（可选，长期）：完全去 libxfs 化，自行实现 9 个 libxfs API
 
 ## 服务器与测试
 

@@ -26,11 +26,22 @@
 | **R2** 拆出独立项目 | ✅ | -70,016 | `8ef41a2` ★ `refactor-R2-checkpoint` | 删 16 个无关工具子目录 |
 | **R3** Meson 替换 autotools | ✅ | -2,481 | `98f5cbd` ★ `refactor-R3-checkpoint` | 6 秒 ninja，binary 2.83→2.73 MB |
 | **R3+ cleanup** | ✅ | -47,562 | `c684b2f` ★ `refactor-cleanup-checkpoint` | 删 debian/doc/man/po/tools/logs + 7 unused include + 3 db scripts |
-| **R4** testfw 现代化 | 🔄 | TBD | （待打标签） | env-var 驱动 / 28 cases 入 git / local-run.sh loopback |
+| **R4** testfw 现代化 | ✅ | +1,830 | `7fec219` ★ `refactor-R4-checkpoint` | env-var 驱动 / 28 cases 入 git / local-run.sh loopback |
 | **R5** manpage / CHANGELOG | ⬜ | TBD | – | man/xfsrecover.8 + CHANGELOG.md |
 | **R6** D3 自包含（可选） | ⬜ | TBD | – | 删 third_party/，自行实现 9 个 libxfs API |
 
-**累计已减约 95,000 LoC（从 ~140K 缩到 ~43K）**。
+**累计已减约 141,500 LoC（从 ~140K 缩到 ~43K，含 R4 新增的 +1,830 测试代码）**。
+
+## 当前阶段（2026-06-12）
+
+R1+R2+R3+cleanup+R4 全部完成、master 推送至 git.woa.com，最近一次回归 28/28 PASS（`run_all_summary_20260612_102423.md`）。
+
+剩下 R5（manpage / CHANGELOG，半天工作量）和 R6（D3 自包含，3-5 天可选）。仓库已经是一个**可独立运行、独立测试、独立编译**的完整工程：
+
+- 顶层 8 个目录 + 4 个文件（README/PLAN/TEST_RESULTS/meson.build）
+- 单二进制：`build/db/xfsrecover` (2.73 MB)
+- 测试入口：`testfw/run_all.sh`（生产服）+ `testfw/local-run.sh`（任意 Linux 主机）
+- 完整文档：用户面向 + 设计 + 重构进度 + 闭包分析方法
 
 ## 各阶段细节回顾
 

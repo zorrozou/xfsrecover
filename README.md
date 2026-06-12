@@ -7,7 +7,7 @@
 - **9 个里程碑全部完成**（M0–M9）
 - **M11 已落地**：journal-aware inode field replay
 - **G2/G4 已落地**：全盘 dinode 扫描 + 连续非 0 段聚合（兜底物理恢复）
-- **重构 R1-R3 完成**：从 xfsprogs fork 抽出独立项目，autotools→meson，仓库 ~140K LoC → ~43K LoC
+- **重构 R1-R4 完成**：从 xfsprogs fork 抽出独立项目，autotools → meson，testfw 现代化（env-var 驱动 / 28 cases 入 git / 本机 loopback）；仓库 ~140K LoC → ~43K LoC
 - run_all 回归 **28/28 PASS, 0 regression**（M0-M9 + M11）
 - vdb3 500GB clean-rm 实测：**75% sha256 一致 + 8% PARTIAL** = 83% any-hit recall
 

@@ -13,6 +13,7 @@
  */
 #include "libxfs.h"
 #include "recover.h"
+#include "recover_util.h"
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -92,41 +93,6 @@ dinode_verify_fast(struct xfs_mount *mp, struct xfs_dinode *dip,
 
 	return 1;
 }
-
-/* Get nextents accounting for NREXT64 flag (V5 FS, di_flags2 bit 4).
- *
- * The NREXT64 layout was added to the kernel xfs_dinode struct as a union;
- * older libxfs trees don't have di_big_nextents.  We read raw bytes:
- *   di_nextents       at offset 36 (__be32)        when NREXT64=0
- *   di_big_nextents   at offset 32 (__be64)        when NREXT64=1
- * which is the location of (di_v3_pad/di_flushiter) in the legacy union.
- *
- * di_flags2 lives at offset 200 in V3 inodes; bit 4 == 0x10 == NREXT64.
- */
-#ifndef XFS_DIFLAG2_NREXT64
-#define XFS_DIFLAG2_NREXT64  (1ULL << 4)
-#endif
-
-static inline uint64_t
-dinode_get_nextents(struct xfs_dinode *dip)
-{
-	uint8_t *raw = (uint8_t *)dip;
-	uint64_t flags2 = 0;
-
-	/* V3 inode? di_version == 3 lives at offset 4 */
-	if (dip->di_version == 3) {
-		/* di_flags2 is at offset 200 in V3 dinode */
-		memcpy(&flags2, raw + 200, sizeof(flags2));
-		flags2 = be64_to_cpu(flags2);
-		if (flags2 & XFS_DIFLAG2_NREXT64) {
-			uint64_t big;
-			memcpy(&big, raw + 32, sizeof(big)); /* di_big_nextents @32 */
-			return be64_to_cpu(big);
-		}
-	}
-	return be32_to_cpu(dip->di_nextents);
-}
-
 
 static int
 classify_inode(struct xfs_dinode *dip)
@@ -274,7 +240,7 @@ walk_extents_btree(recovery_context_t *ctx,
 
 			bp = read_meta_buf(mp,
 				XFS_FSB_TO_DADDR(mp, fsbno),
-				mp->m_bsize >> BBSHIFT);
+				mp->m_bsize);
 			if (!bp)
 				continue;
 
@@ -328,7 +294,7 @@ walk_extents_btree_block(recovery_context_t *ctx,
 
 		nrecs = be16_to_cpu(block->bb_numrecs);
 		pp = XFS_BMBT_PTR_ADDR(mp, block, 1,
-			xfs_bmbt_maxrecs(mp, mp->m_bsize, 0));
+			xfs_bmbt_maxrecs(mp, mp->m_sb.sb_blocksize, 0));
 
 		for (i = 0; i < nrecs; i++) {
 			struct xfs_buf *bp;
@@ -338,7 +304,7 @@ walk_extents_btree_block(recovery_context_t *ctx,
 			fsbno = be64_to_cpu(pp[i]);
 			daddr = XFS_FSB_TO_DADDR(mp, fsbno);
 
-			bp = read_meta_buf(mp, daddr, mp->m_bsize >> BBSHIFT);
+			bp = read_meta_buf(mp, daddr, mp->m_bsize);
 			if (!bp)
 				continue;
 

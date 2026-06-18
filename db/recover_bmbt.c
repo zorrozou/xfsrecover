@@ -186,7 +186,8 @@ walk_bmbt_children(recovery_context_t *ctx,
 	int i, nrecs;
 
 	nrecs = be16_to_cpu(block->bb_numrecs);
-	pp = XFS_BMBT_PTR_ADDR(mp, block, 1, xfs_bmbt_maxrecs(mp, mp->m_bsize, 0));
+	pp = XFS_BMBT_PTR_ADDR(mp, block, 1,
+			xfs_bmbt_maxrecs(mp, mp->m_sb.sb_blocksize, 0));
 
 	for (i = 0; i < nrecs; i++) {
 		struct xfs_buf *bp;
@@ -196,7 +197,7 @@ walk_bmbt_children(recovery_context_t *ctx,
 		fsbno = be64_to_cpu(pp[i]);
 		daddr = XFS_FSB_TO_DADDR(mp, fsbno);
 
-		bp = read_meta_buf(mp, daddr, mp->m_bsize >> BBSHIFT);
+		bp = read_meta_buf(mp, daddr, mp->m_bsize);
 		if (!bp)
 			continue;
 

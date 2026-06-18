@@ -378,7 +378,11 @@ scan_ag_inodes(recovery_context_t *ctx, xfs_agnumber_t agno,
 		return 0;
 
 	daddr = XFS_AGB_TO_DADDR(mp, agno, root);
-	bp = read_meta_buf(mp, daddr, XFS_FSS_TO_BB(mp, 1));
+	/* btree root blocks are 1 fsblock, not 1 sector: XFS_FSS_TO_BB
+	 * reads only 512 B on a 512 B-sector fs, leaving the key/pointer
+	 * arrays past offset 512 unread (OOB -> garbage/zero, crashes on
+	 * multi-level btrees).  Use m_bsize = XFS_FSB_TO_BB(mp,1). */
+	bp = read_meta_buf(mp, daddr, mp->m_bsize);
 	if (!bp) {
 		if (ctx->flags & RECOV_FLAG_VERBOSE)
 			fprintf(stderr, "  AG %u: failed to read inobt root\n", agno);
@@ -520,7 +524,12 @@ scan_ag_inodes(recovery_context_t *ctx, xfs_agnumber_t agno,
 		xfs_inobt_ptr_t *pp;
 		nrecs = be16_to_cpu(block->bb_numrecs);
 
-		pp = XFS_INOBT_PTR_ADDR(mp, block, 1, nrecs);
+		/* PTR_ADDR's last arg is the btree geometry MAX record count
+		 * (pointers sit after a full-capacity key array), NOT the
+		 * in-use nrecs — passing nrecs read child pointers from the
+		 * wrong offset on any non-full internal node. */
+		pp = XFS_INOBT_PTR_ADDR(mp, block, 1,
+				xfs_inobt_maxrecs(mp, mp->m_sb.sb_blocksize, 0));
 
 		for (i = 0; i < nrecs; i++) {
 			struct xfs_buf *child_bp;
@@ -528,8 +537,11 @@ scan_ag_inodes(recovery_context_t *ctx, xfs_agnumber_t agno,
 
 			child_blk = be32_to_cpu(pp[i]);
 			daddr = XFS_AGB_TO_DADDR(mp, agno, child_blk);
-			child_bp = read_meta_buf(mp, daddr,
-				mp->m_bsize >> BBSHIFT);
+			/* m_bsize is already in 512-byte basic blocks
+			 * (= XFS_FSB_TO_BB(mp,1)); shifting by BBSHIFT again
+			 * yielded 0 and read nothing — multi-level inobt
+			 * children were silently dropped. */
+			child_bp = read_meta_buf(mp, daddr, mp->m_bsize);
 			if (!child_bp)
 				continue;
 
@@ -784,7 +796,11 @@ walk_bno_tree(recovery_context_t *ctx, xfs_agnumber_t agno,
 		return 0;
 
 	daddr = XFS_AGB_TO_DADDR(mp, agno, root);
-	bp = read_meta_buf(mp, daddr, XFS_FSS_TO_BB(mp, 1));
+	/* btree root blocks are 1 fsblock, not 1 sector: XFS_FSS_TO_BB
+	 * reads only 512 B on a 512 B-sector fs, leaving the key/pointer
+	 * arrays past offset 512 unread (OOB -> garbage/zero, crashes on
+	 * multi-level btrees).  Use m_bsize = XFS_FSB_TO_BB(mp,1). */
+	bp = read_meta_buf(mp, daddr, mp->m_bsize);
 	if (!bp)
 		return -1;
 
@@ -830,7 +846,8 @@ walk_bno_tree(recovery_context_t *ctx, xfs_agnumber_t agno,
 		xfs_alloc_ptr_t *pp;
 		nrecs = be16_to_cpu(block->bb_numrecs);
 
-		pp = XFS_ALLOC_PTR_ADDR(mp, block, 1, nrecs);
+		pp = XFS_ALLOC_PTR_ADDR(mp, block, 1,
+				xfs_allocbt_maxrecs(mp, mp->m_sb.sb_blocksize, 0));
 
 		for (i = 0; i < nrecs; i++) {
 			xfs_agblock_t child_blk;

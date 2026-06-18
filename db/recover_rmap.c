@@ -42,7 +42,7 @@ walk_rmap_tree(recovery_context_t *ctx, xfs_agnumber_t agno,
 		return 0;
 
 	daddr = XFS_AGB_TO_DADDR(mp, agno, root);
-	bp = read_meta_buf(mp, daddr, XFS_FSS_TO_BB(mp, 1));
+	bp = read_meta_buf(mp, daddr, mp->m_bsize);
 	if (!bp)
 		return -1;
 
@@ -139,7 +139,8 @@ walk_rmap_tree(recovery_context_t *ctx, xfs_agnumber_t agno,
 		xfs_rmap_ptr_t *pp;
 
 		nrecs = be16_to_cpu(block->bb_numrecs);
-		pp = XFS_RMAP_PTR_ADDR(block, 1, nrecs);
+		pp = XFS_RMAP_PTR_ADDR(block, 1,
+				xfs_rmapbt_maxrecs(mp->m_sb.sb_blocksize, 0));
 
 		for (i = 0; i < nrecs; i++) {
 			xfs_agblock_t child_blk;

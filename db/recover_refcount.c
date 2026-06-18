@@ -51,7 +51,7 @@ walk_refcount_tree(recovery_context_t *ctx, xfs_agnumber_t agno,
 		return 0;
 
 	daddr = XFS_AGB_TO_DADDR(mp, agno, root);
-	bp = read_meta_buf(mp, daddr, XFS_FSS_TO_BB(mp, 1));
+	bp = read_meta_buf(mp, daddr, mp->m_bsize);
 	if (!bp)
 		return -1;
 

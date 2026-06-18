@@ -5,8 +5,17 @@
 
 set -eu
 DEV=${DEV_BIG:-/dev/vdb3}
-[[ "$DEV" =~ ^/dev/vdb[1-5]$ ]] || [[ "$DEV" =~ ^/dev/loop[0-9]+$ ]] \
-    || { echo "device $DEV not allowed"; exit 99; }
+# Honor ALLOWED_DEVS if the operator set it (portable to arbitrary devices,
+# e.g. /dev/vdc1 on a host without vdb3); otherwise fall back to the
+# historical vdb1-5 / loopN allowlist.
+_dev_ok=0
+if [ -n "${ALLOWED_DEVS:-}" ]; then
+    for _d in $ALLOWED_DEVS; do [ "$_d" = "$DEV" ] && _dev_ok=1; done
+else
+    [[ "$DEV" =~ ^/dev/vdb[1-5]$ ]] && _dev_ok=1
+    [[ "$DEV" =~ ^/dev/loop[0-9]+$ ]] && _dev_ok=1
+fi
+[ "$_dev_ok" = 1 ] || { echo "device $DEV not allowed (ALLOWED_DEVS=${ALLOWED_DEVS:-<unset>})"; exit 99; }
 
 MNT=${TARGET_MNT:-/mnt/test_vdb3}
 WORK_BASE=${WORK:-/mnt/work}

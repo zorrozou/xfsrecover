@@ -62,10 +62,16 @@ DEV=${DEV_TINY:-/dev/vdb1}
 MNT=${TARGET_MNT:-/mnt/test_m11}
 OUT=${OUT:-${WORK:-/mnt/work}/recover_out/M11}
 
-# Sanity guard
-if [[ ! "$DEV" =~ ^/dev/vdb[1-5]$ ]] && [[ ! "$DEV" =~ ^/dev/loop[0-9]+$ ]]; then
-    echo "device $DEV not in allowlist (vdb1-5 or loopN only)"; exit 99
+# Sanity guard: honor ALLOWED_DEVS if set (portable to arbitrary devices);
+# otherwise fall back to the historical vdb1-5 / loopN allowlist.
+_dev_ok=0
+if [ -n "${ALLOWED_DEVS:-}" ]; then
+    for _d in $ALLOWED_DEVS; do [ "$_d" = "$DEV" ] && _dev_ok=1; done
+else
+    [[ "$DEV" =~ ^/dev/vdb[1-5]$ ]] && _dev_ok=1
+    [[ "$DEV" =~ ^/dev/loop[0-9]+$ ]] && _dev_ok=1
 fi
+[ "$_dev_ok" = 1 ] || { echo "device $DEV not allowed (ALLOWED_DEVS=${ALLOWED_DEVS:-<unset>})"; exit 99; }
 
 cleanup() {
     sudo umount -l "$MNT" 2>/dev/null || true

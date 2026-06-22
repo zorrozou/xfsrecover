@@ -122,8 +122,10 @@ classify_inode(struct xfs_dinode *dip)
 	if (di_mode == 0 && di_nextents > 0)
 		return DEL_MEDIUM;
 
-	/* Tier 4: atime zero — weak signal */
-	if (dip->di_atime.t_sec == 0 || dip->di_atime.t_nsec == 0)
+	/* Tier 4: atime fully zero — weak signal (noatime fs, never accessed).
+	 * Require BOTH fields zero: t_nsec==0 alone is common on legitimate
+	 * inodes, so the old `||` misclassified live files as DEL_LOW. */
+	if (dip->di_atime.t_sec == 0 && dip->di_atime.t_nsec == 0)
 		return DEL_LOW;
 
 	return DEL_NONE;

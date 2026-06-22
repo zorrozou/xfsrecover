@@ -96,6 +96,7 @@ int main(int argc, char **argv)
 		const char *a = argv[argi];
 		if (a[0] != '-') break;  /* hit the device positional */
 		if (!strcmp(a, "-r")) extra_flags |= RECOV_FLAG_SCAN_FREED;
+		else if (!strcmp(a, "-F")) force = 1;
 		else if (!strcmp(a, "-s")) extra_flags |= RECOV_FLAG_STRICT_VERIFY;
 		else if (!strcmp(a, "-J")) extra_flags |= RECOV_FLAG_NO_JOURNAL;
 		else if (!strcmp(a, "-R")) extra_flags |= RECOV_FLAG_NO_REPLAY;

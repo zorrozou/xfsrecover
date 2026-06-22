@@ -889,6 +889,15 @@ walk_bno_tree(recovery_context_t *ctx, xfs_agnumber_t agno,
 		nrecs = btree_clamp_numrecs(nrecs,
 			xfs_allocbt_maxrecs(mp, mp->m_sb.sb_blocksize, 1));
 
+		/* C1: batch-read contiguous free extents.  A free extent
+		 * (start,len) is contiguous on disk, so read up to 4 MiB at
+		 * once (one pread per batch) instead of one pread per block —
+		 * a big syscall reduction on fragmented free space. */
+		int batch_blocks = (4 * 1024 * 1024) / bsize;
+		if (batch_blocks < 1) batch_blocks = 1;
+		char *batch = malloc((size_t)batch_blocks * bsize);
+		if (!batch) batch_blocks = 0;
+
 		for (i = 0; i < nrecs; i++) {
 			xfs_alloc_rec_t *rec;
 			xfs_agblock_t start, len;
@@ -898,28 +907,47 @@ walk_bno_tree(recovery_context_t *ctx, xfs_agnumber_t agno,
 			start = be32_to_cpu(rec->ar_startblock);
 			len = be32_to_cpu(rec->ar_blockcount);
 
-			/* Read each free block and dispatch by magic */
-			for (blk = start; blk < start + len; blk++) {
-				xfs_daddr_t blk_daddr;
+			for (blk = start; blk < start + len; ) {
+				uint64_t remaining = (uint64_t)(start + len) - blk;
+				int this_batch = remaining < (uint64_t)batch_blocks
+					? (int)remaining : batch_blocks;
 
-				blk_daddr = XFS_AGB_TO_DADDR(mp, agno, blk);
-				buf = read_inode_chunk(ctx, blk_daddr, bsize);
-				if (!buf) {
-					skip_count++;
-					continue;
+				if (batch_blocks > 0) {
+					xfs_daddr_t bdaddr =
+						XFS_AGB_TO_DADDR(mp, agno, blk);
+					ssize_t got = pread(ctx->device_fd,
+						batch, (size_t)this_batch * bsize,
+						(off_t)bdaddr * BBSIZE);
+					int got_blocks = got > 0 ? got / bsize : 0;
+					int b;
+					for (b = 0; b < got_blocks; b++) {
+						block_count++;
+						process_free_block(ctx,
+							batch + (size_t)b * bsize,
+							agno, blk + b);
+						if ((block_count % 10000) == 0 &&
+						    (ctx->flags & RECOV_FLAG_VERBOSE))
+							printf("  P3: scanned %llu free blocks (AG %u)\n",
+								(unsigned long long)block_count, agno);
+					}
+					/* advance by the intended batch; unread
+					 * tail (short read / I/O error) skipped */
+					skip_count += this_batch - got_blocks;
+					blk += this_batch;
+				} else {
+					/* no batch buffer — fall back to per-block */
+					buf = read_inode_chunk(ctx,
+						XFS_AGB_TO_DADDR(mp, agno, blk),
+						bsize);
+					if (!buf) { skip_count++; blk++; continue; }
+					block_count++;
+					process_free_block(ctx, buf, agno, blk);
+					free(buf);
+					blk++;
 				}
-
-				block_count++;
-				process_free_block(ctx, buf, agno, blk);
-				free(buf);
-
-				/* Progress every 10000 blocks */
-				if ((block_count % 10000) == 0 &&
-				    (ctx->flags & RECOV_FLAG_VERBOSE))
-					printf("  P3: scanned %llu free blocks (AG %u)\n",
-						(unsigned long long)block_count, agno);
 			}
 		}
+		free(batch);
 	} else {
 		/* Internal node — recurse into children */
 		xfs_alloc_ptr_t *pp;

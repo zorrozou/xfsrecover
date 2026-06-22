@@ -50,6 +50,7 @@ int main(int argc, char **argv)
 		int extra_flags = 0;
 		int argi;
 		const char *output_dir_arg = NULL;
+		uint64_t max_mib = 0;
 
 	/* M8/F6 — argv handling.  Long-form help / version are recognized
 	 * even with no positional device argument. */
@@ -70,6 +71,7 @@ int main(int argc, char **argv)
 			"  -P           skip full-device dinode magic scan (Pass 7 / G2)\n"
 			"  -X           skip continuous-segment aggregation scan (Pass 8 / G4)\n"
 			"  -o <dir>     output directory (default: ./RECOVER)\n"
+			"  -M <MiB>     cap recovered output to <MiB> mebibytes (default: unlimited)\n"
 			"  -N           do not read/write .checkpoint (no resume)\n"
 			"  -h, --help   show this help and exit\n"
 			"  -V, --version show version and exit\n"
@@ -110,6 +112,17 @@ int main(int argc, char **argv)
 				exit(2);
 			}
 			output_dir_arg = argv[++argi];
+		}
+		else if (!strcmp(a, "-M")) {
+			if (argi + 1 >= argc) {
+				fprintf(stderr, "-M requires an argument (MiB)\n");
+				exit(2);
+			}
+			max_mib = strtoull(argv[++argi], NULL, 10);
+			if (max_mib == 0) {
+				fprintf(stderr, "-M: invalid size (must be > 0 MiB)\n");
+				exit(2);
+			}
 		}
 		else { fprintf(stderr, "unknown option %s — try -h\n", a); exit(2); }
 	}
@@ -222,6 +235,7 @@ int main(int argc, char **argv)
 		rctx.mp = mp;
 		rctx.device_path = fsdevice;
 		rctx.output_dir = output_dir_arg ? (char *)output_dir_arg : RECOVER_DIR;
+		rctx.max_output_bytes = max_mib * 1024ULL * 1024ULL;  /* B5 */
 		rctx.flags = RECOV_FLAG_VERBOSE | extra_flags;
 		if (extra_flags & 0x10000)
 			rctx.flags &= ~RECOV_FLAG_VERBOSE;

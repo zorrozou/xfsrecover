@@ -172,6 +172,11 @@ typedef struct {
 	time_t          last_progress;  /* last time we emitted a progress line */
 	char            cp_path[4096];
 
+	/* B5 — output quota.  max_output_bytes == 0 means unlimited.  When
+	 * nonzero, channels stop writing recovered data once stats.bytes_recovered
+	 * reaches this ceiling, so a runaway recovery cannot fill the disk. */
+	uint64_t        max_output_bytes;
+
 	/* M11 — disk-LSN map for journal-aware replay.
 	 *
 	 * Pass 2 records (ino, di_lsn) for every alive/recovered inode
@@ -303,5 +308,10 @@ void json_fwrite(FILE *fp, const char *s);
 /* B7: write the full buffer, retrying partial writes/EINTR.  Returns
  * bytes written (== len) or -1. */
 ssize_t write_all(int fd, const void *buf, size_t len);
+
+/* B5: returns 1 once the recovered-output quota (ctx->max_output_bytes)
+ * has been reached; 0 when unlimited or not yet reached.  Channels poll
+ * this before writing recovered data so a runaway recovery stops early. */
+int recover_quota_exceeded(recovery_context_t *ctx);
 
 #endif /* __RECOVER_H__ */

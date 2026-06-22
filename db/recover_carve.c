@@ -130,6 +130,10 @@ recover_carve_check(recovery_context_t *ctx, void *buf,
 		if (memcmp(data + sig->offset, sig->magic, sig->mlen) != 0)
 			continue;
 
+		/* B5: respect the output quota — stop carving. */
+		if (recover_quota_exceeded(ctx))
+			return 0;
+
 		/* M6 dedup: if THIS block is already claimed by C1/C2 we
 		 * skip carving — the file's owner inode wins.  Note that
 		 * carving is best-effort across many blocks so we only

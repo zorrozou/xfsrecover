@@ -83,6 +83,10 @@ emit_segment(recovery_context_t *ctx, uint64_t fsb_start,
 	if (nblocks < SEG_MIN_BLOCKS)
 		return 0;
 
+	/* B5: respect the output quota — stop emitting raw segments. */
+	if (recover_quota_exceeded(ctx))
+		return 0;
+
 	char outpath[4096];
 	snprintf(outpath, sizeof(outpath),
 		"%s/raw/seg_AG%u_off%u_len%llu.bin",
@@ -129,6 +133,7 @@ emit_segment(recovery_context_t *ctx, uint64_t fsb_start,
 		nblocks * (uint64_t)bsize);
 
 	ctx->stats.chan[CHAN_C6]++;
+	ctx->stats.bytes_recovered += nblocks * (uint64_t)bsize;  /* B5: quota */
 	(*seg_count)++;
 	return 0;
 }

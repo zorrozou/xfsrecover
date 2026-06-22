@@ -101,6 +101,15 @@ recover_claim_extent(recovery_context_t *ctx,
 	return 1;
 }
 
+/* B5: has the recovered-output quota been reached?  0 = unlimited. */
+int
+recover_quota_exceeded(recovery_context_t *ctx)
+{
+	if (!ctx || ctx->max_output_bytes == 0)
+		return 0;
+	return ctx->stats.bytes_recovered >= ctx->max_output_bytes;
+}
+
 /* ─── Output initialization ─── */
 
 int
@@ -189,6 +198,10 @@ recover_output_inode(recovery_context_t *ctx, recovered_inode_t *ri)
 	int bsize = ctx->mp->m_sb.sb_blocksize;
 
 	if (!ri || ri->n_extents == 0)
+		return 0;
+
+	/* B5: stop recovering once the output quota is reached. */
+	if (recover_quota_exceeded(ctx))
 		return 0;
 
 	/* Build output filename */

@@ -988,21 +988,35 @@ pass3_free_space(recovery_context_t *ctx)
 	if (ctx->flags & RECOV_FLAG_VERBOSE)
 		printf("Pass 3: scanning free space (C2+ magic dispatch)\n");
 
-	for (agno = 0; agno < agcount; agno++) {
+	/* D7: resume at the last completed AG within Pass 3. */
+	xfs_agnumber_t start_ag = ctx->cp_pass3_ag;
+	if (start_ag > agcount)
+		start_ag = 0;
+	if (start_ag > 0 && !(ctx->flags & RECOV_FLAG_NO_CHECKPOINT))
+		fprintf(stderr, "Pass 3: resuming at AG %u (checkpoint)\n",
+			(unsigned)start_ag);
+
+	for (agno = start_ag; agno < agcount; agno++) {
 		xfs_agblock_t root;
 		int nlevels;
 
 		root = ctx->ag_info[agno].bno_root;
 		nlevels = ctx->ag_info[agno].bno_levels;
 
-		if (root == 0 || nlevels == 0)
+		if (root == 0 || nlevels == 0) {
+			/* still advance the checkpoint past empty AGs */
+			recover_checkpoint_progress(ctx, 3, agno + 1);
 			continue;
+		}
 
 		if (ctx->flags & RECOV_FLAG_VERBOSE)
 			printf("  AG %u BNO: root=%u levels=%d\n",
 				agno, root, nlevels);
 
 		walk_bno_tree(ctx, agno, root, nlevels);
+
+		/* D7: checkpoint progress after each AG so a crash resumes here. */
+		recover_checkpoint_progress(ctx, 3, agno + 1);
 	}
 
 	return 0;

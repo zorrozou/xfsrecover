@@ -610,29 +610,30 @@ recover_progress(recovery_context_t *ctx, const char *fmt, ...)
 	fflush(stderr);
 }
 
-void
-recover_pass_done(recovery_context_t *ctx, int pass_idx)
+/* M8/D7 — atomically write the checkpoint (temp + fsync + rename).
+ * Includes passes_done bitmap and, for finer-grained resume (D7), the
+ * next AG to process within Pass 3. */
+static void
+write_checkpoint(recovery_context_t *ctx)
 {
-	if (pass_idx < 0 || pass_idx > 31)
-		return;
-	ctx->passes_done |= (1u << pass_idx);
+	char tmp[4096 + 8];
+	FILE *f;
 
 	if (ctx->flags & RECOV_FLAG_NO_CHECKPOINT)
 		return;
 	if (!ctx->cp_path[0])
 		return;
 
-	/* Atomic write: temp + rename */
-	char tmp[4096 + 8];
 	snprintf(tmp, sizeof(tmp), "%s.tmp", ctx->cp_path);
-	FILE *f = fopen(tmp, "w");
+	f = fopen(tmp, "w");
 	if (!f) return;
 	fprintf(f,
 		"{\"version\":1,\"device\":\"%s\","
-		"\"passes_done\":%u,\"start_time\":%ld,"
-		"\"timestamp\":%ld}\n",
+		"\"passes_done\":%u,\"pass3_ag\":%u,"
+		"\"start_time\":%ld,\"timestamp\":%ld}\n",
 		ctx->device_path ? ctx->device_path : "",
 		ctx->passes_done,
+		(unsigned)ctx->cp_pass3_ag,
 		(long)ctx->start_time,
 		(long)time(NULL));
 	fflush(f);
@@ -640,6 +641,40 @@ recover_pass_done(recovery_context_t *ctx, int pass_idx)
 	fclose(f);
 	if (rename(tmp, ctx->cp_path) != 0)
 		unlink(tmp);
+}
+
+void
+recover_pass_done(recovery_context_t *ctx, int pass_idx)
+{
+	if (pass_idx < 0 || pass_idx > 31)
+		return;
+	ctx->passes_done |= (1u << pass_idx);
+	/* D7: a completed pass clears its intra-pass resume point. */
+	if (pass_idx == 3)
+		ctx->cp_pass3_ag = 0;
+
+	if (ctx->flags & RECOV_FLAG_NO_CHECKPOINT)
+		return;
+	if (!ctx->cp_path[0])
+		return;
+
+	write_checkpoint(ctx);
+}
+
+/* D7: persist finer-grained progress within a pass (currently Pass 3's
+ * per-AG free-space scan).  ag is the next AG to process, so a crash
+ * resumes there.  Keeps passes_done unchanged (the pass isn't complete). */
+void
+recover_checkpoint_progress(recovery_context_t *ctx, int pass_idx,
+			     uint32_t ag)
+{
+	if (ctx->flags & RECOV_FLAG_NO_CHECKPOINT)
+		return;
+	if (!ctx->cp_path[0])
+		return;
+	if (pass_idx == 3)
+		ctx->cp_pass3_ag = ag;
+	write_checkpoint(ctx);
 }
 
 /* Parse .checkpoint and populate ctx->passes_done.  Returns 1 on hit
@@ -685,9 +720,17 @@ recover_checkpoint_load(recovery_context_t *ctx)
 	uint32_t pd = (uint32_t)strtoul(p_pas, NULL, 10);
 	ctx->passes_done = pd;
 
-	if (pd != 0) {
+	/* D7: finer-grained Pass 3 resume point (next AG). */
+	const char *p_ag = strstr(buf, "\"pass3_ag\":");
+	if (p_ag) {
+		p_ag += strlen("\"pass3_ag\":");
+		ctx->cp_pass3_ag = (uint32_t)strtoul(p_ag, NULL, 10);
+	}
+
+	if (pd != 0 || ctx->cp_pass3_ag != 0) {
 		fprintf(stderr,
-			"resuming from .checkpoint (passes_done=0x%x)\n", pd);
+			"resuming from .checkpoint (passes_done=0x%x, pass3_ag=%u)\n",
+			pd, (unsigned)ctx->cp_pass3_ag);
 		return 1;
 	}
 	return 0;

@@ -201,6 +201,11 @@ typedef struct {
 	 * "no on-disk version" → journal version always wins. */
 	/* C2: hash map (ino→di_lsn) replacing the O(n) linear array+scan. */
 	struct ino_lsn_map disk_lsn;
+
+	/* D7 — finer-grained resume: next AG to process within Pass 3 (the
+	 * slow per-AG free-space scan).  Persisted in .checkpoint so a crash
+	 * mid-Pass-3 resumes at the last completed AG instead of AG 0. */
+	uint32_t cp_pass3_ag;
 } recovery_context_t;
 
 /* ─── API ─── */
@@ -287,6 +292,10 @@ void recover_unclaim_ino(recovery_context_t *ctx, xfs_ino_t ino);
 /* M8 — progress + checkpoint (recover_correlate.c). */
 void recover_progress(recovery_context_t *ctx, const char *fmt, ...);
 void recover_pass_done(recovery_context_t *ctx, int pass_idx);
+/* D7: persist intra-pass progress (Pass 3 next-AG) without marking the
+ * pass complete, so a crash resumes mid-pass. */
+void recover_checkpoint_progress(recovery_context_t *ctx, int pass_idx,
+				  uint32_t ag);
 int  recover_checkpoint_load(recovery_context_t *ctx);
 void recover_checkpoint_clear(recovery_context_t *ctx);
 

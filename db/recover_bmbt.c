@@ -7,6 +7,7 @@
  */
 #include "libxfs.h"
 #include "recover.h"
+#include "recover_util.h"
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -21,6 +22,7 @@ static int process_bmbt_leaf(recovery_context_t *ctx,
 static int walk_bmbt_children(recovery_context_t *ctx,
 			       struct xfs_btree_block *block,
 			       xfs_agnumber_t agno, int level,
+			       int depth,
 			       xfs_ino_t owner_ino);
 
 /* Write recovered data blocks from an extent record */
@@ -143,6 +145,9 @@ process_bmbt_leaf(recovery_context_t *ctx,
 	static int ext_seq = 0;
 
 	nrecs = be16_to_cpu(block->bb_numrecs);
+	/* B3: a corrupt numrecs would index past the block's rec array. */
+	nrecs = btree_clamp_numrecs(nrecs,
+			xfs_bmbt_maxrecs(mp, mp->m_sb.sb_blocksize, 1));
 	rec = XFS_BMBT_REC_ADDR(mp, block, 1);
 
 	for (i = 0; i < nrecs; i++) {
@@ -173,19 +178,28 @@ process_bmbt_leaf(recovery_context_t *ctx,
 	return 0;
 }
 
-/* Walk BMBT internal nodes recursively */
+/* Walk BMBT internal nodes recursively.
+ * B3: depth guards the stack against corrupt/cyclic pointers — even if a
+ * child pointer loops back, depth bottoms out at 0 long before the C stack
+ * is exhausted.  nrecs is clamped to the block's ptr capacity. */
 static int
 walk_bmbt_children(recovery_context_t *ctx,
 		    struct xfs_btree_block *block,
 		    xfs_agnumber_t agno,
 		    int level,
+		    int depth,
 		    xfs_ino_t owner_ino)
 {
 	struct xfs_mount *mp = ctx->mp;
 	xfs_bmbt_ptr_t *pp;
 	int i, nrecs;
 
+	if (depth > RECOV_BTREE_MAXLEVEL)
+		return 0;
+
 	nrecs = be16_to_cpu(block->bb_numrecs);
+	nrecs = btree_clamp_numrecs(nrecs,
+			xfs_bmbt_maxrecs(mp, mp->m_sb.sb_blocksize, 0));
 	pp = XFS_BMBT_PTR_ADDR(mp, block, 1,
 			xfs_bmbt_maxrecs(mp, mp->m_sb.sb_blocksize, 0));
 
@@ -206,7 +220,7 @@ walk_bmbt_children(recovery_context_t *ctx,
 			process_bmbt_leaf(ctx, child, agno, 0, owner_ino);
 		} else {
 			walk_bmbt_children(ctx, child, agno, level - 1,
-				owner_ino);
+				depth + 1, owner_ino);
 		}
 		libxfs_putbuf(bp);
 	}
@@ -232,6 +246,10 @@ recover_bmbt_process(recovery_context_t *ctx,
 		return 0;
 
 	level = be16_to_cpu(block->bb_level);
+	/* B3: a corrupt bb_level could drive pathological recursion.  Real
+	 * BMBTs are a few levels deep; anything past the cap is corruption. */
+	if (level < 0 || level > RECOV_BTREE_MAXLEVEL)
+		return 0;
 
 	/* M3/C1: V5 BMBT blocks self-identify the owning inode in their
 	 * long-form header (bb_u.l.bb_owner).  This lets the recovered
@@ -250,7 +268,7 @@ recover_bmbt_process(recovery_context_t *ctx,
 	if (level == 0) {
 		process_bmbt_leaf(ctx, block, agno, agbno, owner_ino);
 	} else {
-		walk_bmbt_children(ctx, block, agno, level, owner_ino);
+		walk_bmbt_children(ctx, block, agno, level, 0, owner_ino);
 	}
 
 	return 0;

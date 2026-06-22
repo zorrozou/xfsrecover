@@ -37,4 +37,33 @@
  */
 uint64_t dinode_get_nextents(const struct xfs_dinode *dip);
 
+/*
+ * B3 — btree hardening helpers.
+ *
+ * On-disk btree blocks are untrusted: a corrupt bb_numrecs can drive an
+ * out-of-bounds scan over recs/ptrs, and a corrupt bb_level (or a cyclic
+ * child pointer) can drive unbounded recursion and exhaust the stack.
+ * These helpers cap both.
+ */
+
+/* Absolute ceiling on btree recursion depth.  Real XFS btrees never exceed
+ * a handful of levels (the inode BMBT is capped at XFS_BM_MAXLEVELS, AG
+ * btrees likewise); 32 is far above any legitimate depth while keeping the
+ * C stack safe.  Callers reject or clamp any block whose level exceeds it. */
+#define RECOV_BTREE_MAXLEVEL	32
+
+/* Clamp an on-disk record/pointer count to the block's geometric maximum.
+ * maxrecs is the per-block capacity (e.g. xfs_bmbt_maxrecs(...)).  A
+ * numrecs above that cannot be legitimate and would index past the end of
+ * the block's rec/ptr array.  Returns the clamped count (>= 0). */
+static inline int
+btree_clamp_numrecs(int nrecs, int maxrecs)
+{
+	if (nrecs < 0)
+		return 0;
+	if (maxrecs > 0 && nrecs > maxrecs)
+		return maxrecs;
+	return nrecs;
+}
+
 #endif /* __RECOVER_UTIL_H__ */

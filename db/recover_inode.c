@@ -196,13 +196,24 @@ walk_extents_btree(recovery_context_t *ctx,
 
 	root = (struct xfs_bmdr_block *)XFS_DFORK_PTR(dip, XFS_DATA_FORK);
 
+	/* B3: reject a corrupt root level that would drive pathological
+	 * recursion.  Real BMBTs are a few levels deep. */
+	{
+		int root_level = be16_to_cpu(root->bb_level);
+		if (root_level < 0 || root_level > RECOV_BTREE_MAXLEVEL)
+			return 0;
+	}
+
 	/* Read the first btree block */
 	if (be16_to_cpu(root->bb_level) == 0) {
 		/* Root is a leaf — extents are embedded after root header */
 		xfs_bmbt_rec_t *rec;
 		int i, nrecs;
+		int bmdr_maxrecs = xfs_bmdr_maxrecs(
+			XFS_DFORK_SIZE(dip, mp, XFS_DATA_FORK), 1);
 
 		nrecs = be16_to_cpu(root->bb_numrecs);
+		nrecs = btree_clamp_numrecs(nrecs, bmdr_maxrecs);
 		rec = (xfs_bmbt_rec_t *)((char *)root + sizeof(*root));
 
 		ri->extents = calloc(nrecs, sizeof(*ri->extents));
@@ -243,6 +254,7 @@ walk_extents_btree(recovery_context_t *ctx,
 		 * canonical XFS_BMDR_PTR_ADDR with the bmdr geometry max. */
 		bmdr_maxrecs = xfs_bmdr_maxrecs(
 			XFS_DFORK_SIZE(dip, mp, XFS_DATA_FORK), 0);
+		nrecs = btree_clamp_numrecs(nrecs, bmdr_maxrecs);
 		pp = XFS_BMDR_PTR_ADDR(root, 1, bmdr_maxrecs);
 
 		for (i = 0; i < nrecs; i++) {
@@ -272,12 +284,18 @@ walk_extents_btree_block(recovery_context_t *ctx,
 {
 	struct xfs_mount *mp = ctx->mp;
 
+	/* B3: depth/level guard against corrupt or cyclic btree pointers. */
+	if (level < 0 || level > RECOV_BTREE_MAXLEVEL)
+		return 0;
+
 	if (level == 0) {
 		/* Leaf — collect extent records */
 		xfs_bmbt_rec_t *rec;
 		int i, nrecs;
 
 		nrecs = be16_to_cpu(block->bb_numrecs);
+		nrecs = btree_clamp_numrecs(nrecs,
+			xfs_bmbt_maxrecs(mp, mp->m_sb.sb_blocksize, 1));
 		rec = XFS_BMBT_REC_ADDR(mp, block, 1);
 
 		/* Grow extent array */
@@ -303,6 +321,8 @@ walk_extents_btree_block(recovery_context_t *ctx,
 		int i, nrecs;
 
 		nrecs = be16_to_cpu(block->bb_numrecs);
+		nrecs = btree_clamp_numrecs(nrecs,
+			xfs_bmbt_maxrecs(mp, mp->m_sb.sb_blocksize, 0));
 		pp = XFS_BMBT_PTR_ADDR(mp, block, 1,
 			xfs_bmbt_maxrecs(mp, mp->m_sb.sb_blocksize, 0));
 

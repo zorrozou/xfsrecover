@@ -431,10 +431,16 @@ recover_output_finish(recovery_context_t *ctx)
 		if (rf->ino)
 			fprintf(manifest_fp, "\"ino\": %lu, ",
 				(unsigned long)rf->ino);
-		fprintf(manifest_fp, "\"name\": \"%s\", ", rf->name);
+		/* B8: name/path come from recovered directory entries and may
+		 * contain JSON metacharacters — escape them. */
+		fprintf(manifest_fp, "\"name\": \"");
+		json_fwrite(manifest_fp, rf->name);
+		fprintf(manifest_fp, "\", ");
 		fprintf(manifest_fp, "\"size\": %lu, ",
 			(unsigned long)rf->size);
-		fprintf(manifest_fp, "\"file\": \"%s\"}", rf->path);
+		fprintf(manifest_fp, "\"file\": \"");
+		json_fwrite(manifest_fp, rf->path);
+		fprintf(manifest_fp, "\"}");
 	}
 
 	fprintf(manifest_fp, "\n  ],\n");

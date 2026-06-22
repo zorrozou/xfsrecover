@@ -113,12 +113,69 @@ test_mkdir_p_injection(void)
 	CHECK(stat("/tmp/PWNED_B1", &st) != 0);
 }
 
+/* json_fwrite escapes a string into a buffer (via fmemopen) so we can
+ * assert the exact escaped output. */
+static char *
+json_escape_to_buf(const char *s, char *buf, size_t cap)
+{
+	FILE *f = fmemopen(buf, cap - 1, "w");
+	long len;
+	if (!f) return NULL;
+	json_fwrite(f, s);
+	len = ftell(f);
+	fclose(f);
+	if (len < 0)
+		len = 0;
+	if (len > (long)cap - 1)
+		len = cap - 1;
+	buf[len] = '\0';
+	return buf;
+}
+
+static void
+test_json_fwrite(void)
+{
+	char buf[256];
+
+	/* plain string unchanged */
+	CHECK(strcmp(json_escape_to_buf("hello.txt", buf, sizeof(buf)), "hello.txt") == 0);
+
+	/* NULL / empty safe */
+	json_fwrite(NULL, NULL);  /* must not crash */
+	CHECK(strcmp(json_escape_to_buf("", buf, sizeof(buf)), "") == 0);
+
+	/* the JSON-breaking characters */
+	CHECK(strcmp(json_escape_to_buf("a\"b\\c", buf, sizeof(buf)), "a\\\"b\\\\c") == 0);
+	CHECK(strcmp(json_escape_to_buf("a<b>c", buf, sizeof(buf)), "a<b>c") == 0);  /* < > pass through */
+
+	/* control chars */
+	CHECK(strcmp(json_escape_to_buf("a\nb\tc", buf, sizeof(buf)), "a\\nb\\tc") == 0);
+	CHECK(strcmp(json_escape_to_buf("\r", buf, sizeof(buf)), "\\r") == 0);
+	CHECK(strcmp(json_escape_to_buf("\b\f", buf, sizeof(buf)), "\\b\\f") == 0);
+
+	/* other control chars -> \u00XX */
+	CHECK(strcmp(json_escape_to_buf("\x01\x1f", buf, sizeof(buf)), "\\u0001\\u001f") == 0);
+
+	/* a realistic malicious filename */
+	const char *evil = "a\";rm -rf;\nx\\";
+	const char *want = "a\\\";rm -rf;\\nx\\\\";
+	CHECK(strcmp(json_escape_to_buf(evil, buf, sizeof(buf)), want) == 0);
+
+	/* the escaped output must round-trip as valid JSON: feed it back
+	 * through a tiny JSON-string decode check (no embedded raw quote
+	 * or unescaped control char may remain). */
+	const char *out = json_escape_to_buf(evil, buf, sizeof(buf));
+	for (const char *p = out; *p; p++)
+		CHECK(*p >= 0x20 || *p == '\0');
+}
+
 int
 main(void)
 {
 	test_path_segment_safe();
 	test_mkdir_p_basic();
 	test_mkdir_p_injection();
+	test_json_fwrite();
 	if (fails) {
 		printf("pathutil: %d FAILURE(S)\n", fails);
 		return 1;

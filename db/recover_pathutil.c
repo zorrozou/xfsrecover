@@ -7,6 +7,7 @@
  * invoked for a path containing shell metacharacters.
  */
 #include "recover.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -61,4 +62,33 @@ path_segment_safe(const char *name)
 	if (strchr(name, '/'))
 		return 0;
 	return 1;
+}
+
+/* B8: write a string to fp with JSON string escaping (the surrounding
+ * quotes are NOT written — the caller emits them).  Recovered filenames
+ * are arbitrary byte sequences from disk and may contain '"', '\', or
+ * control characters that would otherwise break the manifest JSON. */
+void
+json_fwrite(FILE *fp, const char *s)
+{
+	const unsigned char *p;
+
+	if (!fp || !s)
+		return;
+	for (p = (const unsigned char *)s; *p; p++) {
+		switch (*p) {
+		case '"':  fputs("\\\"", fp); break;
+		case '\\': fputs("\\\\", fp); break;
+		case '\n': fputs("\\n", fp); break;
+		case '\r': fputs("\\r", fp); break;
+		case '\t': fputs("\\t", fp); break;
+		case '\b': fputs("\\b", fp); break;
+		case '\f': fputs("\\f", fp); break;
+		default:
+			if (*p < 0x20)
+				fprintf(fp, "\\u%04x", *p);
+			else
+				fputc(*p, fp);
+		}
+	}
 }

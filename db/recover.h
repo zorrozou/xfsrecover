@@ -298,5 +298,7 @@ struct xfs_buf *read_meta_buf(struct xfs_mount *mp, xfs_daddr_t daddr, int nbbs)
  *   "..", and any name containing '/'). */
 int  mkdir_p(const char *path, mode_t mode);
 int  path_segment_safe(const char *name);
+/* B8: write s to fp with JSON string escaping (caller emits the quotes). */
+void json_fwrite(FILE *fp, const char *s);
 
 #endif /* __RECOVER_H__ */

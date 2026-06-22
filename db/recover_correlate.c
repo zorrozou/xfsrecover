@@ -128,6 +128,29 @@ recover_quota_exceeded(recovery_context_t *ctx)
 	return ctx->stats.bytes_recovered >= ctx->max_output_bytes;
 }
 
+/* D5: record an inode owner seen in the rmap btree (data-fork extents),
+ * for the post-recovery consistency cross-check.  Dedup'd growable set. */
+void
+rmap_owner_record(recovery_context_t *ctx, xfs_ino_t ino)
+{
+	int i;
+	if (!ctx || ino == 0)
+		return;
+	for (i = 0; i < ctx->rmap_owner_count; i++)
+		if (ctx->rmap_owners[i] == ino)
+			return;  /* already recorded */
+	if (ctx->rmap_owner_count >= ctx->rmap_owner_cap) {
+		int nc = ctx->rmap_owner_cap ? ctx->rmap_owner_cap * 2 : 1024;
+		void *p = realloc(ctx->rmap_owners,
+				(size_t)nc * sizeof(*ctx->rmap_owners));
+		if (!p)
+			return;
+		ctx->rmap_owners = p;
+		ctx->rmap_owner_cap = nc;
+	}
+	ctx->rmap_owners[ctx->rmap_owner_count++] = ino;
+}
+
 /* ─── Output initialization ─── */
 
 int
@@ -446,6 +469,76 @@ synthesize_tree(recovery_context_t *ctx)
 
 /* ─── Finalize ─── */
 
+/* D5: cross-check rmap inode owners against the recovered file list, both
+ * directions:
+ *  - orphaned:  rmap maps an inode's data extents but the inode was NOT
+ *    recovered (deleted + freed, or metadata-stale) — its blocks are
+ *    potential carve targets.
+ *  - missing-rmap: an inode was recovered but has NO rmap data-extent
+ *    record (e.g. a stale dinode copy found by the physical scan whose
+ *    ino doesn't match any rmap owner) — its extent map may be stale.
+ * Written to rmap_consistency.txt for forensic follow-up. */
+static void
+rmap_consistency_report(recovery_context_t *ctx)
+{
+	char outpath[4096];
+	FILE *f;
+	int i, orphaned = 0, missing = 0;
+	recovered_file_t *rf;
+
+	if (!ctx || ctx->rmap_owner_count == 0)
+		return;
+
+	snprintf(outpath, sizeof(outpath), "%s/rmap_consistency.txt",
+		ctx->output_dir);
+	f = fopen(outpath, "w");
+	if (!f)
+		return;
+
+	fprintf(f, "# RMAP consistency cross-check\n");
+	fprintf(f, "# device: %s\n", ctx->device_path ? ctx->device_path : "");
+
+	/* orphaned: rmap owner not recovered */
+	fprintf(f, "# orphaned (rmap data extents, inode NOT recovered):\n");
+	for (i = 0; i < ctx->rmap_owner_count; i++) {
+		xfs_ino_t ino = ctx->rmap_owners[i];
+		int found = 0;
+		for (rf = ctx->file_list; rf; rf = rf->next)
+			if (rf->ino == ino) { found = 1; break; }
+		if (!found) {
+			fprintf(f, "  orphaned ino=%llu\n", (unsigned long long)ino);
+			orphaned++;
+		}
+	}
+
+	/* missing-rmap: recovered inode with no rmap data record */
+	fprintf(f, "# missing-rmap (recovered inode, NO rmap data extents):\n");
+	for (rf = ctx->file_list; rf; rf = rf->next) {
+		if (rf->ino == 0)
+			continue;
+		int found = 0;
+		for (i = 0; i < ctx->rmap_owner_count; i++)
+			if (ctx->rmap_owners[i] == rf->ino) { found = 1; break; }
+		if (!found) {
+			fprintf(f, "  missing-rmap ino=%llu (%s)\n",
+				(unsigned long long)rf->ino,
+				rf->path ? rf->path : "");
+			missing++;
+		}
+	}
+
+	fprintf(f, "# total rmap owners: %d, orphaned: %d, missing-rmap: %d\n",
+		ctx->rmap_owner_count, orphaned, missing);
+	fclose(f);
+
+	if (orphaned > 0 || missing > 0) {
+		char relpath[512];
+		snprintf(relpath, sizeof(relpath), "rmap_consistency.txt");
+		manifest_add_file(ctx, RECOV_TYPE_C7, 0,
+			"rmap_consistency", relpath, 0);
+	}
+}
+
 int
 recover_output_finish(recovery_context_t *ctx)
 {
@@ -458,6 +551,12 @@ recover_output_finish(recovery_context_t *ctx)
 	/* M4: synthesize path tree before writing manifest, so the path
 	 * field reflects the symbolic location. */
 	synthesize_tree(ctx);
+
+	/* D5: rmap consistency cross-check — flag rmap-mapped inodes whose
+	 * data extents exist in the rmap btree but that were NOT recovered
+	 * (orphaned data: the inode is gone/metadata-stale but its blocks
+	 * are still mapped).  Written to rmap_consistency.txt. */
+	rmap_consistency_report(ctx);
 
 	/* Write all entries from file_list */
 	for (rf = ctx->file_list; rf; rf = rf->next) {

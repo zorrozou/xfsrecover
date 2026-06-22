@@ -206,6 +206,13 @@ typedef struct {
 	 * slow per-AG free-space scan).  Persisted in .checkpoint so a crash
 	 * mid-Pass-3 resumes at the last completed AG instead of AG 0. */
 	uint32_t cp_pass3_ag;
+
+	/* D5 — set of inode owners that have data-fork rmap records, for the
+	 * post-recovery consistency cross-check (orphaned extents: rmap maps
+	 * an inode's data but the inode itself was not recovered). */
+	xfs_ino_t *rmap_owners;
+	int      rmap_owner_count;
+	int      rmap_owner_cap;
 } recovery_context_t;
 
 /* ─── API ─── */
@@ -344,6 +351,9 @@ int  ino_lsn_map_lookup(const struct ino_lsn_map *m, uint64_t ino, uint64_t *out
  * has been reached; 0 when unlimited or not yet reached.  Channels poll
  * this before writing recovered data so a runaway recovery stops early. */
 int recover_quota_exceeded(recovery_context_t *ctx);
+
+/* D5: record an inode owner seen in the rmap btree (data-fork extents). */
+void rmap_owner_record(recovery_context_t *ctx, xfs_ino_t ino);
 
 /* B6: verify the CRC of a V5 metadata block (or returns 1 for v2 / unknown
  * magics that carry no CRC).  magic = 4-byte field at offset 0; magic8 =

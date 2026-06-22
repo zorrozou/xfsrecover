@@ -111,6 +111,13 @@ walk_rmap_tree(recovery_context_t *ctx, xfs_agnumber_t agno,
 
 			count++;
 
+			/* D5: collect data-fork rmap owners (real inode, not
+			 * BMBT metadata, not attr fork) for the consistency
+			 * cross-check at output time. */
+			if (!XFS_RMAP_NON_INODE_OWNER(owner) && owner != 0 &&
+			    !is_bmbt && !is_attr)
+				rmap_owner_record(ctx, (xfs_ino_t)owner);
+
 			/* M3/C5: orphan dispatch — the BMBT bit on rm_offset
 			 * means the physical block IS a BMBT block (not a
 			 * data extent).  Hand it to recover_bmbt_process so

@@ -188,6 +188,12 @@ recover_seg_scan(recovery_context_t *ctx)
 			continue;
 		}
 		uint64_t got_blocks = got / bsize;
+		/* Short read (0 < got < bsize, e.g. a truncated/corrupt image
+		 * whose device is smaller than sb_dblocks*bsize) yields
+		 * got_blocks = 0; advancing fsb by 0 would loop forever on the
+		 * same partial block.  Skip the unreadable chunk instead. */
+		if (got_blocks == 0)
+			got_blocks = want_blocks;
 
 		for (uint64_t i = 0; i < got_blocks; i++) {
 			void *blk = (char *)buf + i * bsize;

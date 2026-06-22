@@ -104,8 +104,16 @@ recover_dir_process(recovery_context_t *ctx, void *buf,
 
 		/* Check for free/unused entry */
 		if (be16_to_cpu(*(uint16_t *)((char *)buf + offset)) == 0xffff) {
+			uint16_t flen;
 			freeent = (xfs_dir2_data_unused_t *)((char *)buf + offset);
-			offset += be16_to_cpu(freeent->length);
+			flen = be16_to_cpu(freeent->length);
+			/* Guard: a zero or undersized length never advances
+			 * offset -> infinite loop; an overflowing length runs
+			 * past the block.  xfs_dir2_data_unused_t is 6 bytes
+			 * (freetag + length + tag).  Stop on corruption. */
+			if (flen < 6 || offset + flen > end)
+				break;
+			offset += flen;
 			continue;
 		}
 

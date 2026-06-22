@@ -154,6 +154,9 @@ walk_rmap_tree(recovery_context_t *ctx, xfs_agnumber_t agno,
 			xfs_agblock_t child_blk;
 
 			child_blk = be32_to_cpu(pp[i]);
+			/* B2: skip corrupt child pointers. */
+			if (!btree_agbino_in_ag(mp, child_blk))
+				continue;
 			walk_rmap_tree(ctx, agno, child_blk,
 					nlevels - 1, outfd, orphan_dispatch);
 		}

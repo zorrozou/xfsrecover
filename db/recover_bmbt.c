@@ -209,6 +209,9 @@ walk_bmbt_children(recovery_context_t *ctx,
 		xfs_daddr_t daddr;
 
 		fsbno = be64_to_cpu(pp[i]);
+		/* B2: skip corrupt child pointers. */
+		if (!btree_fsbno_valid(mp, fsbno))
+			continue;
 		daddr = XFS_FSB_TO_DADDR(mp, fsbno);
 
 		bp = read_meta_buf(mp, daddr, mp->m_bsize);

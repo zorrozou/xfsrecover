@@ -105,6 +105,9 @@ walk_refcount_tree(recovery_context_t *ctx, xfs_agnumber_t agno,
 		pp = XFS_REFCOUNT_PTR_ADDR(block, 1, max);
 		for (i = 0; i < nrecs; i++) {
 			xfs_agblock_t child = be32_to_cpu(pp[i]);
+			/* B2: skip corrupt child pointers. */
+			if (!btree_agbino_in_ag(mp, child))
+				continue;
 			total += walk_refcount_tree(ctx, agno, child,
 				nlevels - 1, outfd);
 		}

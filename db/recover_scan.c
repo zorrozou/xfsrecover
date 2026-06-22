@@ -541,6 +541,9 @@ scan_ag_inodes(recovery_context_t *ctx, xfs_agnumber_t agno,
 			xfs_agblock_t child_blk;
 
 			child_blk = be32_to_cpu(pp[i]);
+			/* B2: skip corrupt child pointers. */
+			if (!btree_agbino_in_ag(mp, child_blk))
+				continue;
 			daddr = XFS_AGB_TO_DADDR(mp, agno, child_blk);
 			/* m_bsize is already in 512-byte basic blocks
 			 * (= XFS_FSB_TO_BB(mp,1)); shifting by BBSHIFT again
@@ -867,6 +870,9 @@ walk_bno_tree(recovery_context_t *ctx, xfs_agnumber_t agno,
 			xfs_agblock_t child_blk;
 
 			child_blk = be32_to_cpu(pp[i]);
+			/* B2: skip corrupt child pointers. */
+			if (!btree_agbino_in_ag(mp, child_blk))
+				continue;
 			walk_bno_tree(ctx, agno, child_blk, nlevels - 1);
 		}
 	}

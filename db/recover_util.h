@@ -66,4 +66,30 @@ btree_clamp_numrecs(int nrecs, int maxrecs)
 	return nrecs;
 }
 
+/* B2: validate an on-disk btree child pointer before following it.
+ *
+ * agbno-based btrees (inobt/bno/rmap/refcount) store child pointers as AG
+ * block numbers.  A corrupt pointer (0, or >= sb_agblocks) would otherwise
+ * be fed to XFS_AGB_TO_DADDR and read_meta_buf, producing a garbage or
+ * out-of-range device read.  Returns 1 if agbno is a plausible block
+ * within the AG (1..sb_agblocks-1; 0 is the superblock area). */
+static inline int
+btree_agbino_in_ag(struct xfs_mount *mp, xfs_agblock_t agbno)
+{
+	return agbno != 0 && agbno < mp->m_sb.sb_agblocks;
+}
+
+/* B2: validate an on-disk BMBT child pointer (filesystem block number).
+ * Decodes fsbno to (agno, agbno) and checks both halves are in range.
+ * Returns 1 if the fsbno is a plausible on-disk block. */
+static inline int
+btree_fsbno_valid(struct xfs_mount *mp, xfs_fsblock_t fsbno)
+{
+	xfs_agnumber_t agno = XFS_FSB_TO_AGNO(mp, fsbno);
+	xfs_agblock_t agbno = XFS_FSB_TO_AGBNO(mp, fsbno);
+	if (agno >= mp->m_sb.sb_agcount)
+		return 0;
+	return btree_agbino_in_ag(mp, agbno);
+}
+
 #endif /* __RECOVER_UTIL_H__ */

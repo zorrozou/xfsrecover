@@ -162,7 +162,7 @@ process_bmbt_leaf(recovery_context_t *ctx,
 		 * (the inode whose BMBT this is may have been picked up
 		 * by Pass 2). */
 		if (!recover_claim_extent(ctx, irec.br_startblock,
-					   irec.br_blockcount)) {
+					   irec.br_blockcount, owner_ino)) {
 			if (ctx->flags & RECOV_FLAG_VERBOSE)
 				printf("  C2: skip (already claimed) "
 					"start=%llu len=%llu\n",

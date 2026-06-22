@@ -76,7 +76,7 @@ dir_lookup_name(recovery_context_t *ctx, xfs_ino_t ino)
 
 int
 recover_claim_extent(recovery_context_t *ctx,
-		     xfs_fsblock_t start, xfs_filblks_t len)
+		     xfs_fsblock_t start, xfs_filblks_t len, xfs_ino_t owner)
 {
 	int i;
 	if (len == 0) return 1;
@@ -97,8 +97,26 @@ recover_claim_extent(recovery_context_t *ctx,
 	}
 	ctx->claimed[ctx->claimed_count].start = start;
 	ctx->claimed[ctx->claimed_count].len   = len;
+	ctx->claimed[ctx->claimed_count].owner = owner;
 	ctx->claimed_count++;
 	return 1;
+}
+
+/* B4: release every claim owned by ino (compacts the array).  Called when
+ * a journal replay supersedes a C1 inode so its old physical regions are
+ * available to C2/C6 again. */
+void
+recover_unclaim_ino(recovery_context_t *ctx, xfs_ino_t ino)
+{
+	int i, j = 0;
+	for (i = 0; i < ctx->claimed_count; i++) {
+		if (ctx->claimed[i].owner == ino)
+			continue;  /* drop */
+		if (j != i)
+			ctx->claimed[j] = ctx->claimed[i];
+		j++;
+	}
+	ctx->claimed_count = j;
 }
 
 /* B5: has the recovered-output quota been reached?  0 = unlimited. */
@@ -228,7 +246,7 @@ recover_output_inode(recovery_context_t *ctx, recovered_inode_t *ri)
 		/* M6: claim regions to dedup against C2/C6 later */
 		for (int i = 0; i < ri->n_extents; i++) {
 			recover_claim_extent(ctx, ri->extents[i].startblock,
-				ri->extents[i].blockcount);
+				ri->extents[i].blockcount, ri->ino);
 		}
 
 		/* Copy data blocks from device */
@@ -748,6 +766,12 @@ recover_replace_inode(recovery_context_t *ctx, recovered_inode_t *ri)
 	/* Drop existing stale C1 manifest entry for this ino so we don't
 	 * end up with two entries pointing at the same recovered file. */
 	manifest_drop_c1_for_ino(ctx, ri->ino);
+
+	/* B4: release the old C1 inode's physical-region claims so the new
+	 * (journal-derived) extent map can re-claim its correct regions and
+	 * C2/C6 are free to recover anything the old map held but the new one
+	 * does not. */
+	recover_unclaim_ino(ctx, ri->ino);
 
 	/* Output again — recover_output_inode overwrites the existing
 	 * RECOVER/files/<ino>_<tier>.recovered (O_TRUNC) and re-registers a

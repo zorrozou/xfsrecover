@@ -157,10 +157,12 @@ typedef struct {
 
 	/* M6 — claimed (startblock, len) interval set, used to dedup
 	 * across C1/C2/C6 so the same physical region isn't recovered
-	 * multiple times. */
+	 * multiple times.  owner is the claiming inode (0 = unknown, for
+	 * C2/C6) so that B4 can release a superseded C1 inode's claims. */
 	struct claimed_extent {
 		xfs_fsblock_t start;
 		xfs_filblks_t len;
+		xfs_ino_t      owner;
 	} *claimed;
 	int             claimed_count;
 	int             claimed_cap;
@@ -266,9 +268,15 @@ int manifest_add_file(recovery_context_t *ctx, int type,
 const char *dir_lookup_name(recovery_context_t *ctx, xfs_ino_t ino);
 
 /* M6 — claim a physical region; returns 1 if newly claimed,
- * 0 if any overlap with previously claimed regions (caller should skip). */
+ * 0 if any overlap with previously claimed regions (caller should skip).
+ * owner is the claiming inode (0 = unknown, e.g. C2/C6). */
 int recover_claim_extent(recovery_context_t *ctx,
-		xfs_fsblock_t start, xfs_filblks_t len);
+		xfs_fsblock_t start, xfs_filblks_t len, xfs_ino_t owner);
+
+/* B4 — release all claims owned by ino (used when a journal replay
+ * supersedes a C1 inode whose old extent map should no longer block
+ * C2/C6 from recovering those regions). */
+void recover_unclaim_ino(recovery_context_t *ctx, xfs_ino_t ino);
 
 /* M8 — progress + checkpoint (recover_correlate.c). */
 void recover_progress(recovery_context_t *ctx, const char *fmt, ...);

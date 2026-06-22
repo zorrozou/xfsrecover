@@ -141,7 +141,7 @@ recover_carve_check(recovery_context_t *ctx, void *buf,
 		{
 			xfs_fsblock_t fsb =
 				(xfs_fsblock_t)agno * mp->m_sb.sb_agblocks + agbno;
-			if (!recover_claim_extent(ctx, fsb, 1)) {
+			if (!recover_claim_extent(ctx, fsb, 1, 0)) {
 				if (ctx->flags & RECOV_FLAG_VERBOSE)
 					printf("  C6: skip carve (claimed) "
 						"%s @ag=%u agbno=%u\n",

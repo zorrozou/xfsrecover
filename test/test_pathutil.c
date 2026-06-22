@@ -165,6 +165,49 @@ test_write_all(void)
 	unlink(p);
 }
 
+/* C2: ino→lsn hash map — insert/lookup/update/grow/miss. */
+static void
+test_ino_lsn_map(void)
+{
+	struct ino_lsn_map m;
+	uint64_t out;
+
+	ino_lsn_map_init(&m);
+	/* empty map: lookup misses, ino=0 rejected */
+	CHECK(ino_lsn_map_lookup(&m, 131, &out) == 0);
+	ino_lsn_map_insert(&m, 0, 999);  /* no-op */
+	CHECK(ino_lsn_map_lookup(&m, 0, &out) == 0);
+
+	/* insert + hit */
+	ino_lsn_map_insert(&m, 131, 0x1000);
+	CHECK(ino_lsn_map_lookup(&m, 131, &out) == 1 && out == 0x1000);
+
+	/* miss for a different ino */
+	CHECK(ino_lsn_map_lookup(&m, 132, &out) == 0);
+
+	/* update existing */
+	ino_lsn_map_insert(&m, 131, 0x2000);
+	CHECK(ino_lsn_map_lookup(&m, 131, &out) == 1 && out == 0x2000);
+
+	/* many inserts -> force several grow+rehash cycles; all findable */
+	for (uint64_t i = 1; i <= 5000; i++)
+		ino_lsn_map_insert(&m, i * 17, i);
+	for (uint64_t i = 1; i <= 5000; i++) {
+		CHECK(ino_lsn_map_lookup(&m, i * 17, &out) == 1);
+		CHECK(out == i);
+	}
+	/* a value never inserted still misses */
+	CHECK(ino_lsn_map_lookup(&m, 999999, &out) == 0);
+
+	/* NULL-safe */
+	ino_lsn_map_insert(NULL, 1, 1);
+	CHECK(ino_lsn_map_lookup(NULL, 1, &out) == 0);
+
+	ino_lsn_map_free(&m);
+	/* after free, lookup misses */
+	CHECK(ino_lsn_map_lookup(&m, 131, &out) == 0);
+}
+
 static void
 test_json_fwrite(void)
 {
@@ -209,6 +252,7 @@ main(void)
 	test_mkdir_p_basic();
 	test_mkdir_p_injection();
 	test_write_all();
+	test_ino_lsn_map();
 	test_json_fwrite();
 	if (fails) {
 		printf("pathutil: %d FAILURE(S)\n", fails);

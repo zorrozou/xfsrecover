@@ -118,3 +118,111 @@ write_all(int fd, const void *buf, size_t len)
 	}
 	return (ssize_t)total;
 }
+
+/* ─── C2: ino→lsn hash map (replaces the O(n) linear disk_lsn scan) ───
+ *
+ * Open-addressing hash table with linear probing, keyed by inode number.
+ * ino == 0 is the empty-sentinel (record() rejects it).  Grows + rehashes
+ * at 70% load.  Kept libc-only so it can be unit-tested in isolation. */
+
+#define INO_LSN_INIT_CAP 1024  /* power of 2 */
+
+static uint32_t
+ino_lsn_hash(uint64_t ino)
+{
+	uint64_t h = ino;
+	h ^= h >> 33;
+	h *= 0xff51afd7ed558ccdULL;
+	h ^= h >> 33;
+	h *= 0xc4ceb9fe1a85ec53ULL;
+	h ^= h >> 33;
+	return (uint32_t)h;
+}
+
+static int
+ino_lsn_grow(struct ino_lsn_map *m, size_t newcap)
+{
+	struct ino_lsn_entry *old = m->buckets;
+	size_t oldcap = m->cap, i;
+	struct ino_lsn_entry *nb = calloc(newcap, sizeof(*nb));
+	if (!nb)
+		return -1;
+	m->buckets = nb;
+	m->cap = newcap;
+	m->count = 0;
+	for (i = 0; i < oldcap; i++) {
+		if (old[i].ino != 0)
+			ino_lsn_map_insert(m, old[i].ino, old[i].lsn);
+	}
+	free(old);
+	return 0;
+}
+
+void
+ino_lsn_map_init(struct ino_lsn_map *m)
+{
+	if (!m) return;
+	m->buckets = NULL;
+	m->cap = 0;
+	m->count = 0;
+}
+
+void
+ino_lsn_map_free(struct ino_lsn_map *m)
+{
+	if (!m) return;
+	free(m->buckets);
+	m->buckets = NULL;
+	m->cap = m->count = 0;
+}
+
+void
+ino_lsn_map_insert(struct ino_lsn_map *m, uint64_t ino, uint64_t lsn)
+{
+	size_t mask, i, pos;
+	if (!m || ino == 0)
+		return;
+	if (m->cap == 0)
+		ino_lsn_grow(m, INO_LSN_INIT_CAP);
+	/* grow at 70% load */
+	if (m->count * 10 >= m->cap * 7)
+		ino_lsn_grow(m, m->cap * 2);
+	if (m->cap == 0)
+		return;  /* grow failed — drop the entry */
+	mask = m->cap - 1;
+	pos = ino_lsn_hash(ino) & mask;
+	for (i = 0; i < m->cap; i++) {
+		size_t b = (pos + i) & mask;
+		if (m->buckets[b].ino == 0) {
+			m->buckets[b].ino = ino;
+			m->buckets[b].lsn = lsn;
+			m->count++;
+			return;
+		}
+		if (m->buckets[b].ino == ino) {
+			m->buckets[b].lsn = lsn;  /* update */
+			return;
+		}
+	}
+}
+
+int
+ino_lsn_map_lookup(const struct ino_lsn_map *m, uint64_t ino, uint64_t *out)
+{
+	size_t mask, i, pos;
+	if (!m || ino == 0 || m->cap == 0)
+		return 0;
+	mask = m->cap - 1;
+	pos = ino_lsn_hash(ino) & mask;
+	for (i = 0; i < m->cap; i++) {
+		size_t b = (pos + i) & mask;
+		if (m->buckets[b].ino == 0)
+			return 0;  /* empty → miss */
+		if (m->buckets[b].ino == ino) {
+			if (out)
+				*out = m->buckets[b].lsn;
+			return 1;
+		}
+	}
+	return 0;
+}

@@ -105,6 +105,16 @@ typedef struct {
 	uint64_t        chan[CHAN_MAX];
 } recovery_stats_t;
 
+/* C2: ino→lsn open-addressing hash map (replaces the O(n) disk_lsn scan).
+ * Defined here so recovery_context_t can embed it.  ino == 0 is the empty
+ * sentinel. */
+struct ino_lsn_entry { uint64_t ino; uint64_t lsn; };
+struct ino_lsn_map {
+	struct ino_lsn_entry *buckets;
+	size_t cap;    /* power of 2 */
+	size_t count;
+};
+
 /* ─── Recovery context (the "master struct") ─── */
 typedef struct {
 	struct xfs_mount *mp;
@@ -189,12 +199,8 @@ typedef struct {
 	 * (since the on-disk inode buffer is stale relative to the journal
 	 * commit).  An inode whose ino is not in the table is treated as
 	 * "no on-disk version" → journal version always wins. */
-	struct disk_lsn_entry {
-		xfs_ino_t   ino;
-		uint64_t    di_lsn;
-	} *disk_lsn;
-	int             disk_lsn_count;
-	int             disk_lsn_cap;
+	/* C2: hash map (ino→di_lsn) replacing the O(n) linear array+scan. */
+	struct ino_lsn_map disk_lsn;
 } recovery_context_t;
 
 /* ─── API ─── */
@@ -317,6 +323,13 @@ void json_fwrite(FILE *fp, const char *s);
 /* B7: write the full buffer, retrying partial writes/EINTR.  Returns
  * bytes written (== len) or -1. */
 ssize_t write_all(int fd, const void *buf, size_t len);
+
+/* C2: ino→lsn hash-map API (struct ino_lsn_map defined above, near the
+ * recovery context that embeds it).  ino == 0 is the empty sentinel. */
+void ino_lsn_map_init(struct ino_lsn_map *m);
+void ino_lsn_map_free(struct ino_lsn_map *m);
+void ino_lsn_map_insert(struct ino_lsn_map *m, uint64_t ino, uint64_t lsn);
+int  ino_lsn_map_lookup(const struct ino_lsn_map *m, uint64_t ino, uint64_t *out);
 
 /* B5: returns 1 once the recovered-output quota (ctx->max_output_bytes)
  * has been reached; 0 when unlimited or not yet reached.  Channels poll

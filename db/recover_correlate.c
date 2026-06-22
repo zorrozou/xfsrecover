@@ -704,35 +704,14 @@ void
 recover_disk_lsn_record(recovery_context_t *ctx,
 			xfs_ino_t ino, uint64_t di_lsn)
 {
-	if (ino == 0)
-		return;
-	if (ctx->disk_lsn_count >= ctx->disk_lsn_cap) {
-		int newcap = ctx->disk_lsn_cap ? ctx->disk_lsn_cap * 2 : 1024;
-		void *p = realloc(ctx->disk_lsn,
-				newcap * sizeof(*ctx->disk_lsn));
-		if (!p)
-			return;
-		ctx->disk_lsn = p;
-		ctx->disk_lsn_cap = newcap;
-	}
-	ctx->disk_lsn[ctx->disk_lsn_count].ino = ino;
-	ctx->disk_lsn[ctx->disk_lsn_count].di_lsn = di_lsn;
-	ctx->disk_lsn_count++;
+	ino_lsn_map_insert(&ctx->disk_lsn, ino, di_lsn);
 }
 
 int
 recover_disk_lsn_lookup(recovery_context_t *ctx,
 			xfs_ino_t ino, uint64_t *out_lsn)
 {
-	int i;
-	for (i = 0; i < ctx->disk_lsn_count; i++) {
-		if (ctx->disk_lsn[i].ino == ino) {
-			if (out_lsn)
-				*out_lsn = ctx->disk_lsn[i].di_lsn;
-			return 1;
-		}
-	}
-	return 0;
+	return ino_lsn_map_lookup(&ctx->disk_lsn, ino, out_lsn);
 }
 
 /* M11 — drop a previous C1 manifest entry for this ino so the journal

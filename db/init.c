@@ -252,6 +252,7 @@ int main(int argc, char **argv)
 
 		close(rctx.device_fd);
 		free(rctx.ag_info);
+		ino_lsn_map_free(&rctx.disk_lsn);
 	}
 
 	exit(retval ? 1 : 0);

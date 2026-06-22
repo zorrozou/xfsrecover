@@ -414,6 +414,7 @@ recover_inode_process(recovery_context_t *ctx,
 	ri->del_tier = tier;
 	ri->fmt = di_fmt;
 	ri->nextents = (int)dinode_get_nextents(dip);
+	ri->is_rt = (be16_to_cpu(dip->di_flags) & XFS_DIFLAG_REALTIME) ? 1 : 0;
 
 	/* Also stash on the recovered_inode for diagnostics */
 	if (dip->di_version == 3)

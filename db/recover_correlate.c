@@ -292,6 +292,31 @@ recover_output_inode(recovery_context_t *ctx, recovered_inode_t *ri)
 			if (lseek(outfd, foff, SEEK_SET) < 0)
 				continue;
 
+			/* D4: realtime inode — extents live on the rt device
+			 * (startblock is an rtextent number; each rtextent is
+			 * sb_rextsize fs blocks).  Read the whole extent from
+			 * rtdev_fd and write it at the file offset. */
+			if (ri->is_rt && ctx->rtdev_fd >= 0) {
+				uint32_t rextsize = ctx->mp->m_sb.sb_rextsize;
+				if (rextsize == 0) rextsize = 1;
+				size_t rt_bytes = (size_t)ex->blockcount *
+					(size_t)rextsize * bsize;
+				off_t rt_off = (off_t)ex->startblock *
+					(off_t)rextsize * bsize;
+				char *rtbuf = malloc(rt_bytes);
+				if (rtbuf) {
+					ssize_t nread = pread(ctx->rtdev_fd,
+						rtbuf, rt_bytes, rt_off);
+					if (nread > 0)
+						write_all(outfd, rtbuf, (size_t)nread);
+					free(rtbuf);
+				}
+				ctx->stats.blocks_recovered += ex->blockcount;
+				ctx->stats.bytes_recovered +=
+					(uint64_t)ex->blockcount * bsize;
+				continue;
+			}
+
 			for (uint64_t blk = 0; blk < ex->blockcount; blk++) {
 				uint64_t dev_blk = ex->startblock + blk;
 				ssize_t nread;

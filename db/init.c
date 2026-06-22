@@ -50,6 +50,7 @@ int main(int argc, char **argv)
 		int extra_flags = 0;
 		int argi;
 		const char *output_dir_arg = NULL;
+		const char *rtdev_arg = NULL;
 		uint64_t max_mib = 0;
 
 	/* M8/F6 — argv handling.  Long-form help / version are recognized
@@ -72,6 +73,7 @@ int main(int argc, char **argv)
 			"  -X           skip continuous-segment aggregation scan (Pass 8 / G4)\n"
 			"  -o <dir>     output directory (default: ./RECOVER)\n"
 			"  -M <MiB>     cap recovered output to <MiB> mebibytes (default: unlimited)\n"
+			"  -T <rtdev>   realtime device path (to recover realtime inodes' extents)\n"
 			"  -N           do not read/write .checkpoint (no resume)\n"
 			"  -h, --help   show this help and exit\n"
 			"  -V, --version show version and exit\n"
@@ -123,6 +125,13 @@ int main(int argc, char **argv)
 				fprintf(stderr, "-M: invalid size (must be > 0 MiB)\n");
 				exit(2);
 			}
+		}
+		else if (!strcmp(a, "-T")) {
+			if (argi + 1 >= argc) {
+				fprintf(stderr, "-T requires an argument (rt device)\n");
+				exit(2);
+			}
+			rtdev_arg = argv[++argi];
 		}
 		else { fprintf(stderr, "unknown option %s — try -h\n", a); exit(2); }
 	}
@@ -244,6 +253,15 @@ int main(int argc, char **argv)
 			perror("open(device)");
 			exit(1);
 		}
+		/* D4: realtime device (-T) for recovering rt inodes' extents. */
+		rctx.rtdev_fd = -1;
+		if (rtdev_arg) {
+			rctx.rtdev_fd = open(rtdev_arg, O_RDONLY);
+			if (rctx.rtdev_fd < 0) {
+				perror("open(rtdev)");
+				exit(1);
+			}
+		}
 
 		if (xfs_sb_version_hasrmapbt(&mp->m_sb))
 			rctx.flags |= RECOV_FLAG_HAS_RMAPBT;
@@ -251,6 +269,8 @@ int main(int argc, char **argv)
 		retval = run_recovery(&rctx);
 
 		close(rctx.device_fd);
+		if (rctx.rtdev_fd >= 0)
+			close(rctx.rtdev_fd);
 		free(rctx.ag_info);
 		ino_lsn_map_free(&rctx.disk_lsn);
 	}

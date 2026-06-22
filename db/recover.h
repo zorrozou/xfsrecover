@@ -61,6 +61,7 @@ typedef struct {
 	int             del_tier;    /* deletion confidence */
 	int             fmt;         /* XFS_DINODE_FMT_EXTENTS/BTREE/LOCAL */
 	int             nextents;    /* number of extents */
+	int             is_rt;       /* D4: realtime inode (XFS_DIFLAG_REALTIME) */
 	recovered_extent_t *extents; /* dynamically allocated */
 	int             n_extents;
 	char            *local_data; /* for LOCAL format, raw inline data */
@@ -120,6 +121,7 @@ typedef struct {
 	struct xfs_mount *mp;
 	char            *device_path;
 	int             device_fd;
+	int             rtdev_fd;     /* D4: realtime device (-T), -1 if none */
 	char            *output_dir;
 	int             flags;
 #define RECOV_FLAG_HAS_RMAPBT    (1 << 0)

@@ -230,10 +230,18 @@ walk_extents_btree(recovery_context_t *ctx,
 	{
 		xfs_bmbt_ptr_t *pp;
 		int i, nrecs;
+		int bmdr_maxrecs;
 
 		nrecs = be16_to_cpu(root->bb_numrecs);
-		pp = (xfs_bmbt_ptr_t *)((char *)root + sizeof(*root) +
-			nrecs * sizeof(xfs_bmbt_key_t));
+		/* The in-inode bmdr root reserves a full-capacity key array
+		 * (maxrecs keys) BEFORE the pointer array — exactly like an
+		 * on-disk btree block.  The old hand-rolled math used nrecs,
+		 * reading pointers from the middle of the key array on any
+		 * non-full root -> garbage child fsblocks -> crash.  Use the
+		 * canonical XFS_BMDR_PTR_ADDR with the bmdr geometry max. */
+		bmdr_maxrecs = xfs_bmdr_maxrecs(
+			XFS_DFORK_SIZE(dip, mp, XFS_DATA_FORK), 0);
+		pp = XFS_BMDR_PTR_ADDR(root, 1, bmdr_maxrecs);
 
 		for (i = 0; i < nrecs; i++) {
 			fsbno = be64_to_cpu(pp[i]);

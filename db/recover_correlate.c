@@ -273,11 +273,12 @@ recover_output_inode(recovery_context_t *ctx, recovered_inode_t *ri)
 				uint64_t dev_blk = ex->startblock + blk;
 				ssize_t nread;
 
-				if (lseek(ctx->device_fd,
-					(off_t)dev_blk * bsize, SEEK_SET) < 0)
-					break;
-
-				nread = read(ctx->device_fd, buf, bsize);
+				/* D1: pread (offset-based) instead of lseek+read
+				 * on the shared device fd — avoids mutating the
+				 * fd position (parallel-safe for D6) and the extra
+				 * syscall. */
+				nread = pread(ctx->device_fd, buf, bsize,
+					(off_t)dev_blk * bsize);
 				if (nread != bsize)
 					break;
 
@@ -294,11 +295,14 @@ recover_output_inode(recovery_context_t *ctx, recovered_inode_t *ri)
 			}
 		}
 
-		/* Truncate to actual file size (extent blocks may be larger) */
-		if (ri->di_size < (uint64_t)ri->n_extents * bsize) {
-			if (ftruncate(outfd, (off_t)ri->di_size) < 0)
-				perror("ftruncate output");
-		}
+		/* D1: set the recovered file to the original di_size.  This both
+		 * truncates DOWN when the last extent runs past di_size (extent
+		 * blocks larger than the file) AND extends UP when the extent
+		 * map is sparse and ends before di_size — the tail becomes a
+		 * sparse hole rather than a truncated file.  Always ftruncate
+		 * so the recovered size matches the original exactly. */
+		if (ftruncate(outfd, (off_t)ri->di_size) < 0)
+			perror("ftruncate output");
 
 		close(outfd);
 		free(buf);

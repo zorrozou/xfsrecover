@@ -18,6 +18,7 @@
  */
 #include "libxfs.h"
 #include "recover.h"
+#include "recover_util.h"
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -49,6 +50,9 @@ walk_refcount_tree(recovery_context_t *ctx, xfs_agnumber_t agno,
 
 	if (root == 0 || nlevels == 0)
 		return 0;
+	/* B3b: a corrupt AGF nlevels could drive pathological recursion. */
+	if (nlevels < 0 || nlevels > RECOV_BTREE_MAXLEVEL)
+		return 0;
 
 	daddr = XFS_AGB_TO_DADDR(mp, agno, root);
 	bp = read_meta_buf(mp, daddr, mp->m_bsize);
@@ -60,6 +64,8 @@ walk_refcount_tree(recovery_context_t *ctx, xfs_agnumber_t agno,
 	if (be16_to_cpu(block->bb_level) == 0) {
 		/* Leaf — decode refcount records */
 		nrecs = be16_to_cpu(block->bb_numrecs);
+		nrecs = btree_clamp_numrecs(nrecs,
+			xfs_refcountbt_maxrecs(mp->m_sb.sb_blocksize, true));
 		for (i = 0; i < nrecs; i++) {
 			struct xfs_refcount_rec *rec;
 			uint32_t startblock_raw;
@@ -95,6 +101,7 @@ walk_refcount_tree(recovery_context_t *ctx, xfs_agnumber_t agno,
 		int max;
 		nrecs = be16_to_cpu(block->bb_numrecs);
 		max = xfs_refcountbt_maxrecs(mp->m_sb.sb_blocksize, false);
+		nrecs = btree_clamp_numrecs(nrecs, max);
 		pp = XFS_REFCOUNT_PTR_ADDR(block, 1, max);
 		for (i = 0; i < nrecs; i++) {
 			xfs_agblock_t child = be32_to_cpu(pp[i]);

@@ -31,6 +31,7 @@
  */
 #include "libxfs.h"
 #include "recover.h"
+#include "recover_util.h"
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -91,6 +92,9 @@ collect_rmap_inodes(recovery_context_t *ctx, xfs_agnumber_t agno,
 
 	if (root == 0 || nlevels == 0)
 		return;
+	/* B3b: a corrupt AGF nlevels could drive pathological recursion. */
+	if (nlevels < 0 || nlevels > RECOV_BTREE_MAXLEVEL)
+		return;
 
 	daddr = XFS_AGB_TO_DADDR(mp, agno, root);
 	bp = read_meta_buf(mp, daddr, mp->m_bsize);
@@ -100,6 +104,8 @@ collect_rmap_inodes(recovery_context_t *ctx, xfs_agnumber_t agno,
 
 	if (be16_to_cpu(block->bb_level) == 0) {
 		nrecs = be16_to_cpu(block->bb_numrecs);
+		nrecs = btree_clamp_numrecs(nrecs,
+			xfs_rmapbt_maxrecs(mp->m_sb.sb_blocksize, 1));
 		for (i = 0; i < nrecs; i++) {
 			struct xfs_rmap_rec *rec = XFS_RMAP_REC_ADDR(block, i + 1);
 			uint32_t startblock = be32_to_cpu(rec->rm_startblock);
@@ -141,6 +147,8 @@ collect_rmap_inodes(recovery_context_t *ctx, xfs_agnumber_t agno,
 	} else {
 		xfs_rmap_ptr_t *pp;
 		nrecs = be16_to_cpu(block->bb_numrecs);
+		nrecs = btree_clamp_numrecs(nrecs,
+			xfs_rmapbt_maxrecs(mp->m_sb.sb_blocksize, 0));
 		pp = XFS_RMAP_PTR_ADDR(block, 1,
 				xfs_rmapbt_maxrecs(mp->m_sb.sb_blocksize, 0));
 		for (i = 0; i < nrecs; i++) {

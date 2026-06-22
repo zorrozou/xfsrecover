@@ -12,6 +12,7 @@
  */
 #include "libxfs.h"
 #include "recover.h"
+#include "recover_util.h"
 #include "libxlog.h"
 #include "xfs_ialloc_btree.h"
 #include "xfs_alloc_btree.h"
@@ -409,6 +410,8 @@ scan_ag_inodes(recovery_context_t *ctx, xfs_agnumber_t agno,
 		/* Leaf — process inode chunks */
 		/* Process leaf records (inode chunks) */
 		nrecs = be16_to_cpu(block->bb_numrecs);
+		nrecs = btree_clamp_numrecs(nrecs,
+			xfs_inobt_maxrecs(mp, mp->m_sb.sb_blocksize, 1));
 
 		for (i = 0; i < nrecs; i++) {
 			xfs_agino_t rec_agino;
@@ -523,6 +526,8 @@ scan_ag_inodes(recovery_context_t *ctx, xfs_agnumber_t agno,
 		/* Internal node — read children */
 		xfs_inobt_ptr_t *pp;
 		nrecs = be16_to_cpu(block->bb_numrecs);
+		nrecs = btree_clamp_numrecs(nrecs,
+			xfs_inobt_maxrecs(mp, mp->m_sb.sb_blocksize, 0));
 
 		/* PTR_ADDR's last arg is the btree geometry MAX record count
 		 * (pointers sit after a full-capacity key array), NOT the
@@ -553,6 +558,8 @@ scan_ag_inodes(recovery_context_t *ctx, xfs_agnumber_t agno,
 				if (be16_to_cpu(child_blk_ptr->bb_level) == 0) {
 					child_nrecs = be16_to_cpu(
 						child_blk_ptr->bb_numrecs);
+					child_nrecs = btree_clamp_numrecs(child_nrecs,
+						xfs_inobt_maxrecs(mp, mp->m_sb.sb_blocksize, 1));
 					for (j = 0; j < child_nrecs; j++) {
 						struct xfs_inobt_rec_incore irec;
 						xfs_agblock_t chunk_agbno;
@@ -794,6 +801,9 @@ walk_bno_tree(recovery_context_t *ctx, xfs_agnumber_t agno,
 
 	if (root == 0 || nlevels == 0)
 		return 0;
+	/* B3b: a corrupt AGF nlevels could drive pathological recursion. */
+	if (nlevels < 0 || nlevels > RECOV_BTREE_MAXLEVEL)
+		return 0;
 
 	daddr = XFS_AGB_TO_DADDR(mp, agno, root);
 	/* btree root blocks are 1 fsblock, not 1 sector: XFS_FSS_TO_BB
@@ -809,6 +819,8 @@ walk_bno_tree(recovery_context_t *ctx, xfs_agnumber_t agno,
 	if (be16_to_cpu(block->bb_level) == 0) {
 		/* Leaf — process free extent records */
 		nrecs = be16_to_cpu(block->bb_numrecs);
+		nrecs = btree_clamp_numrecs(nrecs,
+			xfs_allocbt_maxrecs(mp, mp->m_sb.sb_blocksize, 1));
 
 		for (i = 0; i < nrecs; i++) {
 			xfs_alloc_rec_t *rec;
@@ -845,6 +857,8 @@ walk_bno_tree(recovery_context_t *ctx, xfs_agnumber_t agno,
 		/* Internal node — recurse into children */
 		xfs_alloc_ptr_t *pp;
 		nrecs = be16_to_cpu(block->bb_numrecs);
+		nrecs = btree_clamp_numrecs(nrecs,
+			xfs_allocbt_maxrecs(mp, mp->m_sb.sb_blocksize, 0));
 
 		pp = XFS_ALLOC_PTR_ADDR(mp, block, 1,
 				xfs_allocbt_maxrecs(mp, mp->m_sb.sb_blocksize, 0));

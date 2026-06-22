@@ -478,6 +478,8 @@ recover_output_finish(recovery_context_t *ctx)
 		(unsigned long)ctx->stats.blocks_recovered);
 	fprintf(manifest_fp, "    \"bytes_recovered\": %lu,\n",
 		(unsigned long)ctx->stats.bytes_recovered);
+	fprintf(manifest_fp, "    \"crc_mismatches\": %lu,\n",
+		(unsigned long)ctx->stats.crc_mismatches);
 	fprintf(manifest_fp, "    \"channels\": {\n");
 	fprintf(manifest_fp, "      \"C1_inode\": %lu,\n",
 		(unsigned long)ctx->stats.chan[CHAN_C1]);
@@ -515,6 +517,8 @@ recover_output_finish(recovery_context_t *ctx)
 		(unsigned long)ctx->stats.blocks_recovered);
 	printf("  Bytes recovered:   %lu\n",
 		(unsigned long)ctx->stats.bytes_recovered);
+	printf("  CRC mismatches:    %lu\n",
+		(unsigned long)ctx->stats.crc_mismatches);
 	printf("  ── by channel ──\n");
 	printf("  C1 (inode):    %lu\n",
 		(unsigned long)ctx->stats.chan[CHAN_C1]);

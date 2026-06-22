@@ -100,6 +100,7 @@ typedef struct {
 	uint64_t        extents_recovered;
 	uint64_t        blocks_recovered;
 	uint64_t        bytes_recovered;
+	uint64_t        crc_mismatches;  /* B6: V5 blocks failing CRC verify */
 	/* per-channel counters */
 	uint64_t        chan[CHAN_MAX];
 } recovery_stats_t;
@@ -313,5 +314,11 @@ ssize_t write_all(int fd, const void *buf, size_t len);
  * has been reached; 0 when unlimited or not yet reached.  Channels poll
  * this before writing recovered data so a runaway recovery stops early. */
 int recover_quota_exceeded(recovery_context_t *ctx);
+
+/* B6: verify the CRC of a V5 metadata block (or returns 1 for v2 / unknown
+ * magics that carry no CRC).  magic = 4-byte field at offset 0; magic8 =
+ * 2-byte field at offset 8 (where attr3-leaf magic lives).  Returns 1 if
+ * the CRC is valid (or N/A), 0 if a CRC-bearing block fails verification. */
+int recover_crc_ok(void *buf, int bsize, uint32_t magic, uint16_t magic8);
 
 #endif /* __RECOVER_H__ */

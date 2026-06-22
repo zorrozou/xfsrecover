@@ -735,17 +735,81 @@ recognize_dir3_node(recovery_context_t *ctx, void *buf,
  * Process a single free block — check magic and dispatch.
  * Called for every block in every free extent.
  */
+
+/* B6: map a V5 metadata-block magic to its CRC field offset and verify.
+ * Returns 1 for v2 / unknown magics (no CRC to check) or valid CRCs. */
+int
+recover_crc_ok(void *buf, int bsize, uint32_t magic, uint16_t magic8)
+{
+	unsigned long off;
+
+	switch (magic) {
+	case XFS_BMAP_CRC_MAGIC:
+		off = XFS_BTREE_LBLOCK_CRC_OFF;
+		break;
+	case XFS_ABTB_CRC_MAGIC:
+	case XFS_ABTC_CRC_MAGIC:
+	case XFS_IBT_CRC_MAGIC:
+	case XFS_FIBT_CRC_MAGIC:
+	case XFS_RMAP_CRC_MAGIC:
+	case XFS_REFC_CRC_MAGIC:
+		off = XFS_BTREE_SBLOCK_CRC_OFF;
+		break;
+	case XFS_DIR3_DATA_MAGIC:
+	case XFS_DIR3_BLOCK_MAGIC:
+		off = XFS_DIR3_DATA_CRC_OFF;
+		break;
+	case XFS_DIR3_FREE_MAGIC:
+		off = XFS_DIR3_FREE_CRC_OFF;
+		break;
+	case XFS_DA3_NODE_MAGIC:
+		off = XFS_DA3_NODE_CRC_OFF;
+		break;
+	case XFS_ATTR3_RMT_MAGIC:
+		off = XFS_ATTR3_RMT_CRC_OFF;
+		break;
+	case XFS_SYMLINK_MAGIC:
+		off = XFS_SYMLINK_CRC_OFF;
+		break;
+	default:
+		/* attr3-leaf magic lives at offset 8, not 0 */
+		if (magic8 == XFS_ATTR3_LEAF_MAGIC) {
+			off = XFS_ATTR3_LEAF_CRC_OFF;
+			break;
+		}
+		/* v2 (non-CRC) magic or unrecognized — nothing to verify */
+		return 1;
+	}
+	return xfs_verify_cksum((char *)buf, (size_t)bsize, off) ? 1 : 0;
+}
+
 static void
 process_free_block(recovery_context_t *ctx, void *buf,
 		    xfs_agnumber_t agno, xfs_agblock_t agbno)
 {
 	uint32_t magic;
 	uint16_t magic8;
+	int bsize = ctx->mp->m_sb.sb_blocksize;
 
 	magic = be32_to_cpu(*(uint32_t *)buf);
 
 	/* Xattr leaf blocks have magic at offset 8 (da3_blkinfo) */
 	magic8 = be16_to_cpu(*(uint16_t *)((char *)buf + 8));
+
+	/* B6: verify V5 metadata-block CRCs.  A stale CRC after a crash does
+	 * NOT mean the payload is bad, so by default we still process the
+	 * block (best-effort recovery) and just count the mismatch; in strict
+	 * mode (-s) we skip CRC-broken blocks to avoid mis-interpreting them. */
+	if (!recover_crc_ok(buf, bsize, magic, magic8)) {
+		ctx->stats.crc_mismatches++;
+		if (ctx->flags & RECOV_FLAG_STRICT_VERIFY) {
+			if (ctx->flags & RECOV_FLAG_VERBOSE)
+				fprintf(stderr,
+					"  P3: skip bad-CRC block @ag=%u agbno=%u magic=0x%x\n",
+					agno, agbno, magic);
+			return;
+		}
+	}
 
 	switch (magic) {
 	case XFS_BMAP_CRC_MAGIC:

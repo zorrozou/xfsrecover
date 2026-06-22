@@ -300,5 +300,8 @@ int  mkdir_p(const char *path, mode_t mode);
 int  path_segment_safe(const char *name);
 /* B8: write s to fp with JSON string escaping (caller emits the quotes). */
 void json_fwrite(FILE *fp, const char *s);
+/* B7: write the full buffer, retrying partial writes/EINTR.  Returns
+ * bytes written (== len) or -1. */
+ssize_t write_all(int fd, const void *buf, size_t len);
 
 #endif /* __RECOVER_H__ */

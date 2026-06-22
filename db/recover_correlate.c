@@ -206,8 +206,10 @@ recover_output_inode(recovery_context_t *ctx, recovered_inode_t *ri)
 			perror("open local output");
 			return -1;
 		}
-		if (ri->local_data && ri->local_len > 0)
-			write(fd, ri->local_data, ri->local_len);
+		if (ri->local_data && ri->local_len > 0) {
+			if (write_all(fd, ri->local_data, ri->local_len) < 0)
+				perror("write local output");
+		}
 		close(fd);
 	} else if (ri->n_extents > 0) {
 		/* M6: claim regions to dedup against C2/C6 later */
@@ -262,8 +264,10 @@ recover_output_inode(recovery_context_t *ctx, recovered_inode_t *ri)
 		}
 
 		/* Truncate to actual file size (extent blocks may be larger) */
-		if (ri->di_size < (uint64_t)ri->n_extents * bsize)
-			ftruncate(outfd, (off_t)ri->di_size);
+		if (ri->di_size < (uint64_t)ri->n_extents * bsize) {
+			if (ftruncate(outfd, (off_t)ri->di_size) < 0)
+				perror("ftruncate output");
+		}
 
 		close(outfd);
 		free(buf);

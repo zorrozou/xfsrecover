@@ -160,7 +160,8 @@ recover_carve_check(recovery_context_t *ctx, void *buf,
 		}
 
 		/* Write the matching block first */
-		write(outfd, data, bsize);
+		if (write_all(outfd, data, bsize) < 0)
+			perror("write carve block");
 		int blocks_written = 1;
 		uint64_t total_bytes = bsize;
 

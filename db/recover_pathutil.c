@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <errno.h>
@@ -91,4 +92,29 @@ json_fwrite(FILE *fp, const char *s)
 				fputc(*p, fp);
 		}
 	}
+}
+
+/* B7: write the full buffer, retrying on partial writes and EINTR.
+ * Returns the number of bytes written (== len) on success, or -1 on
+ * failure (errno set).  Replaces bare write() calls whose
+ * warn_unused_result return was ignored and which could silently lose a
+ * short write of recovered data. */
+ssize_t
+write_all(int fd, const void *buf, size_t len)
+{
+	const char *p = buf;
+	size_t total = 0;
+
+	while (total < len) {
+		ssize_t n = write(fd, p + total, len - total);
+		if (n < 0) {
+			if (errno == EINTR)
+				continue;
+			return -1;
+		}
+		if (n == 0)
+			return -1;
+		total += (size_t)n;
+	}
+	return (ssize_t)total;
 }

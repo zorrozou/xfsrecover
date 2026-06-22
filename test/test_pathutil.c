@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -133,6 +134,38 @@ json_escape_to_buf(const char *s, char *buf, size_t cap)
 }
 
 static void
+test_write_all(void)
+{
+	char base[] = "/tmp/b1pathutil_XXXXXX";
+	CHECK(mkdtemp(base) != NULL);
+	char p[4096];
+	snprintf(p, sizeof(p), "%s/wa.txt", base);
+
+	/* len == 0 returns 0, no file content. */
+	int fd = open(p, O_CREAT | O_RDWR | O_TRUNC, 0644);
+	CHECK(fd >= 0);
+	CHECK(write_all(fd, "", 0) == 0);
+	close(fd);
+
+	/* write a known buffer, read it back, verify. */
+	fd = open(p, O_CREAT | O_RDWR | O_TRUNC, 0644);
+	CHECK(fd >= 0);
+	const char *msg = "recovered-data-block-1234567890";
+	size_t mlen = strlen(msg);
+	CHECK(write_all(fd, msg, mlen) == (ssize_t)mlen);
+	CHECK(lseek(fd, 0, SEEK_SET) == 0);
+	char rbuf[64] = {0};
+	CHECK(read(fd, rbuf, sizeof(rbuf)) == (ssize_t)mlen);
+	CHECK(strcmp(rbuf, msg) == 0);
+	close(fd);
+
+	/* bad fd -> -1 */
+	CHECK(write_all(-1, msg, mlen) == -1);
+
+	unlink(p);
+}
+
+static void
 test_json_fwrite(void)
 {
 	char buf[256];
@@ -175,6 +208,7 @@ main(void)
 	test_path_segment_safe();
 	test_mkdir_p_basic();
 	test_mkdir_p_injection();
+	test_write_all();
 	test_json_fwrite();
 	if (fails) {
 		printf("pathutil: %d FAILURE(S)\n", fails);

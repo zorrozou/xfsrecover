@@ -16,6 +16,16 @@ test_recover_util = executable('test_recover_util',
 
 test('recover_util', test_recover_util)
 
+# B1: shell-free path helpers (mkdir_p, path_segment_safe).  libc-only —
+# links recover_pathutil.c directly.  Includes the deterministic
+# command-injection proof (metachar directory name, no /tmp/PWNED_B1).
+test_pathutil = executable('test_pathutil',
+  ['test_pathutil.c', '../db/recover_pathutil.c'],
+  include_directories : common_test_inc,
+  install            : false)
+
+test('pathutil', test_pathutil)
+
 # test_btree_addr uses xfs_rmapbt_maxrecs() (a libxfs function) and the
 # XFS_RMAP_PTR_ADDR macro, so it links libxfs.
 test_btree_addr = executable('test_btree_addr',

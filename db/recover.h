@@ -289,4 +289,14 @@ int  recover_replace_inode(recovery_context_t *ctx, recovered_inode_t *ri);
 /* shared buffer helper */
 struct xfs_buf *read_meta_buf(struct xfs_mount *mp, xfs_daddr_t daddr, int nbbs);
 
+/* B1 — shell-free path helpers (recover_correlate.c).
+ * mkdir_p: recursively create dirs along path via mkdir(2) only (never the
+ *   shell), so recovered filenames with shell metacharacters are safe.
+ *   Returns 0 on success or if the dir already exists, -1 on error.
+ * path_segment_safe: non-zero if a recovered dir-entry name may be embedded
+ *   in a synthesized path without escaping the tree root (rejects "", ".",
+ *   "..", and any name containing '/'). */
+int  mkdir_p(const char *path, mode_t mode);
+int  path_segment_safe(const char *name);
+
 #endif /* __RECOVER_H__ */

@@ -300,9 +300,14 @@ recover_output_inode(recovery_context_t *ctx, recovered_inode_t *ri)
 
 /* ─── M4: path-tree synthesis ─── */
 
+/* mkdir_p() and path_segment_safe() live in recover_pathutil.c (libc-only,
+ * unit-tested) — see recover.h. */
+
 /* For each ino in dir_entries[], walk up via parent_ino to root.
  * Returns malloc'd string like "a/b/c/file.txt", or NULL if no path.
- * Caller frees.  Uses simple cycle guard (max 64 levels). */
+ * Caller frees.  Uses simple cycle guard (max 64 levels).  Unsafe
+ * segments (".", "..", embedded '/') are skipped rather than aborting
+ * the walk, so a partially-recovered path is still produced. */
 static char *
 build_path_for_ino(recovery_context_t *ctx, xfs_ino_t target_ino)
 {
@@ -323,7 +328,8 @@ build_path_for_ino(recovery_context_t *ctx, xfs_ino_t target_ino)
 		}
 		if (!name)
 			break;
-		segments[nseg++] = strdup(name);
+		if (path_segment_safe(name))
+			segments[nseg++] = strdup(name);
 		if (parent == 0 || parent == cur)
 			break;
 		cur = parent;
@@ -370,16 +376,14 @@ synthesize_tree(recovery_context_t *ctx)
 		if (!spath)
 			continue;
 
-		/* mkdir -p <tree_dir>/<dirname(spath)> */
+		/* mkdir -p <tree_dir>/<dirname(spath)> — via mkdir(2) only,
+		 * never the shell, so recovered names with metachars are safe. */
 		char tree_path[8192];
 		snprintf(tree_path, sizeof(tree_path), "%s/%s", tree_dir, spath);
 		char *slash = strrchr(tree_path, '/');
 		if (slash) {
 			*slash = '\0';
-			char tmp[8192];
-			snprintf(tmp, sizeof(tmp), "mkdir -p '%s'", tree_path);
-			int rc = system(tmp);
-			(void)rc;
+			mkdir_p(tree_path, 0755);
 			*slash = '/';
 		}
 

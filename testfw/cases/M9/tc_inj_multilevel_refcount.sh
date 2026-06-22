@@ -25,7 +25,7 @@ done
 sync
 sudo umount "$MNT"
 
-LVL=$(sudo xfs_db -r "$DEV" -c "agf 0" -c "p refclevel" 2>/dev/null | awk '{print $NF}')
+LVL=$(sudo xfs_db -r "$DEV" -c "agf 0" -c "p refcntlevel" 2>/dev/null | awk '{print $NF}')
 echo "[inj] AG0 refcountbt level = $LVL (>=2 means multi-level)"
 [ "${LVL:-0}" -ge 2 ] || { echo "WARN: refcountbt not multi-level (level=$LVL); case still runs for coverage"; }
 

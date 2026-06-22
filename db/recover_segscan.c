@@ -164,6 +164,11 @@ recover_seg_scan(recovery_context_t *ctx)
 	buf = malloc(SEG_BUF_SIZE);
 	if (!buf) return -1;
 
+	/* C4: hint the kernel this is a large sequential scan — aggressive
+	 * readahead cuts the per-pread latency on spinning disks and lets the
+	 * kernel drop pages behind us (POSIX_FADV_SEQUENTIAL). */
+	posix_fadvise(ctx->device_fd, 0, 0, POSIX_FADV_SEQUENTIAL);
+
 	if (ctx->flags & RECOV_FLAG_VERBOSE)
 		printf("Pass 8/G4: scanning %llu GB for non-zero segments\n",
 		       (unsigned long long)(total_bytes >> 30));

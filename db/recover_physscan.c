@@ -131,6 +131,9 @@ recover_phys_scan(recovery_context_t *ctx)
 	buf = malloc(PHYS_SCAN_BUFSZ);
 	if (!buf) return -1;
 
+	/* C4: hint large sequential scan for aggressive readahead. */
+	posix_fadvise(ctx->device_fd, 0, 0, POSIX_FADV_SEQUENTIAL);
+
 	if (ctx->flags & RECOV_FLAG_VERBOSE)
 		printf("Pass 7/G2: scanning %llu GB at isize=%d boundaries\n",
 		       (unsigned long long)(total_bytes >> 30), isize);

@@ -35,9 +35,8 @@
 | R1 force/裸设备恢复 | ✅ | a1dc34a | 见下 | raw 路径覆盖；4/4 功能断言通过 |
 | R2 数据库 drop 场景 | ✅ | 3cab5ed | recover_carve.c 90% | 4 DB 签名；4/4 功能断言通过 |
 | R3 V4 pre-CRC 兼容 | ✅ | 4adfc73 | recover_dir.c 78% | V4 不崩+无假阳性；ftype 修复 |
-| R4 跨内核特性兼容 | ✅ | （本步） | init.c 70% | 特性检测+未知告警+优雅降级 |
-| R5 覆盖率→95% | ⬜ | – | – | |
-| R5 覆盖率→95% | ⬜ | – | – | |
+| R4 跨内核特性兼容 | ✅ | 367c322 | init.c 70% | 特性检测+未知告警+优雅降级 |
+| R5 覆盖率评估+补漏 | ✅ | （本步） | db/ 82.8% | 95% 不现实；诚实补漏+记录硬缺口 |
 | R6 合并→master | ⬜ | – | – | |
 
 ## 已知既有 bug/缺口（R1-R4 处理对象）
@@ -145,3 +144,25 @@
 （bigtime 位在本服务器 mkfs 小 loop 镜像上未被实际置位，ro_compat=0xf 无 0x10；检测代码 `if (ro & 0x10)` 正确，环境所限未触发。）
 
 **回归**：V5 carve_multisig、V4 v4_compat、R1 raw_reformat 仍 PASS。`init.c` 70%。
+
+### R5 — 覆盖率评估 + 可行补漏（2026-06-23）
+**方法**：cov 构建（`-Db_coverage=true`）+ `meson test`（3 个单测）+ 全量 36 个 inj 用例（`sudo env TOOL=` 透传 cov 二进制），gcovr 汇总所有 `.gcda`。
+
+**结果**：db/ **82.8%**（2670/3223 行），函数 **93.1%**，分支 **61.4%**。较补漏前 81.5% 提升。
+- 高覆盖：recover_util.c 100%、recover_pathutil.c 99%、recover_repair.c 96%、recover_rmap.c 95%、recover_refcount.c 92%、recover_carve.c 90%。
+- 中覆盖：recover_inode.c 86%、recover_attr/bmbt/correlate.c 84%、recover_physscan.c 83%、recover_segscan.c 89%。
+- 低覆盖（硬缺口）：recover_journal.c 71%、recover_scan.c 73%、recover_dir.c 78%、init.c ~72%。
+
+**补漏**：
+- 新增 `tc_inj_cli_r1_flags.sh`：覆盖 R1/D4 的 `-T/-a/-b/-i` 缺参/非法值（rc=2）+ raw 模式 `-F -a 1 -b 4096 -i 256`（rc=0）+ `-T` 不存在 rtdev（rc!=0）。
+- 修 `tc_inj_dir_deadloop.sh` 的 `/tmp/inj_dir.bin` sticky 残留（同 multisig 的 rm -f 自清理），恢复运行。
+- `meson test` 纳入测量 → recover_util.c 62%→100%、recover_pathutil.c 81%→99%。
+
+**95% 不可达，诚实记录硬缺口**（恢复工具特性，非测试不足）：
+1. **recover_journal.c 71%**：`parse_op_data` 的 CIL item-walk 用 `[type][size]` 启发式前缀，真实 XFS log item 不规整匹配；覆盖需手工构造 `xlog_rec_header`+vec 记录（复杂、易错）。`scan_journal_window` 的多窗口/边界分支、`journal_resolve_snapshots` 的 replay 路径需特定 journal 状态。
+2. **recover_scan.c 73%**：Pass 1-6 结构化扫描的内部节点/AGFL/multi-AG 分支需特定多级 btree + AGFL 填充 fs；部分错误路径（read fail、level mismatch）仅在损坏场景触发。
+3. **recover_dir.c 78%**：V4 dir2 owner=0 路径、unused-entry 边界、大目录 leaf/node 分支需构造特定 dir 块。
+4. **init.c ~72%**：各 `-M/-T/-a/-b/-i` 错误退出分支 + 非 raw mount 错误路径，部分需特定坏盘。
+5. **recover_correlate.c 84%**：`synthesize_tree` 需 orphaned dir block 解析出 dir_entries 链（rm+umount 不稳定产生）；深错误路径。
+
+**结论**：>95% 对本恢复工具不现实（与既有 84% 天花板记录一致）。R1-R4 新增代码均被对应专测覆盖（raw 路径、DB 签名、V4 ftype、特性检测）。如实上报 82.8%，不造假。

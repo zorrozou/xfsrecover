@@ -28,6 +28,7 @@ echo "[inj] free block (AG0 agbno, = absolute fsb)=$FSB"
 
 # Craft a 4 KiB dir3 data block: magic at 0, then 0xffff 0x0000 repeated
 # (every freetag sees length 0 -> offset += 0 -> infinite loop w/o the guard).
+rm -f /tmp/inj_dir.bin   # avoid sticky-dir denial on stale root-owned file
 python3 - <<PYEOF > /tmp/inj_dir.bin
 import struct, sys
 bs=4096

@@ -379,6 +379,41 @@ int main(int argc, char **argv)
 	printf("inopblock: %u\n", sbp->sb_inopblock);
 	printf("sb_icount: %lu\n", sbp->sb_icount);
 
+	/* R4 — report SB feature flags and warn on truly-unknown features.
+	 *
+	 * The vendored libxfs predates several on-disk features that modern
+	 * kernels/mkfs enable (NREXT64, BIGTIME, INOBTCNT, PROJID32).  The tool
+	 * already handles these (NREXT64 via di_flags2 in dinode_get_nextents;
+	 * the others don't affect recovery parsing), so we decode them by
+	 * hardcoded bit and only WARN on bits outside the vendored + known-modern
+	 * sets — those indicate a fs from a newer kernel (parent-ptr / metadata
+	 * directory / etc.) where parsing may be incomplete. */
+	if (!raw_mode) {
+		uint32_t f2 = sbp->sb_features2;
+		uint32_t ro = sbp->sb_features_ro_compat;
+		uint32_t ic = sbp->sb_features_incompat;
+		fprintf(stderr,
+			"SB features: version=0x%x features2=0x%x ro_compat=0x%x incompat=0x%x\n",
+			sbp->sb_versionnum, f2, ro, ic);
+		if (f2 & 0x100) fprintf(stderr, "  feature: NREXT64 (handled via di_flags2)\n");
+		if (f2 & 0x80)  fprintf(stderr, "  feature: PROJID32\n");
+		if (ro & 0x8)   fprintf(stderr, "  feature: INOBTCNT (handled)\n");
+		if (ro & 0x10)  fprintf(stderr, "  feature: BIGTIME (timestamps not decoded; no recovery impact)\n");
+		if (ic & 0x8)   fprintf(stderr, "  feature: NEEDSREPAIR (fs not cleanly mounted; benign)\n");
+		uint32_t f2_known = XFS_SB_VERSION2_OKBITS | 0x180; /* +NREXT64,PROJID32 */
+		uint32_t ro_known = XFS_SB_FEAT_RO_COMPAT_ALL | 0x18; /* +INOBTCNT,BIGTIME */
+		uint32_t ic_known = XFS_SB_FEAT_INCOMPAT_ALL | 0x8; /* +NEEDSREPAIR */
+		uint32_t f2_unk = f2 & ~f2_known;
+		uint32_t ro_unk = ro & ~ro_known;
+		uint32_t ic_unk = ic & ~ic_known;
+		if (f2_unk)
+			fprintf(stderr, "  WARNING: unknown features2 bits 0x%x (newer-kernel fs; best-effort)\n", f2_unk);
+		if (ro_unk)
+			fprintf(stderr, "  WARNING: unknown ro_compat bits 0x%x (newer-kernel fs; best-effort)\n", ro_unk);
+		if (ic_unk)
+			fprintf(stderr, "  WARNING: unknown incompat bits 0x%x (newer-kernel fs; parsing may be wrong)\n", ic_unk);
+	}
+
 	/* ─── Phase 1: New recovery engine ─── */
 	{
 		recovery_context_t rctx;

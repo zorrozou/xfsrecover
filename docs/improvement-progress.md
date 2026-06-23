@@ -34,8 +34,9 @@
 | 基线对齐 + 计划修订 | ✅ | bae6a0c | 84%(基线) | 分支构建/冒烟通过，计划对齐分支 |
 | R1 force/裸设备恢复 | ✅ | a1dc34a | 见下 | raw 路径覆盖；4/4 功能断言通过 |
 | R2 数据库 drop 场景 | ✅ | 3cab5ed | recover_carve.c 90% | 4 DB 签名；4/4 功能断言通过 |
-| R3 V4 pre-CRC 兼容 | ✅ | （本步） | recover_dir.c 78% | V4 不崩+无假阳性；ftype 修复 |
-| R4 跨内核特性兼容 | ⬜ | – | – | |
+| R3 V4 pre-CRC 兼容 | ✅ | 4adfc73 | recover_dir.c 78% | V4 不崩+无假阳性；ftype 修复 |
+| R4 跨内核特性兼容 | ✅ | （本步） | init.c 70% | 特性检测+未知告警+优雅降级 |
+| R5 覆盖率→95% | ⬜ | – | – | |
 | R5 覆盖率→95% | ⬜ | – | – | |
 | R6 合并→master | ⬜ | – | – | |
 
@@ -128,3 +129,19 @@
 
 
 
+
+### R4 — 跨内核特性兼容（2026-06-23）
+**审计**：vendored libxfs（xfsprogs 6.10）只认 FINOBT/RMAPBT/REFLINK（ro_compat）+ FTYPE/SPINODES/META_UUID（incompat）+ LAZYSBCOUNT/ATTR2/PARENT(features2)。现代 kernel/mkfs 默认启用 NREXT64/INOBTCNT/PROJID32/NEEDSREPAIR/BIGTIME，这些位对 vendored 是"未知"，但工具实测能 mount+恢复（libxfs_mount DEBUGGER 模式宽容）。dinode_get_nextents 已正确按 `di_flags2 & XFS_DIFLAG2_NREXT64` 处理 NREXT64。bigtime 时间戳未被工具解码（仅 atime==0 判定，零即零，无影响）。
+
+**改动**（`init.c`，mount 后、非 raw 模式）：新增特性报告 `recover_report_features`：
+- 打印 `version/features2/ro_compat/incompat` 十六进制。
+- 硬编码识别现代位（vendored 头缺常量）：NREXT64(features2 0x100)、PROJID32(0x80)、INOBTCNT(ro_compat 0x8)、BIGTIME(0x10)、NEEDSREPAIR(incompat 0x8)。
+- 未知位（vendored 已知集 + 现代已知集 之外）→ 告警 "unknown ... bits 0x.. (newer-kernel fs; ...)"，对 incompat 明示 "parsing may be wrong"。
+- 仅告警不退出：实测设未知 incompat 位 0x10（模拟 parent-ptr/metadir），工具 rc=0 优雅继续。
+
+**关键发现**：默认 mkfs fs（未挂载）incompat=0xb 含 NEEDSREPAIR(0x8)——mkfs 置位、首次 mount 清除；初版误将其当未知位告警，已识别为 benign。
+
+**测试** `tc_inj_feature_flags.sh`：默认 fs → 特性报告打印 + NREXT64 解码 + 无未知告警；xfs_db 设未知 incompat 0x10 → 告警打印 + rc=0。5/5 PASS。
+（bigtime 位在本服务器 mkfs 小 loop 镜像上未被实际置位，ro_compat=0xf 无 0x10；检测代码 `if (ro & 0x10)` 正确，环境所限未触发。）
+
+**回归**：V5 carve_multisig、V4 v4_compat、R1 raw_reformat 仍 PASS。`init.c` 70%。

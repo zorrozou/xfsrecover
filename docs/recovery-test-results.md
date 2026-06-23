@@ -55,3 +55,25 @@ ext4 mkfs（nodiscard）元数据密集：每 128 MiB 一个 block group（含 i
 - **小文件子块**：≤1 KiB 文件与同块其他文件混在 4K 块，G4 无法分隔 → PARTIAL。
 - **7z 未生成**（gen_corpus 中 7z 命令失败，已跳过；5/6 压缩格式覆盖）。
 - 测试结果如实上报，未做任何粉饰。
+
+## 7. R11 改进：格式感知精确长度 carve（2026-06-23）
+**问题**：C6 carve 对 PNG/JPG/GIF/BMP 等无内置终止符或长度字段的格式，按 max_blocks 写整块 → 输出含尾部垃圾 → sha256 不匹配（PARTIAL）。实测：PNG 1219B 被写成 131072B（32×4K），原始数据是前缀。
+
+**改动**（`recover_carve.c`）：
+- `file_sig_t` 用 `term_fn`（返回块内文件结束字节偏移）取代 `per_block_terminator` 枚举；新增 `exact_bytes`（ftruncate 到精确字节）。
+- 终止符：`pdf_term`(%%EOF)、`zip_term`(EOCD+注释长度)、`png_term`(IEND+4)、`jpg_term`(FFD9)、`gif_term`(0x3B 从尾扫)。
+- BMP：新增签名 "BM" + `bmp_total`(头@2 size) + `bmp_exact`(ftruncate 到精确 size)。
+- carve 循环：首块即查终止符（小文件在块0结束）→ 写 [0,end) 精确长度；续块查终止符 → 写 [0,end) 停；total_blocks 格式写完后 ftruncate 到 exact_bytes。
+
+**效果**（2G 矩阵，39 文件）：
+| 场景 | R11前 FULL | R11后 FULL | any-hit |
+|---|---:|---:|---:|
+| rm-clean | 5% | **17%** | 100% |
+| rm-dirty | 5% | **17%** | 100% |
+| reformat-xfs | 5% | **17%** | 76% |
+| reformat-ext4 | 0% | 0% | 7% |
+| sb-corrupt | 100% | 100% | 100% |
+
+FULL 的 7 个文件 = InnoDB .ibd + SQLite .db + PNG + JPG + GIF + BMP + PDF（均有签名+精确长度检测）。其余 PARTIAL = 代码/配置/文档（纯文本无签名）/视频/压缩（gz/bz2/xz 无可靠长度）——这些需 inode extent map（clean rm 已清）或复杂格式解析，是当前天花板。
+
+**回归**：tc_inj_carve_multisig（PDF/ZIP/SQLite）、tc_inj_carve_db（innodb/lucene/pgheap/pgwal）仍 PASS。

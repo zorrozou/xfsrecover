@@ -38,7 +38,8 @@
 | R4 跨内核特性兼容 | ✅ | 367c322 | init.c 70% | 特性检测+未知告警+优雅降级 |
 | R5 覆盖率评估+补漏 | ✅ | （本步） | db/ 82.8% | 95% 不现实；诚实补漏+记录硬缺口 |
 | R6 合并→master | ✅ | （merge） | db/ 82.8% | refactor/improvement-plan 合入 master |
-| R7 inobt 多层递归修复 | ✅ | （本步） | 见下 | 3+-层 inobt 不再丢 chunk |
+| R7 inobt 多层递归修复 | ✅ | a792b53 | 见下 | 3+-层 inobt 不再丢 chunk |
+| R8 physscan NREXT64 修复 | ✅ | （本步） | 见下 | G2 正确读 NREXT64 inode extent 数 |
 
 ## 已知既有 bug/缺口（R1-R4 处理对象）
 
@@ -194,3 +195,12 @@
 - 真 3 层 inobt 需单 AG >8M inode（测试机不现实），故用注入证明；递归模式与已测的 walk_bno_tree 一致。
 
 **关键数据**：V4 xfs_btree_block 短头=16B，inobt internal maxrecs=(4096-16)/8=510，ptr[1] 偏移=16+510*4=2056；XFS_IBT_MAGIC=0x494e4254。
+
+### R8 — G2 physscan NREXT64 extent 计数修复（2026-06-23，第二轮审计）
+**问题**：`recover_physscan.c:192` 直接 `be32_to_cpu(dip->di_nextents)` 读 extent 数，未用 A1 引入的 `dinode_get_nextents()`。NREXT64 inode 的 extent 数存在 8 字节 `di_big_nextents` 联合（与 `di_nextents` 同偏移 76），`be32` 只读高 4 字节 → 小文件高 4 字节为 0 → G2 判 nextents=0 → 跳过 extent 遍历 → journal 区残留的 NREXT64 stale inode 漏恢复。A1 已在 C1/分类路径修过同类 bug，G2 漏网。
+
+**改动**：`recover_physscan.c` include `recover_util.h`，`ri->nextents = (int)dinode_get_nextents(dip)`（NREXT64 走 8 字节 `di_big_nextents`，否则 4 字节 `di_nextents`）。
+
+**测试** `tc_inj_physscan_nrext64.sh`：拷贝真实 1-extent V3 inode，patch `di_ino@152` 为伪 ino、`di_flags2@120 |= NREXT64(1<<4)`、写 `di_big_nextents@76`(8B BE)=1（高 4 字节=0，旧 `be32` 读 0），注入空闲块。G2 应恢复 `files/<伪ino>_low.recovered`。PASS（旧代码 nextents=0 跳过 → 不恢复）。
+- 偏移实测（`offsetof` 探针）：di_nextents@76、di_flags2@120、di_ino@152、di_uuid@160、sizeof(xfs_dinode)=176。
+- 回归：tc_inj_physscan_pass7、tc_inj_physscan_stale 仍 PASS。

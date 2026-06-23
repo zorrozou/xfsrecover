@@ -35,6 +35,7 @@
  */
 #include "libxfs.h"
 #include "recover.h"
+#include "recover_util.h"
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -189,7 +190,11 @@ recover_phys_scan(recovery_context_t *ctx)
 			ri->di_size   = be64_to_cpu(dip->di_size);
 			ri->del_tier  = DEL_LOW;
 			ri->fmt       = dip->di_format;
-			ri->nextents  = (int)be32_to_cpu(dip->di_nextents);
+			/* R8: use dinode_get_nextents — NREXT64 inodes store the
+			 * count in the 8-byte di_big_nextents union, not the
+			 * 4-byte di_nextents.  A bare be32_to_cpu(dip->di_nextents)
+			 * read only the low 4 bytes -> wrong count on NREXT64. */
+			ri->nextents  = (int)dinode_get_nextents(dip);
 			ri->from_journal = 0;
 
 			if (dip->di_version == 3)

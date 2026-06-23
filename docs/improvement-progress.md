@@ -39,7 +39,8 @@
 | R5 覆盖率评估+补漏 | ✅ | （本步） | db/ 82.8% | 95% 不现实；诚实补漏+记录硬缺口 |
 | R6 合并→master | ✅ | （merge） | db/ 82.8% | refactor/improvement-plan 合入 master |
 | R7 inobt 多层递归修复 | ✅ | a792b53 | 见下 | 3+-层 inobt 不再丢 chunk |
-| R8 physscan NREXT64 修复 | ✅ | （本步） | 见下 | G2 正确读 NREXT64 inode extent 数 |
+| R8 physscan NREXT64 修复 | ✅ | 77b26f0 | 见下 | G2 正确读 NREXT64 inode extent 数 |
+| R9 physscan V2 ino 归属 | ✅ | （本步） | 见下 | G2 对 V4 fs 的 V2 inode 用位置推导 ino |
 
 ## 已知既有 bug/缺口（R1-R4 处理对象）
 
@@ -204,3 +205,10 @@
 **测试** `tc_inj_physscan_nrext64.sh`：拷贝真实 1-extent V3 inode，patch `di_ino@152` 为伪 ino、`di_flags2@120 |= NREXT64(1<<4)`、写 `di_big_nextents@76`(8B BE)=1（高 4 字节=0，旧 `be32` 读 0），注入空闲块。G2 应恢复 `files/<伪ino>_low.recovered`。PASS（旧代码 nextents=0 跳过 → 不恢复）。
 - 偏移实测（`offsetof` 探针）：di_nextents@76、di_flags2@120、di_ino@152、di_uuid@160、sizeof(xfs_dinode)=176。
 - 回归：tc_inj_physscan_pass7、tc_inj_physscan_stale 仍 PASS。
+
+### R9 — G2 physscan V2 (V4 fs) inode ino 归属修复（2026-06-23，第二轮审计）
+**问题**：`recover_physscan.c` 无条件 `be64_to_cpu(dip->di_ino)` 取 ino，但 V2 inode（V4 fs）没有 `di_ino` 字段（偏移 152 是 data fork）→ 读到垃圾 ino。后果：G2 在 V4 fs 上恢复 V2 stale inode 时 ino 错乱（文件名/manifest 里是垃圾 ino，去重也失效——若垃圾 ino 恰好命中已恢复 inode 则误跳过=漏恢复，或为 0 则直接跳过）。V3/V5 不受影响（di_ino 字段存在）。
+
+**改动**：V3 用 `di_ino`；V2 改用物理字节位置推导 ino：`byteoff = off + pos`（G2 扫描缓冲偏移+槽内偏移）→ `agno = byteoff / (agblocks*bsize)`、`agbno`、`slot` → `XFS_AGINO_TO_INO`。对 chunk 对齐的真 inode 位置推导值=真 ino（去重正确）；对 journal 残留副本（非对齐）是确定性合成 ino（不再随机垃圾，碰撞概率低）。
+
+**测试** `tc_inj_physscan_v2.sh`：V4 fs，拷贝真实 V2 EXTENTS inode 注入空闲块 agbno=25，跑 G2，断言恢复为 `files/<25*inodes_per_block>_low.recovered`（AG0 位置推导 ino=400）。PASS（旧代码读偏移152垃圾）。回归 physscan_pass7/stale/nrext64/v4_compat 仍 PASS。

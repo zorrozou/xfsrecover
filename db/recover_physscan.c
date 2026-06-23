@@ -169,9 +169,28 @@ recover_phys_scan(recovery_context_t *ctx)
 			if (!phys_dinode_plausible(ctx, dip, 0))
 				continue;
 
-			xfs_ino_t ino = be64_to_cpu(dip->di_ino);
-			if (ino == 0)
-				continue;
+			xfs_ino_t ino;
+			if (dip->di_version >= 3) {
+				ino = be64_to_cpu(dip->di_ino);
+				if (ino == 0)
+					continue;
+			} else {
+				/* R9: V2 inodes (V4 fs) have NO di_ino field —
+				 * offset 152 is data fork, so be64(dip->di_ino)
+				 * reads garbage.  Derive the ino from the physical
+				 * byte position: correct for chunk-aligned inodes
+				 * (lets phys_already_recovered dedup vs Pass 2),
+				 * synthetic-but-deterministic for stale journal
+				 * copies (which aren't chunk-aligned). */
+				uint64_t byteoff = (uint64_t)off + (uint64_t)pos;
+				uint64_t ag_bytes = (uint64_t)mp->m_sb.sb_agblocks * bsize;
+				xfs_agnumber_t agno = (xfs_agnumber_t)(byteoff / ag_bytes);
+				uint64_t agbyte = byteoff % ag_bytes;
+				xfs_agblock_t agbno = (xfs_agblock_t)(agbyte / bsize);
+				int slot = (int)((agbyte % bsize) / isize);
+				ino = XFS_AGINO_TO_INO(mp, agno,
+					(xfs_agino_t)agbno * (bsize / isize) + slot);
+			}
 
 			if (phys_already_recovered(ctx, ino)) {
 				dedup++;

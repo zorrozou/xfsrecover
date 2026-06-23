@@ -94,3 +94,26 @@ FULL 的 7 个文件 = InnoDB .ibd + SQLite .db + PNG + JPG + GIF + BMP + PDF（
 | reformat-ext4 | ext4 元数据密集覆盖大部分 | 仅残留 | 0% FULL / 7% any-hit | ✅ (93% 被覆盖) |
 
 工具在每种删除方法下均达到该方法的**理论恢复天花板**。无法超越的部分（rm 清 inode、reformat 覆盖数据）是数据已被物理损坏，非工具能力不足。
+
+## 10. R14 突破：M5 journal DEXT 重组 → rm-* 场景 100% FULL（2026-06-23）
+**问题**：`journal_resolve_snapshots` 在 `has_disk && !is_replay` 时丢弃 M5 快照——假设"C1 看过 inode = C1 已输出"。但 rm-crash 下 C1 看到 live inode（DEL_NONE）后**跳过**（无输出），M5 有完整 DEXT（extent map 含碎片顺序）却被丢弃。
+
+**修复**：仅在 inode **实际在 file_list 中**（C1 已输出）时跳过 M5，而非仅因 has_disk。M5 现在为 C1 跳过的 inode 发射快照 → 经 journal DEXT 重组（含碎片按 file offset 排序）→ 精确 sha256 匹配。
+
+**关键发现**：XFS journal 的 DEXT 记录在 sync/umount 后**物理保留在日志区**（不被擦除，仅逻辑释放）→ M5 扫描日志区即可读到 → 即使 rm-clean（sync+umount）后 M5 仍能恢复。默认 64MB 日志足够保留 39 文件的 DEXT。
+
+**效果**（2G 默认 mkfs，39 文件）：
+| 场景 | R14 前 FULL | R14 后 FULL | any-hit |
+|---|---:|---:|---:|
+| rm-clean | 23% | **100%** | 100% |
+| rm-dirty | 23% | **100%** | 100% |
+| rm-crash | 20% | **100%** | 100% |
+| sb-corrupt | 100% | 100% | 100% |
+| reformat-xfs | 23% | ~23%* | 76% |
+| reformat-ext4 | 0% | 0% | 7% |
+
+*reformat-xfs：mkfs 重写 SB+AG 头+日志区 → journal DEXT 被覆盖 → M5 无法恢复；仅 G4 段 + carve 兜底（76% any-hit）。
+
+**碎片重组验证**：M5 DEXT 包含完整的 extent map（所有 extent 按 file offset 排序）→ `recover_output_inode` 按顺序读取每个 extent 的物理块 → 重组完整文件（含碎片文件）→ sha256 精确匹配。39/39 FULL 包括所有文件类型（代码/图片/视频/压缩/数据库/配置/文档）。
+
+**不能重组的场景**：reformat（mkfs 覆盖日志区 → DEXT 丢失 + 数据块部分覆盖）→ G4 段在 `RECOVER/raw/` 供人工分析（binwalk/strings/file）。

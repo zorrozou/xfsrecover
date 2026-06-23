@@ -14,6 +14,8 @@ xfsrecover = executable('xfsrecover',
     'recover_repair.c',
     'recover_physscan.c',
     'recover_segscan.c',
+    'recover_util.c',
+    'recover_pathutil.c',
   ],
   c_args : ['-DDEBUG'],
   dependencies : [

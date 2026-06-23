@@ -83,6 +83,10 @@ emit_segment(recovery_context_t *ctx, uint64_t fsb_start,
 	if (nblocks < SEG_MIN_BLOCKS)
 		return 0;
 
+	/* B5: respect the output quota — stop emitting raw segments. */
+	if (recover_quota_exceeded(ctx))
+		return 0;
+
 	char outpath[4096];
 	snprintf(outpath, sizeof(outpath),
 		"%s/raw/seg_AG%u_off%u_len%llu.bin",
@@ -129,6 +133,7 @@ emit_segment(recovery_context_t *ctx, uint64_t fsb_start,
 		nblocks * (uint64_t)bsize);
 
 	ctx->stats.chan[CHAN_C6]++;
+	ctx->stats.bytes_recovered += nblocks * (uint64_t)bsize;  /* B5: quota */
 	(*seg_count)++;
 	return 0;
 }
@@ -159,6 +164,11 @@ recover_seg_scan(recovery_context_t *ctx)
 	buf = malloc(SEG_BUF_SIZE);
 	if (!buf) return -1;
 
+	/* C4: hint the kernel this is a large sequential scan — aggressive
+	 * readahead cuts the per-pread latency on spinning disks and lets the
+	 * kernel drop pages behind us (POSIX_FADV_SEQUENTIAL). */
+	posix_fadvise(ctx->device_fd, 0, 0, POSIX_FADV_SEQUENTIAL);
+
 	if (ctx->flags & RECOV_FLAG_VERBOSE)
 		printf("Pass 8/G4: scanning %llu GB for non-zero segments\n",
 		       (unsigned long long)(total_bytes >> 30));
@@ -188,6 +198,12 @@ recover_seg_scan(recovery_context_t *ctx)
 			continue;
 		}
 		uint64_t got_blocks = got / bsize;
+		/* Short read (0 < got < bsize, e.g. a truncated/corrupt image
+		 * whose device is smaller than sb_dblocks*bsize) yields
+		 * got_blocks = 0; advancing fsb by 0 would loop forever on the
+		 * same partial block.  Skip the unreadable chunk instead. */
+		if (got_blocks == 0)
+			got_blocks = want_blocks;
 
 		for (uint64_t i = 0; i < got_blocks; i++) {
 			void *blk = (char *)buf + i * bsize;

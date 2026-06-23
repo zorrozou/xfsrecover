@@ -73,6 +73,7 @@ recover_dir_process(recovery_context_t *ctx, void *buf,
 	struct xfs_mount *mp = ctx->mp;
 	uint32_t magic = be32_to_cpu(*(uint32_t *)buf);
 	int v5, hdr_size, offset, end;
+	int has_ftype;
 	int count = 0;
 	xfs_ino_t parent_ino = 0;
 
@@ -94,6 +95,12 @@ recover_dir_process(recovery_context_t *ctx, void *buf,
 		return 0;
 	}
 
+	/* R3: the per-entry filetype byte is gated on the sb FTYPE feature,
+	 * NOT on CRC/V5.  A V4 fs formatted with ftype=1 (mkfs default) has
+	 * dir2 magic BUT filetype-bearing entries — sizing entries by v5
+	 * mis-parses the directory. */
+	has_ftype = xfs_sb_version_hasftype(&mp->m_sb);
+
 	end = mp->m_sb.sb_blocksize;
 	offset = hdr_size;
 
@@ -104,8 +111,16 @@ recover_dir_process(recovery_context_t *ctx, void *buf,
 
 		/* Check for free/unused entry */
 		if (be16_to_cpu(*(uint16_t *)((char *)buf + offset)) == 0xffff) {
+			uint16_t flen;
 			freeent = (xfs_dir2_data_unused_t *)((char *)buf + offset);
-			offset += be16_to_cpu(freeent->length);
+			flen = be16_to_cpu(freeent->length);
+			/* Guard: a zero or undersized length never advances
+			 * offset -> infinite loop; an overflowing length runs
+			 * past the block.  xfs_dir2_data_unused_t is 6 bytes
+			 * (freetag + length + tag).  Stop on corruption. */
+			if (flen < 6 || offset + flen > end)
+				break;
+			offset += flen;
 			continue;
 		}
 
@@ -115,7 +130,7 @@ recover_dir_process(recovery_context_t *ctx, void *buf,
 		if (entry->namelen == 0 || entry->namelen > 255)
 			break;
 
-		entsize = v5
+		entsize = has_ftype
 			? dir3_data_entsize(entry->namelen)
 			: dir2_data_entsize(entry->namelen);
 

@@ -61,6 +61,7 @@ typedef struct {
 	int             del_tier;    /* deletion confidence */
 	int             fmt;         /* XFS_DINODE_FMT_EXTENTS/BTREE/LOCAL */
 	int             nextents;    /* number of extents */
+	int             is_rt;       /* D4: realtime inode (XFS_DIFLAG_REALTIME) */
 	recovered_extent_t *extents; /* dynamically allocated */
 	int             n_extents;
 	char            *local_data; /* for LOCAL format, raw inline data */
@@ -100,15 +101,27 @@ typedef struct {
 	uint64_t        extents_recovered;
 	uint64_t        blocks_recovered;
 	uint64_t        bytes_recovered;
+	uint64_t        crc_mismatches;  /* B6: V5 blocks failing CRC verify */
 	/* per-channel counters */
 	uint64_t        chan[CHAN_MAX];
 } recovery_stats_t;
+
+/* C2: ino→lsn open-addressing hash map (replaces the O(n) disk_lsn scan).
+ * Defined here so recovery_context_t can embed it.  ino == 0 is the empty
+ * sentinel. */
+struct ino_lsn_entry { uint64_t ino; uint64_t lsn; };
+struct ino_lsn_map {
+	struct ino_lsn_entry *buckets;
+	size_t cap;    /* power of 2 */
+	size_t count;
+};
 
 /* ─── Recovery context (the "master struct") ─── */
 typedef struct {
 	struct xfs_mount *mp;
 	char            *device_path;
 	int             device_fd;
+	int             rtdev_fd;     /* D4: realtime device (-T), -1 if none */
 	char            *output_dir;
 	int             flags;
 #define RECOV_FLAG_HAS_RMAPBT    (1 << 0)
@@ -123,6 +136,9 @@ typedef struct {
 #define RECOV_FLAG_NO_REPLAY     (1 << 9)  /* M11: skip journal-replay (use stale on-disk fields) */
 #define RECOV_FLAG_NO_PHYSSCAN   (1 << 10) /* G2: skip full-device dinode magic scan */
 #define RECOV_FLAG_NO_SEGSCAN    (1 << 11) /* G4: skip continuous-segment aggregation scan */
+#define RECOV_FLAG_RAW_SCAN      (1 << 12) /* R1: raw/force mode — SB invalid or foreign FS;
+					    * skip structured Pass 1-6, run only G2+G4
+					    * over the whole device with fabricated geometry. */
 
 	/* collected during Pass 1 */
 	struct {
@@ -156,10 +172,12 @@ typedef struct {
 
 	/* M6 — claimed (startblock, len) interval set, used to dedup
 	 * across C1/C2/C6 so the same physical region isn't recovered
-	 * multiple times. */
+	 * multiple times.  owner is the claiming inode (0 = unknown, for
+	 * C2/C6) so that B4 can release a superseded C1 inode's claims. */
 	struct claimed_extent {
 		xfs_fsblock_t start;
 		xfs_filblks_t len;
+		xfs_ino_t      owner;
 	} *claimed;
 	int             claimed_count;
 	int             claimed_cap;
@@ -172,6 +190,11 @@ typedef struct {
 	time_t          last_progress;  /* last time we emitted a progress line */
 	char            cp_path[4096];
 
+	/* B5 — output quota.  max_output_bytes == 0 means unlimited.  When
+	 * nonzero, channels stop writing recovered data once stats.bytes_recovered
+	 * reaches this ceiling, so a runaway recovery cannot fill the disk. */
+	uint64_t        max_output_bytes;
+
 	/* M11 — disk-LSN map for journal-aware replay.
 	 *
 	 * Pass 2 records (ino, di_lsn) for every alive/recovered inode
@@ -181,12 +204,20 @@ typedef struct {
 	 * (since the on-disk inode buffer is stale relative to the journal
 	 * commit).  An inode whose ino is not in the table is treated as
 	 * "no on-disk version" → journal version always wins. */
-	struct disk_lsn_entry {
-		xfs_ino_t   ino;
-		uint64_t    di_lsn;
-	} *disk_lsn;
-	int             disk_lsn_count;
-	int             disk_lsn_cap;
+	/* C2: hash map (ino→di_lsn) replacing the O(n) linear array+scan. */
+	struct ino_lsn_map disk_lsn;
+
+	/* D7 — finer-grained resume: next AG to process within Pass 3 (the
+	 * slow per-AG free-space scan).  Persisted in .checkpoint so a crash
+	 * mid-Pass-3 resumes at the last completed AG instead of AG 0. */
+	uint32_t cp_pass3_ag;
+
+	/* D5 — set of inode owners that have data-fork rmap records, for the
+	 * post-recovery consistency cross-check (orphaned extents: rmap maps
+	 * an inode's data but the inode itself was not recovered). */
+	xfs_ino_t *rmap_owners;
+	int      rmap_owner_count;
+	int      rmap_owner_cap;
 } recovery_context_t;
 
 /* ─── API ─── */
@@ -260,13 +291,23 @@ int manifest_add_file(recovery_context_t *ctx, int type,
 const char *dir_lookup_name(recovery_context_t *ctx, xfs_ino_t ino);
 
 /* M6 — claim a physical region; returns 1 if newly claimed,
- * 0 if any overlap with previously claimed regions (caller should skip). */
+ * 0 if any overlap with previously claimed regions (caller should skip).
+ * owner is the claiming inode (0 = unknown, e.g. C2/C6). */
 int recover_claim_extent(recovery_context_t *ctx,
-		xfs_fsblock_t start, xfs_filblks_t len);
+		xfs_fsblock_t start, xfs_filblks_t len, xfs_ino_t owner);
+
+/* B4 — release all claims owned by ino (used when a journal replay
+ * supersedes a C1 inode whose old extent map should no longer block
+ * C2/C6 from recovering those regions). */
+void recover_unclaim_ino(recovery_context_t *ctx, xfs_ino_t ino);
 
 /* M8 — progress + checkpoint (recover_correlate.c). */
 void recover_progress(recovery_context_t *ctx, const char *fmt, ...);
 void recover_pass_done(recovery_context_t *ctx, int pass_idx);
+/* D7: persist intra-pass progress (Pass 3 next-AG) without marking the
+ * pass complete, so a crash resumes mid-pass. */
+void recover_checkpoint_progress(recovery_context_t *ctx, int pass_idx,
+				  uint32_t ag);
 int  recover_checkpoint_load(recovery_context_t *ctx);
 void recover_checkpoint_clear(recovery_context_t *ctx);
 
@@ -288,5 +329,41 @@ int  recover_replace_inode(recovery_context_t *ctx, recovered_inode_t *ri);
 
 /* shared buffer helper */
 struct xfs_buf *read_meta_buf(struct xfs_mount *mp, xfs_daddr_t daddr, int nbbs);
+
+/* B1 — shell-free path helpers (recover_correlate.c).
+ * mkdir_p: recursively create dirs along path via mkdir(2) only (never the
+ *   shell), so recovered filenames with shell metacharacters are safe.
+ *   Returns 0 on success or if the dir already exists, -1 on error.
+ * path_segment_safe: non-zero if a recovered dir-entry name may be embedded
+ *   in a synthesized path without escaping the tree root (rejects "", ".",
+ *   "..", and any name containing '/'). */
+int  mkdir_p(const char *path, mode_t mode);
+int  path_segment_safe(const char *name);
+/* B8: write s to fp with JSON string escaping (caller emits the quotes). */
+void json_fwrite(FILE *fp, const char *s);
+/* B7: write the full buffer, retrying partial writes/EINTR.  Returns
+ * bytes written (== len) or -1. */
+ssize_t write_all(int fd, const void *buf, size_t len);
+
+/* C2: ino→lsn hash-map API (struct ino_lsn_map defined above, near the
+ * recovery context that embeds it).  ino == 0 is the empty sentinel. */
+void ino_lsn_map_init(struct ino_lsn_map *m);
+void ino_lsn_map_free(struct ino_lsn_map *m);
+void ino_lsn_map_insert(struct ino_lsn_map *m, uint64_t ino, uint64_t lsn);
+int  ino_lsn_map_lookup(const struct ino_lsn_map *m, uint64_t ino, uint64_t *out);
+
+/* B5: returns 1 once the recovered-output quota (ctx->max_output_bytes)
+ * has been reached; 0 when unlimited or not yet reached.  Channels poll
+ * this before writing recovered data so a runaway recovery stops early. */
+int recover_quota_exceeded(recovery_context_t *ctx);
+
+/* D5: record an inode owner seen in the rmap btree (data-fork extents). */
+void rmap_owner_record(recovery_context_t *ctx, xfs_ino_t ino);
+
+/* B6: verify the CRC of a V5 metadata block (or returns 1 for v2 / unknown
+ * magics that carry no CRC).  magic = 4-byte field at offset 0; magic8 =
+ * 2-byte field at offset 8 (where attr3-leaf magic lives).  Returns 1 if
+ * the CRC is valid (or N/A), 0 if a CRC-bearing block fails verification. */
+int recover_crc_ok(void *buf, int bsize, uint32_t magic, uint16_t magic8);
 
 #endif /* __RECOVER_H__ */

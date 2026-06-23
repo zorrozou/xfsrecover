@@ -69,8 +69,10 @@ recover_symlink_process(recovery_context_t *ctx, void *buf,
 		free(path);
 		return 0;
 	}
-	write(outfd, path, strlen(path));
-	write(outfd, "\n", 1);
+	if (write_all(outfd, path, strlen(path)) < 0)
+		perror("write symlink target");
+	if (write_all(outfd, "\n", 1) < 0)
+		perror("write symlink newline");
 	close(outfd);
 
 	free(path);
@@ -233,8 +235,11 @@ recover_attr_remote_process(recovery_context_t *ctx, void *buf,
 
 	outfd = open(outpath, O_CREAT | O_WRONLY | O_TRUNC, 0644);
 	if (outfd >= 0) {
-		if (bsize - data_offset > 0)
-			write(outfd, (char *)buf + data_offset, bsize - data_offset);
+		if (bsize - data_offset > 0) {
+			if (write_all(outfd, (char *)buf + data_offset,
+				      bsize - data_offset) < 0)
+				perror("write xattr remote");
+		}
 		close(outfd);
 	}
 

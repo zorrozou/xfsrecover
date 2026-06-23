@@ -12,6 +12,7 @@
  */
 #include "libxfs.h"
 #include "recover.h"
+#include "recover_util.h"
 #include "libxlog.h"
 #include "xfs_ialloc_btree.h"
 #include "xfs_alloc_btree.h"
@@ -89,6 +90,26 @@ run_recovery(recovery_context_t *ctx)
 	/* M8: try to resume from a previous checkpoint */
 	recover_checkpoint_load(ctx);
 	done = ctx->passes_done;
+
+	/* R1: raw/force mode — SB was invalid/foreign, so structured passes
+	 * (which need a valid AG/inobt/rmap/journal layout) are skipped.
+	 * Only the physical backstops run: G2 (Pass 7) + G4 (Pass 8). */
+	if (ctx->flags & RECOV_FLAG_RAW_SCAN) {
+		recover_progress(ctx, "RAW mode: skipping Pass 1-6 (no valid XFS SB)");
+		if (!(ctx->flags & RECOV_FLAG_NO_PHYSSCAN) && !(done & (1u << 8))) {
+			recover_progress(ctx, "Pass 7: full-device dinode magic scan (G2, raw)");
+			recover_phys_scan(ctx);
+			recover_pass_done(ctx, 8);
+		}
+		if (!(ctx->flags & RECOV_FLAG_NO_SEGSCAN) && !(done & (1u << 9))) {
+			recover_progress(ctx, "Pass 8: continuous-segment aggregation (G4, raw)");
+			recover_seg_scan(ctx);
+			recover_pass_done(ctx, 9);
+		}
+		recover_progress(ctx, "Finalizing output");
+		recover_output_finish(ctx);
+		return 0;
+	}
 
 	/* Pass 1: AG headers */
 	if (!(done & (1u << 1))) {
@@ -378,7 +399,11 @@ scan_ag_inodes(recovery_context_t *ctx, xfs_agnumber_t agno,
 		return 0;
 
 	daddr = XFS_AGB_TO_DADDR(mp, agno, root);
-	bp = read_meta_buf(mp, daddr, XFS_FSS_TO_BB(mp, 1));
+	/* btree root blocks are 1 fsblock, not 1 sector: XFS_FSS_TO_BB
+	 * reads only 512 B on a 512 B-sector fs, leaving the key/pointer
+	 * arrays past offset 512 unread (OOB -> garbage/zero, crashes on
+	 * multi-level btrees).  Use m_bsize = XFS_FSB_TO_BB(mp,1). */
+	bp = read_meta_buf(mp, daddr, mp->m_bsize);
 	if (!bp) {
 		if (ctx->flags & RECOV_FLAG_VERBOSE)
 			fprintf(stderr, "  AG %u: failed to read inobt root\n", agno);
@@ -405,6 +430,8 @@ scan_ag_inodes(recovery_context_t *ctx, xfs_agnumber_t agno,
 		/* Leaf — process inode chunks */
 		/* Process leaf records (inode chunks) */
 		nrecs = be16_to_cpu(block->bb_numrecs);
+		nrecs = btree_clamp_numrecs(nrecs,
+			xfs_inobt_maxrecs(mp, mp->m_sb.sb_blocksize, 1));
 
 		for (i = 0; i < nrecs; i++) {
 			xfs_agino_t rec_agino;
@@ -519,17 +546,30 @@ scan_ag_inodes(recovery_context_t *ctx, xfs_agnumber_t agno,
 		/* Internal node — read children */
 		xfs_inobt_ptr_t *pp;
 		nrecs = be16_to_cpu(block->bb_numrecs);
+		nrecs = btree_clamp_numrecs(nrecs,
+			xfs_inobt_maxrecs(mp, mp->m_sb.sb_blocksize, 0));
 
-		pp = XFS_INOBT_PTR_ADDR(mp, block, 1, nrecs);
+		/* PTR_ADDR's last arg is the btree geometry MAX record count
+		 * (pointers sit after a full-capacity key array), NOT the
+		 * in-use nrecs — passing nrecs read child pointers from the
+		 * wrong offset on any non-full internal node. */
+		pp = XFS_INOBT_PTR_ADDR(mp, block, 1,
+				xfs_inobt_maxrecs(mp, mp->m_sb.sb_blocksize, 0));
 
 		for (i = 0; i < nrecs; i++) {
 			struct xfs_buf *child_bp;
 			xfs_agblock_t child_blk;
 
 			child_blk = be32_to_cpu(pp[i]);
+			/* B2: skip corrupt child pointers. */
+			if (!btree_agbino_in_ag(mp, child_blk))
+				continue;
 			daddr = XFS_AGB_TO_DADDR(mp, agno, child_blk);
-			child_bp = read_meta_buf(mp, daddr,
-				mp->m_bsize >> BBSHIFT);
+			/* m_bsize is already in 512-byte basic blocks
+			 * (= XFS_FSB_TO_BB(mp,1)); shifting by BBSHIFT again
+			 * yielded 0 and read nothing — multi-level inobt
+			 * children were silently dropped. */
+			child_bp = read_meta_buf(mp, daddr, mp->m_bsize);
 			if (!child_bp)
 				continue;
 
@@ -541,6 +581,8 @@ scan_ag_inodes(recovery_context_t *ctx, xfs_agnumber_t agno,
 				if (be16_to_cpu(child_blk_ptr->bb_level) == 0) {
 					child_nrecs = be16_to_cpu(
 						child_blk_ptr->bb_numrecs);
+					child_nrecs = btree_clamp_numrecs(child_nrecs,
+						xfs_inobt_maxrecs(mp, mp->m_sb.sb_blocksize, 1));
 					for (j = 0; j < child_nrecs; j++) {
 						struct xfs_inobt_rec_incore irec;
 						xfs_agblock_t chunk_agbno;
@@ -713,17 +755,81 @@ recognize_dir3_node(recovery_context_t *ctx, void *buf,
  * Process a single free block — check magic and dispatch.
  * Called for every block in every free extent.
  */
+
+/* B6: map a V5 metadata-block magic to its CRC field offset and verify.
+ * Returns 1 for v2 / unknown magics (no CRC to check) or valid CRCs. */
+int
+recover_crc_ok(void *buf, int bsize, uint32_t magic, uint16_t magic8)
+{
+	unsigned long off;
+
+	switch (magic) {
+	case XFS_BMAP_CRC_MAGIC:
+		off = XFS_BTREE_LBLOCK_CRC_OFF;
+		break;
+	case XFS_ABTB_CRC_MAGIC:
+	case XFS_ABTC_CRC_MAGIC:
+	case XFS_IBT_CRC_MAGIC:
+	case XFS_FIBT_CRC_MAGIC:
+	case XFS_RMAP_CRC_MAGIC:
+	case XFS_REFC_CRC_MAGIC:
+		off = XFS_BTREE_SBLOCK_CRC_OFF;
+		break;
+	case XFS_DIR3_DATA_MAGIC:
+	case XFS_DIR3_BLOCK_MAGIC:
+		off = XFS_DIR3_DATA_CRC_OFF;
+		break;
+	case XFS_DIR3_FREE_MAGIC:
+		off = XFS_DIR3_FREE_CRC_OFF;
+		break;
+	case XFS_DA3_NODE_MAGIC:
+		off = XFS_DA3_NODE_CRC_OFF;
+		break;
+	case XFS_ATTR3_RMT_MAGIC:
+		off = XFS_ATTR3_RMT_CRC_OFF;
+		break;
+	case XFS_SYMLINK_MAGIC:
+		off = XFS_SYMLINK_CRC_OFF;
+		break;
+	default:
+		/* attr3-leaf magic lives at offset 8, not 0 */
+		if (magic8 == XFS_ATTR3_LEAF_MAGIC) {
+			off = XFS_ATTR3_LEAF_CRC_OFF;
+			break;
+		}
+		/* v2 (non-CRC) magic or unrecognized — nothing to verify */
+		return 1;
+	}
+	return xfs_verify_cksum((char *)buf, (size_t)bsize, off) ? 1 : 0;
+}
+
 static void
 process_free_block(recovery_context_t *ctx, void *buf,
 		    xfs_agnumber_t agno, xfs_agblock_t agbno)
 {
 	uint32_t magic;
 	uint16_t magic8;
+	int bsize = ctx->mp->m_sb.sb_blocksize;
 
 	magic = be32_to_cpu(*(uint32_t *)buf);
 
 	/* Xattr leaf blocks have magic at offset 8 (da3_blkinfo) */
 	magic8 = be16_to_cpu(*(uint16_t *)((char *)buf + 8));
+
+	/* B6: verify V5 metadata-block CRCs.  A stale CRC after a crash does
+	 * NOT mean the payload is bad, so by default we still process the
+	 * block (best-effort recovery) and just count the mismatch; in strict
+	 * mode (-s) we skip CRC-broken blocks to avoid mis-interpreting them. */
+	if (!recover_crc_ok(buf, bsize, magic, magic8)) {
+		ctx->stats.crc_mismatches++;
+		if (ctx->flags & RECOV_FLAG_STRICT_VERIFY) {
+			if (ctx->flags & RECOV_FLAG_VERBOSE)
+				fprintf(stderr,
+					"  P3: skip bad-CRC block @ag=%u agbno=%u magic=0x%x\n",
+					agno, agbno, magic);
+			return;
+		}
+	}
 
 	switch (magic) {
 	case XFS_BMAP_CRC_MAGIC:
@@ -782,9 +888,16 @@ walk_bno_tree(recovery_context_t *ctx, xfs_agnumber_t agno,
 
 	if (root == 0 || nlevels == 0)
 		return 0;
+	/* B3b: a corrupt AGF nlevels could drive pathological recursion. */
+	if (nlevels < 0 || nlevels > RECOV_BTREE_MAXLEVEL)
+		return 0;
 
 	daddr = XFS_AGB_TO_DADDR(mp, agno, root);
-	bp = read_meta_buf(mp, daddr, XFS_FSS_TO_BB(mp, 1));
+	/* btree root blocks are 1 fsblock, not 1 sector: XFS_FSS_TO_BB
+	 * reads only 512 B on a 512 B-sector fs, leaving the key/pointer
+	 * arrays past offset 512 unread (OOB -> garbage/zero, crashes on
+	 * multi-level btrees).  Use m_bsize = XFS_FSB_TO_BB(mp,1). */
+	bp = read_meta_buf(mp, daddr, mp->m_bsize);
 	if (!bp)
 		return -1;
 
@@ -793,6 +906,17 @@ walk_bno_tree(recovery_context_t *ctx, xfs_agnumber_t agno,
 	if (be16_to_cpu(block->bb_level) == 0) {
 		/* Leaf — process free extent records */
 		nrecs = be16_to_cpu(block->bb_numrecs);
+		nrecs = btree_clamp_numrecs(nrecs,
+			xfs_allocbt_maxrecs(mp, mp->m_sb.sb_blocksize, 1));
+
+		/* C1: batch-read contiguous free extents.  A free extent
+		 * (start,len) is contiguous on disk, so read up to 4 MiB at
+		 * once (one pread per batch) instead of one pread per block —
+		 * a big syscall reduction on fragmented free space. */
+		int batch_blocks = (4 * 1024 * 1024) / bsize;
+		if (batch_blocks < 1) batch_blocks = 1;
+		char *batch = malloc((size_t)batch_blocks * bsize);
+		if (!batch) batch_blocks = 0;
 
 		for (i = 0; i < nrecs; i++) {
 			xfs_alloc_rec_t *rec;
@@ -803,39 +927,64 @@ walk_bno_tree(recovery_context_t *ctx, xfs_agnumber_t agno,
 			start = be32_to_cpu(rec->ar_startblock);
 			len = be32_to_cpu(rec->ar_blockcount);
 
-			/* Read each free block and dispatch by magic */
-			for (blk = start; blk < start + len; blk++) {
-				xfs_daddr_t blk_daddr;
+			for (blk = start; blk < start + len; ) {
+				uint64_t remaining = (uint64_t)(start + len) - blk;
+				int this_batch = remaining < (uint64_t)batch_blocks
+					? (int)remaining : batch_blocks;
 
-				blk_daddr = XFS_AGB_TO_DADDR(mp, agno, blk);
-				buf = read_inode_chunk(ctx, blk_daddr, bsize);
-				if (!buf) {
-					skip_count++;
-					continue;
+				if (batch_blocks > 0) {
+					xfs_daddr_t bdaddr =
+						XFS_AGB_TO_DADDR(mp, agno, blk);
+					ssize_t got = pread(ctx->device_fd,
+						batch, (size_t)this_batch * bsize,
+						(off_t)bdaddr * BBSIZE);
+					int got_blocks = got > 0 ? got / bsize : 0;
+					int b;
+					for (b = 0; b < got_blocks; b++) {
+						block_count++;
+						process_free_block(ctx,
+							batch + (size_t)b * bsize,
+							agno, blk + b);
+						if ((block_count % 10000) == 0 &&
+						    (ctx->flags & RECOV_FLAG_VERBOSE))
+							printf("  P3: scanned %llu free blocks (AG %u)\n",
+								(unsigned long long)block_count, agno);
+					}
+					/* advance by the intended batch; unread
+					 * tail (short read / I/O error) skipped */
+					skip_count += this_batch - got_blocks;
+					blk += this_batch;
+				} else {
+					/* no batch buffer — fall back to per-block */
+					buf = read_inode_chunk(ctx,
+						XFS_AGB_TO_DADDR(mp, agno, blk),
+						bsize);
+					if (!buf) { skip_count++; blk++; continue; }
+					block_count++;
+					process_free_block(ctx, buf, agno, blk);
+					free(buf);
+					blk++;
 				}
-
-				block_count++;
-				process_free_block(ctx, buf, agno, blk);
-				free(buf);
-
-				/* Progress every 10000 blocks */
-				if ((block_count % 10000) == 0 &&
-				    (ctx->flags & RECOV_FLAG_VERBOSE))
-					printf("  P3: scanned %llu free blocks (AG %u)\n",
-						(unsigned long long)block_count, agno);
 			}
 		}
+		free(batch);
 	} else {
 		/* Internal node — recurse into children */
 		xfs_alloc_ptr_t *pp;
 		nrecs = be16_to_cpu(block->bb_numrecs);
+		nrecs = btree_clamp_numrecs(nrecs,
+			xfs_allocbt_maxrecs(mp, mp->m_sb.sb_blocksize, 0));
 
-		pp = XFS_ALLOC_PTR_ADDR(mp, block, 1, nrecs);
+		pp = XFS_ALLOC_PTR_ADDR(mp, block, 1,
+				xfs_allocbt_maxrecs(mp, mp->m_sb.sb_blocksize, 0));
 
 		for (i = 0; i < nrecs; i++) {
 			xfs_agblock_t child_blk;
 
 			child_blk = be32_to_cpu(pp[i]);
+			/* B2: skip corrupt child pointers. */
+			if (!btree_agbino_in_ag(mp, child_blk))
+				continue;
 			walk_bno_tree(ctx, agno, child_blk, nlevels - 1);
 		}
 	}
@@ -859,21 +1008,35 @@ pass3_free_space(recovery_context_t *ctx)
 	if (ctx->flags & RECOV_FLAG_VERBOSE)
 		printf("Pass 3: scanning free space (C2+ magic dispatch)\n");
 
-	for (agno = 0; agno < agcount; agno++) {
+	/* D7: resume at the last completed AG within Pass 3. */
+	xfs_agnumber_t start_ag = ctx->cp_pass3_ag;
+	if (start_ag > agcount)
+		start_ag = 0;
+	if (start_ag > 0 && !(ctx->flags & RECOV_FLAG_NO_CHECKPOINT))
+		fprintf(stderr, "Pass 3: resuming at AG %u (checkpoint)\n",
+			(unsigned)start_ag);
+
+	for (agno = start_ag; agno < agcount; agno++) {
 		xfs_agblock_t root;
 		int nlevels;
 
 		root = ctx->ag_info[agno].bno_root;
 		nlevels = ctx->ag_info[agno].bno_levels;
 
-		if (root == 0 || nlevels == 0)
+		if (root == 0 || nlevels == 0) {
+			/* still advance the checkpoint past empty AGs */
+			recover_checkpoint_progress(ctx, 3, agno + 1);
 			continue;
+		}
 
 		if (ctx->flags & RECOV_FLAG_VERBOSE)
 			printf("  AG %u BNO: root=%u levels=%d\n",
 				agno, root, nlevels);
 
 		walk_bno_tree(ctx, agno, root, nlevels);
+
+		/* D7: checkpoint progress after each AG so a crash resumes here. */
+		recover_checkpoint_progress(ctx, 3, agno + 1);
 	}
 
 	return 0;

@@ -13,6 +13,7 @@
  */
 #include "libxfs.h"
 #include "recover.h"
+#include "recover_util.h"
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -93,41 +94,6 @@ dinode_verify_fast(struct xfs_mount *mp, struct xfs_dinode *dip,
 	return 1;
 }
 
-/* Get nextents accounting for NREXT64 flag (V5 FS, di_flags2 bit 4).
- *
- * The NREXT64 layout was added to the kernel xfs_dinode struct as a union;
- * older libxfs trees don't have di_big_nextents.  We read raw bytes:
- *   di_nextents       at offset 36 (__be32)        when NREXT64=0
- *   di_big_nextents   at offset 32 (__be64)        when NREXT64=1
- * which is the location of (di_v3_pad/di_flushiter) in the legacy union.
- *
- * di_flags2 lives at offset 200 in V3 inodes; bit 4 == 0x10 == NREXT64.
- */
-#ifndef XFS_DIFLAG2_NREXT64
-#define XFS_DIFLAG2_NREXT64  (1ULL << 4)
-#endif
-
-static inline uint64_t
-dinode_get_nextents(struct xfs_dinode *dip)
-{
-	uint8_t *raw = (uint8_t *)dip;
-	uint64_t flags2 = 0;
-
-	/* V3 inode? di_version == 3 lives at offset 4 */
-	if (dip->di_version == 3) {
-		/* di_flags2 is at offset 200 in V3 dinode */
-		memcpy(&flags2, raw + 200, sizeof(flags2));
-		flags2 = be64_to_cpu(flags2);
-		if (flags2 & XFS_DIFLAG2_NREXT64) {
-			uint64_t big;
-			memcpy(&big, raw + 32, sizeof(big)); /* di_big_nextents @32 */
-			return be64_to_cpu(big);
-		}
-	}
-	return be32_to_cpu(dip->di_nextents);
-}
-
-
 static int
 classify_inode(struct xfs_dinode *dip)
 {
@@ -156,8 +122,10 @@ classify_inode(struct xfs_dinode *dip)
 	if (di_mode == 0 && di_nextents > 0)
 		return DEL_MEDIUM;
 
-	/* Tier 4: atime zero — weak signal */
-	if (dip->di_atime.t_sec == 0 || dip->di_atime.t_nsec == 0)
+	/* Tier 4: atime fully zero — weak signal (noatime fs, never accessed).
+	 * Require BOTH fields zero: t_nsec==0 alone is common on legitimate
+	 * inodes, so the old `||` misclassified live files as DEL_LOW. */
+	if (dip->di_atime.t_sec == 0 && dip->di_atime.t_nsec == 0)
 		return DEL_LOW;
 
 	return DEL_NONE;
@@ -228,13 +196,24 @@ walk_extents_btree(recovery_context_t *ctx,
 
 	root = (struct xfs_bmdr_block *)XFS_DFORK_PTR(dip, XFS_DATA_FORK);
 
+	/* B3: reject a corrupt root level that would drive pathological
+	 * recursion.  Real BMBTs are a few levels deep. */
+	{
+		int root_level = be16_to_cpu(root->bb_level);
+		if (root_level < 0 || root_level > RECOV_BTREE_MAXLEVEL)
+			return 0;
+	}
+
 	/* Read the first btree block */
 	if (be16_to_cpu(root->bb_level) == 0) {
 		/* Root is a leaf — extents are embedded after root header */
 		xfs_bmbt_rec_t *rec;
 		int i, nrecs;
+		int bmdr_maxrecs = xfs_bmdr_maxrecs(
+			XFS_DFORK_SIZE(dip, mp, XFS_DATA_FORK), 1);
 
 		nrecs = be16_to_cpu(root->bb_numrecs);
+		nrecs = btree_clamp_numrecs(nrecs, bmdr_maxrecs);
 		rec = (xfs_bmbt_rec_t *)((char *)root + sizeof(*root));
 
 		ri->extents = calloc(nrecs, sizeof(*ri->extents));
@@ -264,17 +243,29 @@ walk_extents_btree(recovery_context_t *ctx,
 	{
 		xfs_bmbt_ptr_t *pp;
 		int i, nrecs;
+		int bmdr_maxrecs;
 
 		nrecs = be16_to_cpu(root->bb_numrecs);
-		pp = (xfs_bmbt_ptr_t *)((char *)root + sizeof(*root) +
-			nrecs * sizeof(xfs_bmbt_key_t));
+		/* The in-inode bmdr root reserves a full-capacity key array
+		 * (maxrecs keys) BEFORE the pointer array — exactly like an
+		 * on-disk btree block.  The old hand-rolled math used nrecs,
+		 * reading pointers from the middle of the key array on any
+		 * non-full root -> garbage child fsblocks -> crash.  Use the
+		 * canonical XFS_BMDR_PTR_ADDR with the bmdr geometry max. */
+		bmdr_maxrecs = xfs_bmdr_maxrecs(
+			XFS_DFORK_SIZE(dip, mp, XFS_DATA_FORK), 0);
+		nrecs = btree_clamp_numrecs(nrecs, bmdr_maxrecs);
+		pp = XFS_BMDR_PTR_ADDR(root, 1, bmdr_maxrecs);
 
 		for (i = 0; i < nrecs; i++) {
 			fsbno = be64_to_cpu(pp[i]);
+			/* B2: skip corrupt child pointers. */
+			if (!btree_fsbno_valid(mp, fsbno))
+				continue;
 
 			bp = read_meta_buf(mp,
 				XFS_FSB_TO_DADDR(mp, fsbno),
-				mp->m_bsize >> BBSHIFT);
+				mp->m_bsize);
 			if (!bp)
 				continue;
 
@@ -296,12 +287,18 @@ walk_extents_btree_block(recovery_context_t *ctx,
 {
 	struct xfs_mount *mp = ctx->mp;
 
+	/* B3: depth/level guard against corrupt or cyclic btree pointers. */
+	if (level < 0 || level > RECOV_BTREE_MAXLEVEL)
+		return 0;
+
 	if (level == 0) {
 		/* Leaf — collect extent records */
 		xfs_bmbt_rec_t *rec;
 		int i, nrecs;
 
 		nrecs = be16_to_cpu(block->bb_numrecs);
+		nrecs = btree_clamp_numrecs(nrecs,
+			xfs_bmbt_maxrecs(mp, mp->m_sb.sb_blocksize, 1));
 		rec = XFS_BMBT_REC_ADDR(mp, block, 1);
 
 		/* Grow extent array */
@@ -327,8 +324,10 @@ walk_extents_btree_block(recovery_context_t *ctx,
 		int i, nrecs;
 
 		nrecs = be16_to_cpu(block->bb_numrecs);
+		nrecs = btree_clamp_numrecs(nrecs,
+			xfs_bmbt_maxrecs(mp, mp->m_sb.sb_blocksize, 0));
 		pp = XFS_BMBT_PTR_ADDR(mp, block, 1,
-			xfs_bmbt_maxrecs(mp, mp->m_bsize, 0));
+			xfs_bmbt_maxrecs(mp, mp->m_sb.sb_blocksize, 0));
 
 		for (i = 0; i < nrecs; i++) {
 			struct xfs_buf *bp;
@@ -336,9 +335,12 @@ walk_extents_btree_block(recovery_context_t *ctx,
 			xfs_daddr_t daddr;
 
 			fsbno = be64_to_cpu(pp[i]);
+			/* B2: skip corrupt child pointers. */
+			if (!btree_fsbno_valid(mp, fsbno))
+				continue;
 			daddr = XFS_FSB_TO_DADDR(mp, fsbno);
 
-			bp = read_meta_buf(mp, daddr, mp->m_bsize >> BBSHIFT);
+			bp = read_meta_buf(mp, daddr, mp->m_bsize);
 			if (!bp)
 				continue;
 
@@ -412,6 +414,7 @@ recover_inode_process(recovery_context_t *ctx,
 	ri->del_tier = tier;
 	ri->fmt = di_fmt;
 	ri->nextents = (int)dinode_get_nextents(dip);
+	ri->is_rt = (be16_to_cpu(dip->di_flags) & XFS_DIFLAG_REALTIME) ? 1 : 0;
 
 	/* Also stash on the recovered_inode for diagnostics */
 	if (dip->di_version == 3)
@@ -545,7 +548,9 @@ recover_inode_local_semantic(recovery_context_t *ctx, recovered_inode_t *ri,
 		 *   u8 filetype  (V3 / V5 only — ftype=1 in superblock)
 		 *   u8 ino[4 or 8]   (depends on i8count)
 		 */
-		int v3_ftype = xfs_sb_version_hascrc(&ctx->mp->m_sb) ? 1 : 0;
+		/* R3: filetype byte is gated on sb FTYPE, not CRC — a V4+ftype
+		 * fs has filetype-bearing sf-dir entries. */
+		int v3_ftype = xfs_sb_version_hasftype(&ctx->mp->m_sb) ? 1 : 0;
 		int ino_sz = (i8count == 0) ? 4 : 8;
 		p = (uint8_t *)fork_ptr + hdr_size;
 		uint8_t *end = (uint8_t *)fork_ptr + fork_size;

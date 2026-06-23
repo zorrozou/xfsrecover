@@ -10,6 +10,7 @@
  */
 #include "libxfs.h"
 #include "recover.h"
+#include "recover_util.h"
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -40,9 +41,12 @@ walk_rmap_tree(recovery_context_t *ctx, xfs_agnumber_t agno,
 
 	if (root == 0 || nlevels == 0)
 		return 0;
+	/* B3b: a corrupt AGF nlevels could drive pathological recursion. */
+	if (nlevels < 0 || nlevels > RECOV_BTREE_MAXLEVEL)
+		return 0;
 
 	daddr = XFS_AGB_TO_DADDR(mp, agno, root);
-	bp = read_meta_buf(mp, daddr, XFS_FSS_TO_BB(mp, 1));
+	bp = read_meta_buf(mp, daddr, mp->m_bsize);
 	if (!bp)
 		return -1;
 
@@ -51,6 +55,8 @@ walk_rmap_tree(recovery_context_t *ctx, xfs_agnumber_t agno,
 	if (be16_to_cpu(block->bb_level) == 0) {
 		/* Leaf — decode rmap records */
 		nrecs = be16_to_cpu(block->bb_numrecs);
+		nrecs = btree_clamp_numrecs(nrecs,
+			xfs_rmapbt_maxrecs(mp->m_sb.sb_blocksize, 1));
 
 		for (i = 0; i < nrecs; i++) {
 			struct xfs_rmap_rec *rec;
@@ -105,6 +111,13 @@ walk_rmap_tree(recovery_context_t *ctx, xfs_agnumber_t agno,
 
 			count++;
 
+			/* D5: collect data-fork rmap owners (real inode, not
+			 * BMBT metadata, not attr fork) for the consistency
+			 * cross-check at output time. */
+			if (!XFS_RMAP_NON_INODE_OWNER(owner) && owner != 0 &&
+			    !is_bmbt && !is_attr)
+				rmap_owner_record(ctx, (xfs_ino_t)owner);
+
 			/* M3/C5: orphan dispatch — the BMBT bit on rm_offset
 			 * means the physical block IS a BMBT block (not a
 			 * data extent).  Hand it to recover_bmbt_process so
@@ -139,12 +152,18 @@ walk_rmap_tree(recovery_context_t *ctx, xfs_agnumber_t agno,
 		xfs_rmap_ptr_t *pp;
 
 		nrecs = be16_to_cpu(block->bb_numrecs);
-		pp = XFS_RMAP_PTR_ADDR(block, 1, nrecs);
+		nrecs = btree_clamp_numrecs(nrecs,
+			xfs_rmapbt_maxrecs(mp->m_sb.sb_blocksize, 0));
+		pp = XFS_RMAP_PTR_ADDR(block, 1,
+				xfs_rmapbt_maxrecs(mp->m_sb.sb_blocksize, 0));
 
 		for (i = 0; i < nrecs; i++) {
 			xfs_agblock_t child_blk;
 
 			child_blk = be32_to_cpu(pp[i]);
+			/* B2: skip corrupt child pointers. */
+			if (!btree_agbino_in_ag(mp, child_blk))
+				continue;
 			walk_rmap_tree(ctx, agno, child_blk,
 					nlevels - 1, outfd, orphan_dispatch);
 		}

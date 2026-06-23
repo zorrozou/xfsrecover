@@ -76,7 +76,7 @@ dir_lookup_name(recovery_context_t *ctx, xfs_ino_t ino)
 
 int
 recover_claim_extent(recovery_context_t *ctx,
-		     xfs_fsblock_t start, xfs_filblks_t len)
+		     xfs_fsblock_t start, xfs_filblks_t len, xfs_ino_t owner)
 {
 	int i;
 	if (len == 0) return 1;
@@ -97,8 +97,58 @@ recover_claim_extent(recovery_context_t *ctx,
 	}
 	ctx->claimed[ctx->claimed_count].start = start;
 	ctx->claimed[ctx->claimed_count].len   = len;
+	ctx->claimed[ctx->claimed_count].owner = owner;
 	ctx->claimed_count++;
 	return 1;
+}
+
+/* B4: release every claim owned by ino (compacts the array).  Called when
+ * a journal replay supersedes a C1 inode so its old physical regions are
+ * available to C2/C6 again. */
+void
+recover_unclaim_ino(recovery_context_t *ctx, xfs_ino_t ino)
+{
+	int i, j = 0;
+	for (i = 0; i < ctx->claimed_count; i++) {
+		if (ctx->claimed[i].owner == ino)
+			continue;  /* drop */
+		if (j != i)
+			ctx->claimed[j] = ctx->claimed[i];
+		j++;
+	}
+	ctx->claimed_count = j;
+}
+
+/* B5: has the recovered-output quota been reached?  0 = unlimited. */
+int
+recover_quota_exceeded(recovery_context_t *ctx)
+{
+	if (!ctx || ctx->max_output_bytes == 0)
+		return 0;
+	return ctx->stats.bytes_recovered >= ctx->max_output_bytes;
+}
+
+/* D5: record an inode owner seen in the rmap btree (data-fork extents),
+ * for the post-recovery consistency cross-check.  Dedup'd growable set. */
+void
+rmap_owner_record(recovery_context_t *ctx, xfs_ino_t ino)
+{
+	int i;
+	if (!ctx || ino == 0)
+		return;
+	for (i = 0; i < ctx->rmap_owner_count; i++)
+		if (ctx->rmap_owners[i] == ino)
+			return;  /* already recorded */
+	if (ctx->rmap_owner_count >= ctx->rmap_owner_cap) {
+		int nc = ctx->rmap_owner_cap ? ctx->rmap_owner_cap * 2 : 1024;
+		void *p = realloc(ctx->rmap_owners,
+				(size_t)nc * sizeof(*ctx->rmap_owners));
+		if (!p)
+			return;
+		ctx->rmap_owners = p;
+		ctx->rmap_owner_cap = nc;
+	}
+	ctx->rmap_owners[ctx->rmap_owner_count++] = ino;
 }
 
 /* ─── Output initialization ─── */
@@ -191,6 +241,10 @@ recover_output_inode(recovery_context_t *ctx, recovered_inode_t *ri)
 	if (!ri || ri->n_extents == 0)
 		return 0;
 
+	/* B5: stop recovering once the output quota is reached. */
+	if (recover_quota_exceeded(ctx))
+		return 0;
+
 	/* Build output filename */
 	snprintf(outpath, sizeof(outpath), "%s/%lu_%s.recovered",
 		output_files_dir,
@@ -206,14 +260,16 @@ recover_output_inode(recovery_context_t *ctx, recovered_inode_t *ri)
 			perror("open local output");
 			return -1;
 		}
-		if (ri->local_data && ri->local_len > 0)
-			write(fd, ri->local_data, ri->local_len);
+		if (ri->local_data && ri->local_len > 0) {
+			if (write_all(fd, ri->local_data, ri->local_len) < 0)
+				perror("write local output");
+		}
 		close(fd);
 	} else if (ri->n_extents > 0) {
 		/* M6: claim regions to dedup against C2/C6 later */
 		for (int i = 0; i < ri->n_extents; i++) {
 			recover_claim_extent(ctx, ri->extents[i].startblock,
-				ri->extents[i].blockcount);
+				ri->extents[i].blockcount, ri->ino);
 		}
 
 		/* Copy data blocks from device */
@@ -236,15 +292,41 @@ recover_output_inode(recovery_context_t *ctx, recovered_inode_t *ri)
 			if (lseek(outfd, foff, SEEK_SET) < 0)
 				continue;
 
+			/* D4: realtime inode — extents live on the rt device
+			 * (startblock is an rtextent number; each rtextent is
+			 * sb_rextsize fs blocks).  Read the whole extent from
+			 * rtdev_fd and write it at the file offset. */
+			if (ri->is_rt && ctx->rtdev_fd >= 0) {
+				uint32_t rextsize = ctx->mp->m_sb.sb_rextsize;
+				if (rextsize == 0) rextsize = 1;
+				size_t rt_bytes = (size_t)ex->blockcount *
+					(size_t)rextsize * bsize;
+				off_t rt_off = (off_t)ex->startblock *
+					(off_t)rextsize * bsize;
+				char *rtbuf = malloc(rt_bytes);
+				if (rtbuf) {
+					ssize_t nread = pread(ctx->rtdev_fd,
+						rtbuf, rt_bytes, rt_off);
+					if (nread > 0)
+						write_all(outfd, rtbuf, (size_t)nread);
+					free(rtbuf);
+				}
+				ctx->stats.blocks_recovered += ex->blockcount;
+				ctx->stats.bytes_recovered +=
+					(uint64_t)ex->blockcount * bsize;
+				continue;
+			}
+
 			for (uint64_t blk = 0; blk < ex->blockcount; blk++) {
 				uint64_t dev_blk = ex->startblock + blk;
 				ssize_t nread;
 
-				if (lseek(ctx->device_fd,
-					(off_t)dev_blk * bsize, SEEK_SET) < 0)
-					break;
-
-				nread = read(ctx->device_fd, buf, bsize);
+				/* D1: pread (offset-based) instead of lseek+read
+				 * on the shared device fd — avoids mutating the
+				 * fd position (parallel-safe for D6) and the extra
+				 * syscall. */
+				nread = pread(ctx->device_fd, buf, bsize,
+					(off_t)dev_blk * bsize);
 				if (nread != bsize)
 					break;
 
@@ -261,9 +343,14 @@ recover_output_inode(recovery_context_t *ctx, recovered_inode_t *ri)
 			}
 		}
 
-		/* Truncate to actual file size (extent blocks may be larger) */
-		if (ri->di_size < (uint64_t)ri->n_extents * bsize)
-			ftruncate(outfd, (off_t)ri->di_size);
+		/* D1: set the recovered file to the original di_size.  This both
+		 * truncates DOWN when the last extent runs past di_size (extent
+		 * blocks larger than the file) AND extends UP when the extent
+		 * map is sparse and ends before di_size — the tail becomes a
+		 * sparse hole rather than a truncated file.  Always ftruncate
+		 * so the recovered size matches the original exactly. */
+		if (ftruncate(outfd, (off_t)ri->di_size) < 0)
+			perror("ftruncate output");
 
 		close(outfd);
 		free(buf);
@@ -300,9 +387,14 @@ recover_output_inode(recovery_context_t *ctx, recovered_inode_t *ri)
 
 /* ─── M4: path-tree synthesis ─── */
 
+/* mkdir_p() and path_segment_safe() live in recover_pathutil.c (libc-only,
+ * unit-tested) — see recover.h. */
+
 /* For each ino in dir_entries[], walk up via parent_ino to root.
  * Returns malloc'd string like "a/b/c/file.txt", or NULL if no path.
- * Caller frees.  Uses simple cycle guard (max 64 levels). */
+ * Caller frees.  Uses simple cycle guard (max 64 levels).  Unsafe
+ * segments (".", "..", embedded '/') are skipped rather than aborting
+ * the walk, so a partially-recovered path is still produced. */
 static char *
 build_path_for_ino(recovery_context_t *ctx, xfs_ino_t target_ino)
 {
@@ -323,7 +415,8 @@ build_path_for_ino(recovery_context_t *ctx, xfs_ino_t target_ino)
 		}
 		if (!name)
 			break;
-		segments[nseg++] = strdup(name);
+		if (path_segment_safe(name))
+			segments[nseg++] = strdup(name);
 		if (parent == 0 || parent == cur)
 			break;
 		cur = parent;
@@ -370,16 +463,14 @@ synthesize_tree(recovery_context_t *ctx)
 		if (!spath)
 			continue;
 
-		/* mkdir -p <tree_dir>/<dirname(spath)> */
+		/* mkdir -p <tree_dir>/<dirname(spath)> — via mkdir(2) only,
+		 * never the shell, so recovered names with metachars are safe. */
 		char tree_path[8192];
 		snprintf(tree_path, sizeof(tree_path), "%s/%s", tree_dir, spath);
 		char *slash = strrchr(tree_path, '/');
 		if (slash) {
 			*slash = '\0';
-			char tmp[8192];
-			snprintf(tmp, sizeof(tmp), "mkdir -p '%s'", tree_path);
-			int rc = system(tmp);
-			(void)rc;
+			mkdir_p(tree_path, 0755);
 			*slash = '/';
 		}
 
@@ -403,6 +494,76 @@ synthesize_tree(recovery_context_t *ctx)
 
 /* ─── Finalize ─── */
 
+/* D5: cross-check rmap inode owners against the recovered file list, both
+ * directions:
+ *  - orphaned:  rmap maps an inode's data extents but the inode was NOT
+ *    recovered (deleted + freed, or metadata-stale) — its blocks are
+ *    potential carve targets.
+ *  - missing-rmap: an inode was recovered but has NO rmap data-extent
+ *    record (e.g. a stale dinode copy found by the physical scan whose
+ *    ino doesn't match any rmap owner) — its extent map may be stale.
+ * Written to rmap_consistency.txt for forensic follow-up. */
+static void
+rmap_consistency_report(recovery_context_t *ctx)
+{
+	char outpath[4096];
+	FILE *f;
+	int i, orphaned = 0, missing = 0;
+	recovered_file_t *rf;
+
+	if (!ctx || ctx->rmap_owner_count == 0)
+		return;
+
+	snprintf(outpath, sizeof(outpath), "%s/rmap_consistency.txt",
+		ctx->output_dir);
+	f = fopen(outpath, "w");
+	if (!f)
+		return;
+
+	fprintf(f, "# RMAP consistency cross-check\n");
+	fprintf(f, "# device: %s\n", ctx->device_path ? ctx->device_path : "");
+
+	/* orphaned: rmap owner not recovered */
+	fprintf(f, "# orphaned (rmap data extents, inode NOT recovered):\n");
+	for (i = 0; i < ctx->rmap_owner_count; i++) {
+		xfs_ino_t ino = ctx->rmap_owners[i];
+		int found = 0;
+		for (rf = ctx->file_list; rf; rf = rf->next)
+			if (rf->ino == ino) { found = 1; break; }
+		if (!found) {
+			fprintf(f, "  orphaned ino=%llu\n", (unsigned long long)ino);
+			orphaned++;
+		}
+	}
+
+	/* missing-rmap: recovered inode with no rmap data record */
+	fprintf(f, "# missing-rmap (recovered inode, NO rmap data extents):\n");
+	for (rf = ctx->file_list; rf; rf = rf->next) {
+		if (rf->ino == 0)
+			continue;
+		int found = 0;
+		for (i = 0; i < ctx->rmap_owner_count; i++)
+			if (ctx->rmap_owners[i] == rf->ino) { found = 1; break; }
+		if (!found) {
+			fprintf(f, "  missing-rmap ino=%llu (%s)\n",
+				(unsigned long long)rf->ino,
+				rf->path ? rf->path : "");
+			missing++;
+		}
+	}
+
+	fprintf(f, "# total rmap owners: %d, orphaned: %d, missing-rmap: %d\n",
+		ctx->rmap_owner_count, orphaned, missing);
+	fclose(f);
+
+	if (orphaned > 0 || missing > 0) {
+		char relpath[512];
+		snprintf(relpath, sizeof(relpath), "rmap_consistency.txt");
+		manifest_add_file(ctx, RECOV_TYPE_C7, 0,
+			"rmap_consistency", relpath, 0);
+	}
+}
+
 int
 recover_output_finish(recovery_context_t *ctx)
 {
@@ -416,6 +577,12 @@ recover_output_finish(recovery_context_t *ctx)
 	 * field reflects the symbolic location. */
 	synthesize_tree(ctx);
 
+	/* D5: rmap consistency cross-check — flag rmap-mapped inodes whose
+	 * data extents exist in the rmap btree but that were NOT recovered
+	 * (orphaned data: the inode is gone/metadata-stale but its blocks
+	 * are still mapped).  Written to rmap_consistency.txt. */
+	rmap_consistency_report(ctx);
+
 	/* Write all entries from file_list */
 	for (rf = ctx->file_list; rf; rf = rf->next) {
 		if (!first)
@@ -427,10 +594,16 @@ recover_output_finish(recovery_context_t *ctx)
 		if (rf->ino)
 			fprintf(manifest_fp, "\"ino\": %lu, ",
 				(unsigned long)rf->ino);
-		fprintf(manifest_fp, "\"name\": \"%s\", ", rf->name);
+		/* B8: name/path come from recovered directory entries and may
+		 * contain JSON metacharacters — escape them. */
+		fprintf(manifest_fp, "\"name\": \"");
+		json_fwrite(manifest_fp, rf->name);
+		fprintf(manifest_fp, "\", ");
 		fprintf(manifest_fp, "\"size\": %lu, ",
 			(unsigned long)rf->size);
-		fprintf(manifest_fp, "\"file\": \"%s\"}", rf->path);
+		fprintf(manifest_fp, "\"file\": \"");
+		json_fwrite(manifest_fp, rf->path);
+		fprintf(manifest_fp, "\"}");
 	}
 
 	fprintf(manifest_fp, "\n  ],\n");
@@ -451,6 +624,8 @@ recover_output_finish(recovery_context_t *ctx)
 		(unsigned long)ctx->stats.blocks_recovered);
 	fprintf(manifest_fp, "    \"bytes_recovered\": %lu,\n",
 		(unsigned long)ctx->stats.bytes_recovered);
+	fprintf(manifest_fp, "    \"crc_mismatches\": %lu,\n",
+		(unsigned long)ctx->stats.crc_mismatches);
 	fprintf(manifest_fp, "    \"channels\": {\n");
 	fprintf(manifest_fp, "      \"C1_inode\": %lu,\n",
 		(unsigned long)ctx->stats.chan[CHAN_C1]);
@@ -488,6 +663,8 @@ recover_output_finish(recovery_context_t *ctx)
 		(unsigned long)ctx->stats.blocks_recovered);
 	printf("  Bytes recovered:   %lu\n",
 		(unsigned long)ctx->stats.bytes_recovered);
+	printf("  CRC mismatches:    %lu\n",
+		(unsigned long)ctx->stats.crc_mismatches);
 	printf("  ── by channel ──\n");
 	printf("  C1 (inode):    %lu\n",
 		(unsigned long)ctx->stats.chan[CHAN_C1]);
@@ -557,29 +734,30 @@ recover_progress(recovery_context_t *ctx, const char *fmt, ...)
 	fflush(stderr);
 }
 
-void
-recover_pass_done(recovery_context_t *ctx, int pass_idx)
+/* M8/D7 — atomically write the checkpoint (temp + fsync + rename).
+ * Includes passes_done bitmap and, for finer-grained resume (D7), the
+ * next AG to process within Pass 3. */
+static void
+write_checkpoint(recovery_context_t *ctx)
 {
-	if (pass_idx < 0 || pass_idx > 31)
-		return;
-	ctx->passes_done |= (1u << pass_idx);
+	char tmp[4096 + 8];
+	FILE *f;
 
 	if (ctx->flags & RECOV_FLAG_NO_CHECKPOINT)
 		return;
 	if (!ctx->cp_path[0])
 		return;
 
-	/* Atomic write: temp + rename */
-	char tmp[4096 + 8];
 	snprintf(tmp, sizeof(tmp), "%s.tmp", ctx->cp_path);
-	FILE *f = fopen(tmp, "w");
+	f = fopen(tmp, "w");
 	if (!f) return;
 	fprintf(f,
 		"{\"version\":1,\"device\":\"%s\","
-		"\"passes_done\":%u,\"start_time\":%ld,"
-		"\"timestamp\":%ld}\n",
+		"\"passes_done\":%u,\"pass3_ag\":%u,"
+		"\"start_time\":%ld,\"timestamp\":%ld}\n",
 		ctx->device_path ? ctx->device_path : "",
 		ctx->passes_done,
+		(unsigned)ctx->cp_pass3_ag,
 		(long)ctx->start_time,
 		(long)time(NULL));
 	fflush(f);
@@ -587,6 +765,40 @@ recover_pass_done(recovery_context_t *ctx, int pass_idx)
 	fclose(f);
 	if (rename(tmp, ctx->cp_path) != 0)
 		unlink(tmp);
+}
+
+void
+recover_pass_done(recovery_context_t *ctx, int pass_idx)
+{
+	if (pass_idx < 0 || pass_idx > 31)
+		return;
+	ctx->passes_done |= (1u << pass_idx);
+	/* D7: a completed pass clears its intra-pass resume point. */
+	if (pass_idx == 3)
+		ctx->cp_pass3_ag = 0;
+
+	if (ctx->flags & RECOV_FLAG_NO_CHECKPOINT)
+		return;
+	if (!ctx->cp_path[0])
+		return;
+
+	write_checkpoint(ctx);
+}
+
+/* D7: persist finer-grained progress within a pass (currently Pass 3's
+ * per-AG free-space scan).  ag is the next AG to process, so a crash
+ * resumes there.  Keeps passes_done unchanged (the pass isn't complete). */
+void
+recover_checkpoint_progress(recovery_context_t *ctx, int pass_idx,
+			     uint32_t ag)
+{
+	if (ctx->flags & RECOV_FLAG_NO_CHECKPOINT)
+		return;
+	if (!ctx->cp_path[0])
+		return;
+	if (pass_idx == 3)
+		ctx->cp_pass3_ag = ag;
+	write_checkpoint(ctx);
 }
 
 /* Parse .checkpoint and populate ctx->passes_done.  Returns 1 on hit
@@ -632,9 +844,17 @@ recover_checkpoint_load(recovery_context_t *ctx)
 	uint32_t pd = (uint32_t)strtoul(p_pas, NULL, 10);
 	ctx->passes_done = pd;
 
-	if (pd != 0) {
+	/* D7: finer-grained Pass 3 resume point (next AG). */
+	const char *p_ag = strstr(buf, "\"pass3_ag\":");
+	if (p_ag) {
+		p_ag += strlen("\"pass3_ag\":");
+		ctx->cp_pass3_ag = (uint32_t)strtoul(p_ag, NULL, 10);
+	}
+
+	if (pd != 0 || ctx->cp_pass3_ag != 0) {
 		fprintf(stderr,
-			"resuming from .checkpoint (passes_done=0x%x)\n", pd);
+			"resuming from .checkpoint (passes_done=0x%x, pass3_ag=%u)\n",
+			pd, (unsigned)ctx->cp_pass3_ag);
 		return 1;
 	}
 	return 0;
@@ -655,35 +875,14 @@ void
 recover_disk_lsn_record(recovery_context_t *ctx,
 			xfs_ino_t ino, uint64_t di_lsn)
 {
-	if (ino == 0)
-		return;
-	if (ctx->disk_lsn_count >= ctx->disk_lsn_cap) {
-		int newcap = ctx->disk_lsn_cap ? ctx->disk_lsn_cap * 2 : 1024;
-		void *p = realloc(ctx->disk_lsn,
-				newcap * sizeof(*ctx->disk_lsn));
-		if (!p)
-			return;
-		ctx->disk_lsn = p;
-		ctx->disk_lsn_cap = newcap;
-	}
-	ctx->disk_lsn[ctx->disk_lsn_count].ino = ino;
-	ctx->disk_lsn[ctx->disk_lsn_count].di_lsn = di_lsn;
-	ctx->disk_lsn_count++;
+	ino_lsn_map_insert(&ctx->disk_lsn, ino, di_lsn);
 }
 
 int
 recover_disk_lsn_lookup(recovery_context_t *ctx,
 			xfs_ino_t ino, uint64_t *out_lsn)
 {
-	int i;
-	for (i = 0; i < ctx->disk_lsn_count; i++) {
-		if (ctx->disk_lsn[i].ino == ino) {
-			if (out_lsn)
-				*out_lsn = ctx->disk_lsn[i].di_lsn;
-			return 1;
-		}
-	}
-	return 0;
+	return ino_lsn_map_lookup(&ctx->disk_lsn, ino, out_lsn);
 }
 
 /* M11 — drop a previous C1 manifest entry for this ino so the journal
@@ -717,6 +916,12 @@ recover_replace_inode(recovery_context_t *ctx, recovered_inode_t *ri)
 	/* Drop existing stale C1 manifest entry for this ino so we don't
 	 * end up with two entries pointing at the same recovered file. */
 	manifest_drop_c1_for_ino(ctx, ri->ino);
+
+	/* B4: release the old C1 inode's physical-region claims so the new
+	 * (journal-derived) extent map can re-claim its correct regions and
+	 * C2/C6 are free to recover anything the old map held but the new one
+	 * does not. */
+	recover_unclaim_ino(ctx, ri->ino);
 
 	/* Output again — recover_output_inode overwrites the existing
 	 * RECOVER/files/<ino>_<tier>.recovered (O_TRUNC) and re-registers a

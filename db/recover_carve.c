@@ -261,6 +261,8 @@ static const file_sig_t signatures[] = {
 	{ "tiff",  (const uint8_t *)"\x4d\x4d\x00\x2a", 4, 0, 64, NULL, NULL, NULL },
 	{ "riff",  (const uint8_t *)"RIFF", 4, 0, 256,   NULL, NULL, NULL },
 	{ "7z",    (const uint8_t *)"\x37\x7a\xbc\xaf\x27\x1c", 6, 0, 1024, NULL, NULL, NULL },
+	{ "mp4",   (const uint8_t *)"ftyp", 4, 4, 1024, NULL, NULL, NULL }, /* MP4/MOV ftyp box @4 */
+	{ "mkv",   (const uint8_t *)"\x1a\x45\xdf\xa3", 4, 0, 1024, NULL, NULL, NULL }, /* Matroska/WebM EBML */
 	/* R2 — database signatures */
 	{ "lucene",(const uint8_t *)"\x3f\xd7\x6c\x17", 4, 0, 8192, NULL, NULL, NULL }, /* Lucene/ES segment */
 	{ "innodb",(const uint8_t *)"\x00\x00\x00\x00", 4, INNODB_FSP_NOT_USED, 65536,

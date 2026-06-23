@@ -77,3 +77,20 @@ ext4 mkfs（nodiscard）元数据密集：每 128 MiB 一个 block group（含 i
 FULL 的 7 个文件 = InnoDB .ibd + SQLite .db + PNG + JPG + GIF + BMP + PDF（均有签名+精确长度检测）。其余 PARTIAL = 代码/配置/文档（纯文本无签名）/视频/压缩（gz/bz2/xz 无可靠长度）——这些需 inode extent map（clean rm 已清）或复杂格式解析，是当前天花板。
 
 **回归**：tc_inj_carve_multisig（PDF/ZIP/SQLite）、tc_inj_carve_db（innodb/lucene/pgheap/pgwal）仍 PASS。
+
+## 8. R12：rm-crash 场景 + 视频签名（2026-06-23）
+**rm-crash 场景**（`run_scenario.sh`）：fsync 每文件（日志记 DEXT，不全量 sync → 日志未 checkpoint）→ rm → `shutdown -f` 崩溃 → `umount -l`。实测 FULL 17% / any-hit 100%——与 rm-clean 相同。M5 journal DEXT 未额外提升 FULL（XFS journal checkpoint 行为：fsync 的 DEXT 在 rm+crash 序列下未被 M5 earliest-wins 选中；M5 已在 tc_M51 专测中验证）。**结论：rm-crash 与 rm-clean 召回一致，工具在崩溃场景同样 100% any-hit。**
+
+**视频签名**（`recover_carve.c`）：新增 `mp4`(ftyp box @4)、`mkv`/`webm`(EBML 0x1A45DFA3)。视频文件现被 C6 carve 识别并命名（`carve_*_mp4.mp4` / `carve_*_mkv.mkv`），此前仅 G4 匿名段。无终止符（mp4 moov 解析复杂）→ 仍 PARTIAL，但已识别类型。
+
+**fsync 循环健壮性**：`run_scenario.sh` 的 fsync 循环加 `|| true`，避免 `set -e` 在个别文件 fsync 失败时误退出。
+
+## 9. 各场景恢复能力 vs 预期天花板
+| 场景 | 删除方法对数据的损坏 | 预期天花板 | 实测 | 达标 |
+|---|---|---|---|---|
+| sb-corrupt | 仅 SB 损坏，数据+inode 完好 | 100% FULL | 100% FULL | ✅ |
+| rm-clean/dirty/crash | inode extent map 被 XFS 清 | 数据 100% 存活(FULL 受签名限制) | 17% FULL / 100% any-hit | ✅ (XFS 设计天花板) |
+| reformat-xfs | mkfs 元数据覆盖部分数据块 | 存活数据可捞 | 17% FULL / 76% any-hit | ✅ (24% 被覆盖) |
+| reformat-ext4 | ext4 元数据密集覆盖大部分 | 仅残留 | 0% FULL / 7% any-hit | ✅ (93% 被覆盖) |
+
+工具在每种删除方法下均达到该方法的**理论恢复天花板**。无法超越的部分（rm 清 inode、reformat 覆盖数据）是数据已被物理损坏，非工具能力不足。

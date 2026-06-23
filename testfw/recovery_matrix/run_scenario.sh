@@ -22,6 +22,15 @@ rm-dirty)
 	sudo xfs_io -c "shutdown -f" "$MNT" 2>/dev/null || true
 	sudo umount -l "$MNT" 2>/dev/null || sudo umount -f "$MNT"
 	sudo "$TOOL" -q -r -s -o "$OUT/RECOVER" "$DEV" ;;
+rm-crash)
+	# fsync each file (logs DEXT to journal, NO full sync → journal not
+	# checkpointed), then rm + shutdown -f (crash) → journal retains the
+	# allocation DEXT → M5 journal DEXT recovery should get near-100% FULL.
+	for f in "$MNT"/*; do [ -f "$f" ] && sudo xfs_io -r -c fsync "$f" 2>/dev/null || true; done
+	sudo rm -f "$MNT"/*
+	sudo xfs_io -c "shutdown -f" "$MNT" 2>/dev/null || true
+	sudo umount -l "$MNT" 2>/dev/null || sudo umount -f "$MNT"
+	sudo "$TOOL" -q -r -s -o "$OUT/RECOVER" "$DEV" ;;
 reformat-xfs)
 	sudo umount "$MNT"; sudo mkfs.xfs -K -f "$DEV" >/dev/null 2>&1
 	sudo "$TOOL" -q -r -s -o "$OUT/RECOVER" "$DEV" ;;

@@ -91,6 +91,26 @@ run_recovery(recovery_context_t *ctx)
 	recover_checkpoint_load(ctx);
 	done = ctx->passes_done;
 
+	/* R1: raw/force mode — SB was invalid/foreign, so structured passes
+	 * (which need a valid AG/inobt/rmap/journal layout) are skipped.
+	 * Only the physical backstops run: G2 (Pass 7) + G4 (Pass 8). */
+	if (ctx->flags & RECOV_FLAG_RAW_SCAN) {
+		recover_progress(ctx, "RAW mode: skipping Pass 1-6 (no valid XFS SB)");
+		if (!(ctx->flags & RECOV_FLAG_NO_PHYSSCAN) && !(done & (1u << 8))) {
+			recover_progress(ctx, "Pass 7: full-device dinode magic scan (G2, raw)");
+			recover_phys_scan(ctx);
+			recover_pass_done(ctx, 8);
+		}
+		if (!(ctx->flags & RECOV_FLAG_NO_SEGSCAN) && !(done & (1u << 9))) {
+			recover_progress(ctx, "Pass 8: continuous-segment aggregation (G4, raw)");
+			recover_seg_scan(ctx);
+			recover_pass_done(ctx, 9);
+		}
+		recover_progress(ctx, "Finalizing output");
+		recover_output_finish(ctx);
+		return 0;
+	}
+
 	/* Pass 1: AG headers */
 	if (!(done & (1u << 1))) {
 		recover_progress(ctx, "Pass 1: AG headers");

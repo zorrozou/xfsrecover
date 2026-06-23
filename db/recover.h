@@ -136,6 +136,9 @@ typedef struct {
 #define RECOV_FLAG_NO_REPLAY     (1 << 9)  /* M11: skip journal-replay (use stale on-disk fields) */
 #define RECOV_FLAG_NO_PHYSSCAN   (1 << 10) /* G2: skip full-device dinode magic scan */
 #define RECOV_FLAG_NO_SEGSCAN    (1 << 11) /* G4: skip continuous-segment aggregation scan */
+#define RECOV_FLAG_RAW_SCAN      (1 << 12) /* R1: raw/force mode — SB invalid or foreign FS;
+					    * skip structured Pass 1-6, run only G2+G4
+					    * over the whole device with fabricated geometry. */
 
 	/* collected during Pass 1 */
 	struct {

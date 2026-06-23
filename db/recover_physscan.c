@@ -47,9 +47,10 @@
  * and conservative.  The magic+UUID+ino self-id alone reject the vast bulk
  * of garbage. */
 static int
-phys_dinode_plausible(struct xfs_mount *mp, struct xfs_dinode *dip,
+phys_dinode_plausible(recovery_context_t *ctx, struct xfs_dinode *dip,
 		      uint64_t expected_ino_hint)
 {
+	struct xfs_mount *mp = ctx->mp;
 	uint16_t magic;
 	uint8_t  ver;
 	uint16_t mode;
@@ -77,9 +78,16 @@ phys_dinode_plausible(struct xfs_mount *mp, struct xfs_dinode *dip,
 	}
 
 	/* For V3, di_uuid must match the FS UUID; di_ino must match expected
-	 * derived from physical position (passed as hint). */
+	 * derived from physical position (passed as hint).
+	 *
+	 * R1 raw mode: when the on-disk SB was invalid/foreign we have no
+	 * trustworthy FS UUID, so skip the UUID match and rely on
+	 * magic+version+di_ino+mode alone. This is weaker (a few false hits
+	 * possible) but the only way to recover XFS dinode remnants from a
+	 * reformatted device. */
 	if (ver == 3) {
-		if (xfs_sb_version_hascrc(&mp->m_sb)) {
+		if (!(ctx->flags & RECOV_FLAG_RAW_SCAN) &&
+		    xfs_sb_version_hascrc(&mp->m_sb)) {
 			if (memcmp(&dip->di_uuid, &mp->m_sb.sb_meta_uuid,
 				   sizeof(uuid_t)) != 0 &&
 			    memcmp(&dip->di_uuid, &mp->m_sb.sb_uuid,
@@ -157,7 +165,7 @@ recover_phys_scan(recovery_context_t *ctx)
 			if (be16_to_cpu(dip->di_magic) != XFS_DINODE_MAGIC)
 				continue;
 
-			if (!phys_dinode_plausible(mp, dip, 0))
+			if (!phys_dinode_plausible(ctx, dip, 0))
 				continue;
 
 			xfs_ino_t ino = be64_to_cpu(dip->di_ino);

@@ -13,8 +13,95 @@
 #include <signal.h>
 #include "init.h"
 #include "recover.h"
+#include <sys/ioctl.h>
+#include <linux/fs.h>
 
 #define RECOVER_DIR "./RECOVER"
+
+/*
+ * R1 — raw/force mode helpers.
+ *
+ * When the on-disk SB magic is invalid (reformatted as another FS, SB
+ * corrupted/overwritten), there is no trustworthy XFS geometry.  We
+ * fabricate a minimal V4 superblock from the device size (or user -a/-b/-i
+ * overrides) so the physical scans (G2 dinode-magic scan + G4 continuous-
+ * segment aggregation) can run over the whole device.  Structured passes
+ * 1-6 are skipped (they need valid AG/inobt/rmap/journal layout).
+ */
+
+/* Return device size in bytes, or 0 on failure. */
+static uint64_t
+device_size_bytes(int fd)
+{
+	uint64_t sz = 0;
+	if (ioctl(fd, BLKGETSIZE64, &sz) == 0 && sz > 0)
+		return sz;
+	/* fallback for regular files / loop images */
+	off_t end = lseek(fd, 0, SEEK_END);
+	if (end < 0) return 0;
+	lseek(fd, 0, SEEK_SET);
+	return (uint64_t)end;
+}
+
+/* ceil(log2(x)) for x>0. */
+static uint32_t
+ceil_log2(uint64_t x)
+{
+	uint32_t r = 0;
+	uint64_t v = 1;
+	while (v < x) { v <<= 1; r++; }
+	return r;
+}
+
+/* Fabricate a minimal V4 SB into sbp from device size + overrides.
+ * Returns 0 on success, -1 on bad geometry. */
+static int
+build_raw_sb(struct xfs_sb *sbp, uint64_t dev_bytes,
+	     uint32_t agcount, uint32_t blocksize, uint32_t inodesize)
+{
+	uint32_t blocklog, inodelog, sectlog = 9;
+	uint64_t dblocks;
+
+	if (blocksize == 0) blocksize = 4096;
+	if (inodesize == 0) inodesize = 256;
+	if (agcount == 0) agcount = 1;
+	if (blocksize < 512 || (blocksize & (blocksize - 1))) return -1;
+	if (inodesize < 256 || (inodesize & (inodesize - 1))) return -1;
+	if (inodesize > blocksize) return -1;
+
+	blocklog = ceil_log2(blocksize);
+	inodelog = ceil_log2(inodesize);
+	dblocks = dev_bytes / blocksize;
+	if (dblocks == 0) return -1;
+
+	memset(sbp, 0, sizeof(*sbp));
+	sbp->sb_magicnum   = XFS_SB_MAGIC;
+	sbp->sb_blocksize  = blocksize;
+	sbp->sb_dblocks    = dblocks;
+	sbp->sb_agcount    = agcount;
+	sbp->sb_agblocks   = (uint32_t)(dblocks / agcount);
+	/* pad last AG so agblocks*agcount >= dblocks */
+	if ((uint64_t)sbp->sb_agblocks * agcount < dblocks)
+		sbp->sb_agblocks++;
+	sbp->sb_agblklog   = ceil_log2(sbp->sb_agblocks);
+	if (sbp->sb_agblklog > 32) sbp->sb_agblklog = 32;
+	sbp->sb_blocklog   = blocklog;
+	sbp->sb_inodelog   = inodelog;
+	sbp->sb_inopblog   = blocklog - inodelog;
+	sbp->sb_sectlog    = sectlog;
+	sbp->sb_sectsize   = 1 << sectlog;
+	sbp->sb_inodesize  = inodesize;
+	sbp->sb_inopblock  = blocksize / inodesize;
+	/* Minimal V4 filesystem: no CRC, no rmap, no reflink. */
+	sbp->sb_versionnum = XFS_SB_VERSION_4 |
+			     XFS_SB_VERSION_NLINKBIT |
+			     XFS_SB_VERSION_ATTRBIT |
+			     XFS_SB_VERSION_EXTFLGBIT;
+	sbp->sb_features2  = 0;
+	sbp->sb_rootino    = 0;   /* no structured passes in raw mode */
+	return 0;
+}
+
 
 /*
  * Module globals.  Kept to the minimum required by main() and by
@@ -52,6 +139,8 @@ int main(int argc, char **argv)
 		const char *output_dir_arg = NULL;
 		const char *rtdev_arg = NULL;
 		uint64_t max_mib = 0;
+	uint32_t raw_agcount = 0, raw_blocksize = 0, raw_inodesize = 0;
+	int raw_mode = 0;
 
 	/* M8/F6 — argv handling.  Long-form help / version are recognized
 	 * even with no positional device argument. */
@@ -74,6 +163,12 @@ int main(int argc, char **argv)
 			"  -o <dir>     output directory (default: ./RECOVER)\n"
 			"  -M <MiB>     cap recovered output to <MiB> mebibytes (default: unlimited)\n"
 			"  -T <rtdev>   realtime device path (to recover realtime inodes' extents)\n"
+			"  -F           force: attempt recovery even when the SB magic is invalid\n"
+			"               (reformatted / foreign FS / SB corrupted). Runs only the\n"
+			"               physical scans (G2+G4) over the whole device.\n"
+			"  -a <agcount> raw-mode geometry override (with -F)\n"
+			"  -b <blksz>   raw-mode block size override (with -F, default 4096)\n"
+			"  -i <inosz>   raw-mode inode size override (with -F, default 256)\n"
 			"  -N           do not read/write .checkpoint (no resume)\n"
 			"  -h, --help   show this help and exit\n"
 			"  -V, --version show version and exit\n"
@@ -133,6 +228,25 @@ int main(int argc, char **argv)
 			}
 			rtdev_arg = argv[++argi];
 		}
+		else if (!strcmp(a, "-a")) {
+			if (argi + 1 >= argc) { fprintf(stderr, "-a requires an argument (agcount)\n"); exit(2); }
+			raw_agcount = (uint32_t)strtoul(argv[++argi], NULL, 10);
+			if (raw_agcount == 0) { fprintf(stderr, "-a: invalid agcount\n"); exit(2); }
+		}
+		else if (!strcmp(a, "-b")) {
+			if (argi + 1 >= argc) { fprintf(stderr, "-b requires an argument (blocksize)\n"); exit(2); }
+			raw_blocksize = (uint32_t)strtoul(argv[++argi], NULL, 10);
+			if (raw_blocksize < 512 || (raw_blocksize & (raw_blocksize - 1))) {
+				fprintf(stderr, "-b: invalid blocksize (power-of-2 >= 512)\n"); exit(2);
+			}
+		}
+		else if (!strcmp(a, "-i")) {
+			if (argi + 1 >= argc) { fprintf(stderr, "-i requires an argument (inodesize)\n"); exit(2); }
+			raw_inodesize = (uint32_t)strtoul(argv[++argi], NULL, 10);
+			if (raw_inodesize < 256 || (raw_inodesize & (raw_inodesize - 1))) {
+				fprintf(stderr, "-i: invalid inodesize (power-of-2 >= 256)\n"); exit(2);
+			}
+		}
 		else { fprintf(stderr, "unknown option %s — try -h\n", a); exit(2); }
 	}
 
@@ -181,34 +295,63 @@ int main(int argc, char **argv)
                         fprintf(stderr, _("Use -F to force a read attempt.\n"));
                         exit(EXIT_FAILURE);
                 }
+                /* R1: raw/force mode — fabricate minimal geometry so the
+                 * physical scans (G2+G4) can sweep the whole device even
+                 * when the SB is gone (reformatted / foreign FS). */
+                int probe_fd = open(fsdevice, O_RDONLY);
+                uint64_t dev_bytes = probe_fd >= 0 ? device_size_bytes(probe_fd) : 0;
+                if (probe_fd >= 0) close(probe_fd);
+                if (dev_bytes == 0) {
+                        fprintf(stderr, _("%s: cannot determine device size for raw mode\n"),
+                                progname);
+                        exit(1);
+                }
+                if (build_raw_sb(sbp, dev_bytes, raw_agcount, raw_blocksize, raw_inodesize) < 0) {
+                        fprintf(stderr, _("%s: raw-mode geometry invalid (check -a/-b/-i)\n"),
+                                progname);
+                        exit(1);
+                }
+                raw_mode = 1;
+                fprintf(stderr, _("%s: RAW mode — fabricated geometry: %u AGs, %u-byte blocks, %u-byte inodes, %llu blocks\n"),
+                        progname, sbp->sb_agcount, sbp->sb_blocksize,
+                        sbp->sb_inodesize, (unsigned long long)sbp->sb_dblocks);
         }
 
         agcount = sbp->sb_agcount;
-        mp = libxfs_mount(&xmount, sbp, x.ddev, x.logdev, x.rtdev,
-                          LIBXFS_MOUNT_DEBUGGER);
-        if (!mp) {
-                fprintf(stderr,
-                        _("%s: device %s unusable (not an XFS filesystem?)\n"),
-                        progname, fsdevice);
-                exit(1);
-        }
-        mp->m_log = &xlog;
-        blkbb = 1 << mp->m_blkbb_log;
-
-       /* Did we limit a broken agcount in libxfs_mount? */
-        if (sbp->sb_agcount != agcount)
-                exitcode = 1;
-
-        /*
- *          * xfs_check needs corrected incore superblock values
- *                   */
-        if (sbp->sb_rootino != NULLFSINO &&
-            xfs_sb_version_haslazysbcount(&mp->m_sb)) {
-                int error = -libxfs_initialize_perag_data(mp, sbp->sb_agcount);
-                if (error) {
+        if (raw_mode) {
+                /* R1: skip libxfs_mount entirely — it rejects the fabricated
+                 * SB (no valid dir/journal geometry) and G2/G4 don't need it:
+                 * they pread() the raw device and only reference m_sb fields
+                 * plus m_bsize/m_blkbb_log. Populate those by hand. */
+                mp = &xmount;
+                mp->m_bsize = sbp->sb_blocksize >> BBSHIFT;
+                mp->m_blkbb_log = sbp->sb_blocklog - BBSHIFT;
+                mp->m_log = &xlog;
+                blkbb = 1 << mp->m_blkbb_log;
+        } else {
+                mp = libxfs_mount(&xmount, sbp, x.ddev, x.logdev, x.rtdev,
+                                  LIBXFS_MOUNT_DEBUGGER);
+                if (!mp) {
                         fprintf(stderr,
-        _("%s: cannot init perag data (%d). Continuing anyway.\n"),
-                                progname, error);
+                                _("%s: device %s unusable (not an XFS filesystem?)\n"),
+                                progname, fsdevice);
+                        exit(1);
+                }
+                mp->m_log = &xlog;
+                blkbb = 1 << mp->m_blkbb_log;
+
+               /* Did we limit a broken agcount in libxfs_mount? */
+                if (sbp->sb_agcount != agcount)
+                        exitcode = 1;
+
+                if (sbp->sb_rootino != NULLFSINO &&
+                    xfs_sb_version_haslazysbcount(&mp->m_sb)) {
+                        int error = -libxfs_initialize_perag_data(mp, sbp->sb_agcount);
+                        if (error) {
+                                fprintf(stderr,
+                _("%s: cannot init perag data (%d). Continuing anyway.\n"),
+                                        progname, error);
+                        }
                 }
         }
 
@@ -265,6 +408,13 @@ int main(int argc, char **argv)
 
 		if (xfs_sb_version_hasrmapbt(&mp->m_sb))
 			rctx.flags |= RECOV_FLAG_HAS_RMAPBT;
+
+		/* R1: raw/force mode — physical scan only, skip structured passes. */
+		if (raw_mode) {
+			rctx.flags |= RECOV_FLAG_RAW_SCAN;
+			rctx.flags |= RECOV_FLAG_NO_JOURNAL;   /* no valid journal area */
+			rctx.flags |= RECOV_FLAG_NO_REPLAY;
+		}
 
 		retval = run_recovery(&rctx);
 

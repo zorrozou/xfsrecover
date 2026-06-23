@@ -37,6 +37,7 @@ PYEOF
 inject_pdf_zip() {
 	local agbno="$1" kind="$2"
 	local fsb=$(( AGSIZE_BLK * INJECT_AG + agbno ))
+	rm -f /tmp/inj_sig.bin   # avoid sticky-dir denial on stale root-owned file
 	python3 - "$kind" > /tmp/inj_sig.bin <<'PYEOF'
 import sys
 bs=4096; kind=sys.argv[1]

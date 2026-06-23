@@ -32,8 +32,9 @@
 | 步骤 | 状态 | commit | 覆盖率 | 备注 |
 |---|:-:|---|---:|---|
 | 基线对齐 + 计划修订 | ✅ | bae6a0c | 84%(基线) | 分支构建/冒烟通过，计划对齐分支 |
-| R1 force/裸设备恢复 | ✅ | （本步） | 见下 | raw 路径覆盖；4/4 功能断言通过 |
-| R2 数据库 drop 场景 | ⬜ | – | – | |
+| R1 force/裸设备恢复 | ✅ | a1dc34a | 见下 | raw 路径覆盖；4/4 功能断言通过 |
+| R2 数据库 drop 场景 | ✅ | （本步） | recover_carve.c 90% | 4 DB 签名；4/4 功能断言通过 |
+| R3 V4 pre-CRC 兼容 | ⬜ | – | – | |
 | R3 V4 pre-CRC 兼容 | ⬜ | – | – | |
 | R4 跨内核特性兼容 | ⬜ | – | – | |
 | R5 覆盖率→95% | ⬜ | – | – | |
@@ -84,4 +85,28 @@
 - >95% 门禁：恢复工具全量基线 84% 为已记录天花板（journal CIL item-walk / synthesize_tree / bmdr-root-leaf 等硬缺口），R1 新代码已专测覆盖，如实上报。
 
 **清理**：删除服务器 `/mnt/work/xfs_recover/init.h` 残留（早期失败 rsync 留下的 db/init.h 副本，导致 libfrog/linux.c `#include "init.h"` 命中错误头、干净构建失败）。
+
+### R2 — 数据库运行中 drop 场景签名（2026-06-23）
+**问题**：C6 carve 只有通用文件签名（PDF/ZIP/SQLite/图片…），无数据库格式感知。MySQL `DROP TABLE` / ES 删除分片 / PG drop 后，.ibd/Lucene/WAL/heap 数据块进入空闲池，G4 兜底能捞原始段但无格式识别与精确多块组装。
+
+**改动**（`db/recover_carve.c`）：
+- `file_sig_t` 扩展 `validate()` + `total_blocks()` 回调 + `per_block_terminator` 字段（取代之前按 `sig->name` 字符串分支的写法，更通用）。
+- 新增 4 个数据库签名（偏移/魔数均经服务器实测确认）：
+  - **lucene**：CODEC_MAGIC `0x3fd76c17` @0（ES/Lucene 所有段文件 .cfs/.cfe/.si/.liv/.fdt…），cap 8192 块。
+  - **innodb**：MySQL/InnoDB `.ibd` page0。prefilter `FSP_NOT_USED@42==0`，`innodb_validate` 确认 page0（fil_page_offset@0==0）+ `FSP_SIZE@46` 合理；`innodb_total_blocks` = `FSP_SIZE × 16KB / fs_bsize`（精确长度，可 sha256 匹配）。
+  - **pgwal**：PostgreSQL WAL 段。`XLOG_PAGE_MAGIC` 跨大版本变化（PG16=0xD113），但高字节 `0xD1` 稳定 → prefilter byte[1]==0xD1，`pgwal_validate` 查 `xlp_tli@4>0`。
+  - **pgheap**：PG heap/main fork 页。`pd_pagesize_version@18 == 0x2004`（LE `04 20`），`pgheap_validate` 查 `pd_lower@14>=24`、`pd_upper@16>pd_lower`、`<=8192`。
+- 实测依据：服务器装 mariadb-server + postgresql-16，创建真实表后 xxd 确认——InnoDB t.ibd 65536B=4 页 ↔ FSP_SIZE=4；PG heap pd_pagesize_version=0x2004；PG16 `XLOG_PAGE_MAGIC=0xD113`（查 server dev 头文件 `xlog_internal.h`）。
+
+**测试** `testfw/cases/M9/tc_inj_carve_db.sh`：生成真实 MariaDB .ibd + PG heap + PG WAL + crafted Lucene 文件，拷入 loop XFS → rm → clean umount → `xfsrecover -q -s -P -X`（**不带 -r**：否则 C1 经残留 extent map 抢占块、carve 不触发）→ 断言：
+- innodb：carve 出文件 sha256 与原 .ibd 一致（FSP_SIZE 精确长度）✅
+- lucene：carve 段含 marker ✅
+- pgheap：carve 文件 @18 == 0x2004 ✅
+- pgwal：carve 文件 byte[1] == 0xD1 ✅
+- 4/4 PASS。
+
+**回归**：`tc_inj_carve_multisig`（PDF/ZIP/SQLite/PNG/GZ）仍 PASS；`tc_inj_attr_crafted`/`tc_inj_verbose_run` PASS。修了 multisig 的 `/tmp/inj_sig.bin` 残留（sticky 目录下 root 属主文件导致下次 ubuntu 写失败）——加 `rm -f` 自清理。
+
+**覆盖率**（gcovr，cov 二进制经 `sudo env TOOL=` 透传）：`recover_carve.c` **90%**（108/120）；4 个 DB validator + 签名表 + dispatch 路径全覆盖；未覆盖为 sqlite 边界 + write/verbose 错误路径。
+
 

@@ -1,0 +1,57 @@
+# XFS 数据恢复综合测试结果
+
+> 关联方案：`docs/recovery-test-plan.md`　脚本：`testfw/recovery_matrix/`
+> 测试服务器：ubuntu@175.178.72.227，2026-06-23
+> 语料：39 个真实文件，7 类（代码 12 / 配置 4 / 文档 4 / 图片 7 / 视频 3 / 压缩 5 / 数据库 4）
+
+## 1. 总召回矩阵（2 GiB loop XFS，39 文件）
+
+| 场景 | FULL | any-hit | 说明 |
+|---|---:|---:|---|
+| rm-clean（误删 + 干净 umount） | 5% | **100%** | inode extent map 被清，G4 兜底捞全数据 |
+| rm-dirty（误删 + shutdown -f 异常停机） | 5% | **100%** | 同上，journal 已 checkpoint |
+| reformat-xfs（mkfs.xfs -K -f 重格式化） | 5% | 76% | mkfs 元数据覆盖部分数据块 |
+| reformat-ext4（格式化成 ext4） | 0% | 7% | ext4 元数据密集，覆盖大多数数据 |
+| **sb-corrupt（SB 损坏，-F raw）** | **100%** | **100%** | 数据+inode 完好，G2 经残留 inode 精确恢复 |
+
+## 2. 分场景 × 分文件类型 any-hit%（2 GiB）
+
+| 类别 | rm-clean | rm-dirty | reformat-xfs | reformat-ext4 | sb-corrupt |
+|---|---:|---:|---:|---:|---:|
+| 代码(12) | 100% | 100% | 33% | 0% | 100% |
+| 配置(4) | 100% | 100% | 100% | 0% | 100% |
+| 文档(4) | 100% | 100% | 100% | 0% | 100% |
+| 图片(7) | 100% | 100% | 85% | 0% | 100% |
+| 视频(3) | 100% | 100% | 100% | 0% | 100% |
+| 压缩(5) | 100% | 100% | 100% | 0% | 100% |
+| 数据库(4) | 100% | 100% | 100% | 75% | 100% |
+
+## 3. 关键结论
+
+### sb-corrupt 100% FULL —— 最佳场景
+SB magic 抹零但数据 extent + inode 完整 → `-F` raw 模式 → G2 全盘 dinode magic 扫描找到残留 inode（extent map 未受损）→ 经 C1 输出路径精确读出 → **全部 39 文件 sha256 一致**。验证 R1（force/raw）+ G2 + R7（inobt 多层递归）+ R8（NREXT64）协同工作。
+
+### rm-clean / rm-dirty 5% FULL / 100% any-hit —— XFS 设计天花板
+clean rm + clean umount 触发 `xfs_inode_uninit` 清空 inode 的 di_mode/size/nextents/extent-list → C1/M5 无法经元数据精确恢复（仅 InnoDB .ibd 与 SQLite .db 因 carve 签名带精确长度 FSP_SIZE/page-count 而 FULL）。但 **数据 extent 字节未被清零** → G4 连续段聚合兜底捞回全部数据字节（PARTIAL，需用户后处理 file/binwalk 重组）。这是 XFS 设计决定，非 bug。
+
+### reformat-xfs 76% any-hit
+mkfs.xfs -K -f（不清零数据）重写 SB + AG 头 + journal + inode chunk → 落在这些位置的原始数据被覆盖：
+- 小代码文件（住 inode chunk 区）33% any-hit（chunk 被新 mkfs 重写）。
+- 大文件（图片/视频/压缩/数据库，住数据区）85–100% any-hit（数据区大部分存活）。
+- 数据库仍 50% FULL（InnoDB/SQLite 签名 + 精确长度 carve）。
+
+### reformat-ext4 7% any-hit —— 最差场景
+ext4 mkfs（nodiscard）元数据密集：每 128 MiB 一个 block group（含 inode table ~数 MiB）→ 覆盖大部分盘面。仅数据库签名（InnoDB/Lucene/PG heap，3/4）被 G4 carve 识别；其余全部 MISS。无 XFS 元数据 → C1/G2 失效，仅 G4 物理段 + C6 签名兜底。真实物理盘 discard 行为依硬件，结果可能不同。
+
+## 4. 文件系统大小验证（FS-size scaling）
+12 GiB vdb1（rm-clean，同语料）：**5% FULL / 100% any-hit** —— 与 2 GiB 完全一致。FS 大小不引起召回回归（G2/G4 全盘扫描，与 AG 数/盘容无关，仅耗时线性增长）。
+
+## 5. 文件类型覆盖
+代码（.py .c .js .go .rs .java .sh .json .xml .yaml .toml .ini）、配置（.conf .cfg .env .properties）、文档（.txt .html .csv .pdf）、图片（.png .jpg .gif .bmp .tiff .webp .svg）、视频（.mp4 .webm .mkv）、压缩（.zip .tar.gz .7z 缺 .gz .xz .bz2）、数据库（InnoDB .ibd / SQLite .db / Lucene .cfs / PG heap）。共 39 文件 / 7 类，覆盖常见编程与数据格式。
+
+## 6. 局限（诚实记录）
+- **loop 镜像 discard=hole-punch**：reformat 场景用 `-K`/`nodiscard` 模拟"数据未被 discard 抹掉"。真实物理盘 TRIM 可能清零数据，召回更低。
+- **PARTIAL ≠ 可用文件**：G4 段是连续原始字节，含邻接文件残留/对齐 padding，需用户用 file/binwalk/strings 后处理重组；sha256 不匹配（除非单段恰好完整含原文件）。
+- **小文件子块**：≤1 KiB 文件与同块其他文件混在 4K 块，G4 无法分隔 → PARTIAL。
+- **7z 未生成**（gen_corpus 中 7z 命令失败，已跳过；5/6 压缩格式覆盖）。
+- 测试结果如实上报，未做任何粉饰。

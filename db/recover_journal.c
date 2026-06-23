@@ -874,10 +874,24 @@ journal_resolve_snapshots(recovery_context_t *ctx)
 				is_replay = 0;
 				break;
 			}
-			/* Skip if on-disk version exists and we have nothing better
-			 * (don't emit a C4-only entry that duplicates Pass 2). */
-			if (picked && has_disk && !is_replay)
-				picked = NULL;
+			/* Skip if on-disk version exists AND C1 actually output this
+			 * inode (don't duplicate).  But has_disk just means C1 SAW
+			 * the inode — it may have skipped it as DEL_NONE (live inode
+			 * in a crash scenario).  In that case C1 produced no output,
+			 * so M5 should emit — the journal DEXT has the extent map
+			 * (including fragmented extents) that lets us reassemble. */
+			if (picked && has_disk && !is_replay) {
+				recovered_file_t *rf;
+				int already_output = 0;
+				for (rf = ctx->file_list; rf; rf = rf->next) {
+					if (rf->ino == bucket->ino) {
+						already_output = 1;
+						break;
+					}
+				}
+				if (already_output)
+					picked = NULL;
+			}
 		}
 
 		if (picked)

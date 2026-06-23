@@ -71,6 +71,156 @@ read_inode_chunk(recovery_context_t *ctx, xfs_daddr_t daddr, int bsize)
 	return buf;
 }
 
+/* ─── Pass 2: Inode B+tree walk (C1) ───
+ *
+ * R7: the inobt walk is now truly recursive.  The old scan_ag_inodes only
+ * descended ONE level (root -> child) and processed child blocks only when
+ * they were leaves (bb_level==0); a 3+-level inobt (large filesystems with
+ * many inodes per AG) silently lost every grandchild leaf chunk.  This
+ * mirrors walk_bno_tree's recursion. */
+
+/* Process every leaf record (inode chunk) in an inobt leaf block. */
+static void
+process_inobt_leaf(recovery_context_t *ctx, xfs_agnumber_t agno,
+		   struct xfs_btree_block *block)
+{
+	struct xfs_mount *mp = ctx->mp;
+	int bsize = mp->m_sb.sb_blocksize;
+	int isize = mp->m_sb.sb_inodesize;
+	int inodes_per_block = bsize / isize;
+	int i, nrecs;
+
+	nrecs = be16_to_cpu(block->bb_numrecs);
+	nrecs = btree_clamp_numrecs(nrecs,
+		xfs_inobt_maxrecs(mp, mp->m_sb.sb_blocksize, 1));
+
+	for (i = 0; i < nrecs; i++) {
+		xfs_agino_t rec_agino;
+		int j;
+		struct xfs_inobt_rec_incore irec;
+		xfs_agblock_t chunk_agbno;
+		int nblocks;
+		uint16_t holemask;
+
+		xfs_inobt_btrec_to_irec(mp,
+			(union xfs_btree_rec *)XFS_INOBT_REC_ADDR(mp, block, i + 1),
+			&irec);
+		rec_agino = irec.ir_startino;
+		chunk_agbno = XFS_AGINO_TO_AGBNO(mp, rec_agino);
+
+		/* Guard: chunk at AG block 0 overlaps metadata.  Dirty inobt
+		 * on heavily-modified FS can contain stale startino=0 records. */
+		if (chunk_agbno == 0)
+			continue;
+
+		/* M2/A4 sparse-inode: holemask bits mark inode positions not
+		 * backed by allocated blocks. */
+		holemask = irec.ir_holemask;
+		nblocks = (XFS_INODES_PER_CHUNK * isize) / bsize;
+
+		for (int blk = 0; blk < nblocks; blk++) {
+			xfs_daddr_t chunk_daddr;
+			struct xfs_dinode *dip;
+			int holebit_lo, holebit_hi, blk_inodes_per_holebit;
+			int blk_is_hole;
+
+			blk_inodes_per_holebit = XFS_INODES_PER_HOLEMASK_BIT;
+			holebit_lo = (blk * inodes_per_block) / blk_inodes_per_holebit;
+			holebit_hi = ((blk + 1) * inodes_per_block - 1) /
+				     blk_inodes_per_holebit;
+			blk_is_hole = 1;
+			for (int hb = holebit_lo; hb <= holebit_hi; hb++) {
+				if (!(holemask & (1U << hb))) {
+					blk_is_hole = 0;
+					break;
+				}
+			}
+			if (blk_is_hole)
+				continue;
+
+			chunk_daddr = XFS_AGB_TO_DADDR(mp, agno, chunk_agbno + blk);
+			dip = read_inode_chunk(ctx, chunk_daddr, bsize);
+			if (!dip)
+				continue;
+
+			for (j = 0; j < inodes_per_block; j++) {
+				int slot = blk * inodes_per_block + j;
+				int is_free = 0;
+				xfs_agino_t agino = rec_agino + slot;
+				xfs_inobt_rec_t *rp;
+				uint64_t freemask;
+
+				rp = XFS_INOBT_REC_ADDR(mp, block, i + 1);
+				freemask = be64_to_cpu(rp->ir_free);
+				is_free = !!(freemask & (1ULL << slot));
+
+				/* SCAN_FREED: look at every slot (dinode verify filters
+				 * junk).  Otherwise only allocated slots. */
+				if (is_free && !(ctx->flags & RECOV_FLAG_SCAN_FREED))
+					continue;
+
+				ctx->stats.inodes_total++;
+
+				recover_inode_process(ctx,
+					(struct xfs_dinode *)((char *)dip + j * isize),
+					XFS_AGINO_TO_INO(mp, agno, agino),
+					agno, chunk_agbno + blk, j);
+			}
+
+			free(dip);
+		}
+	}
+}
+
+/* Recursively walk an inobt block: leaf -> process_inobt_leaf; internal ->
+ * recurse into children.  Handles arbitrary btree depth. */
+static void
+walk_inobt_block(recovery_context_t *ctx, xfs_agnumber_t agno,
+		 struct xfs_btree_block *block, int level)
+{
+	struct xfs_mount *mp = ctx->mp;
+	int i, nrecs;
+	xfs_inobt_ptr_t *pp;
+
+	/* B3: depth guard against corrupt/cyclic btree pointers. */
+	if (level < 0 || level > RECOV_BTREE_MAXLEVEL)
+		return;
+
+	if (level == 0) {
+		process_inobt_leaf(ctx, agno, block);
+		return;
+	}
+
+	nrecs = be16_to_cpu(block->bb_numrecs);
+	nrecs = btree_clamp_numrecs(nrecs,
+		xfs_inobt_maxrecs(mp, mp->m_sb.sb_blocksize, 0));
+	/* PTR_ADDR's last arg is the btree geometry MAX record count
+	 * (pointers sit after a full-capacity key array), NOT nrecs. */
+	pp = XFS_INOBT_PTR_ADDR(mp, block, 1,
+		xfs_inobt_maxrecs(mp, mp->m_sb.sb_blocksize, 0));
+
+	for (i = 0; i < nrecs; i++) {
+		xfs_agblock_t child_blk;
+		struct xfs_buf *child_bp;
+		xfs_daddr_t daddr;
+		struct xfs_btree_block *child;
+
+		child_blk = be32_to_cpu(pp[i]);
+		/* B2: skip corrupt child pointers. */
+		if (!btree_agbino_in_ag(mp, child_blk))
+			continue;
+		daddr = XFS_AGB_TO_DADDR(mp, agno, child_blk);
+		/* btree blocks are 1 fsblock (m_bsize = XFS_FSB_TO_BB(mp,1)). */
+		child_bp = read_meta_buf(mp, daddr, mp->m_bsize);
+		if (!child_bp)
+			continue;
+		child = child_bp->b_addr;
+		walk_inobt_block(ctx, agno, child,
+				 be16_to_cpu(child->bb_level));
+		libxfs_putbuf(child_bp);
+	}
+}
+
 /* ─── Main entry point ─── */
 
 int
@@ -382,11 +532,6 @@ scan_ag_inodes(recovery_context_t *ctx, xfs_agnumber_t agno,
 	struct xfs_btree_block *block;
 	struct xfs_buf *bp;
 	xfs_daddr_t daddr;
-	int i, nrecs;
-	int bsize = mp->m_sb.sb_blocksize;
-	int isize = mp->m_sb.sb_inodesize;
-	int inodes_per_block = bsize / isize;
-	xfs_agino_t agino;
 
 	root = be32_to_cpu(agi->agi_root);
 	nlevels = be32_to_cpu(agi->agi_level);
@@ -425,235 +570,10 @@ scan_ag_inodes(recovery_context_t *ctx, xfs_agnumber_t agno,
 		return -1;
 	}
 
-	/* Walk the inobt recursively */
-	if (be16_to_cpu(block->bb_level) == 0) {
-		/* Leaf — process inode chunks */
-		/* Process leaf records (inode chunks) */
-		nrecs = be16_to_cpu(block->bb_numrecs);
-		nrecs = btree_clamp_numrecs(nrecs,
-			xfs_inobt_maxrecs(mp, mp->m_sb.sb_blocksize, 1));
-
-		for (i = 0; i < nrecs; i++) {
-			xfs_agino_t rec_agino;
-			int j;
-			struct xfs_inobt_rec_incore irec;
-			xfs_agblock_t chunk_agbno;
-			int nblocks;
-			uint16_t holemask;
-			int chunk_inodes;
-
-			xfs_inobt_btrec_to_irec(mp,
-				(union xfs_btree_rec *)XFS_INOBT_REC_ADDR(mp, block, i + 1),
-				&irec);
-			rec_agino = irec.ir_startino;
-			chunk_agbno = XFS_AGINO_TO_AGBNO(mp, rec_agino);
-
-			/* Guard: chunk at AG block 0 overlaps metadata
-			 * (superblock/AGF/AGI/AGFL). Dirty inobt on
-			 * heavily-modified FS can contain stale records
-			 * with startino=0. Skip them. */
-			if (chunk_agbno == 0)
-				continue;
-
-			/* M2/A4 sparse-inode support.
-			 * On sparse-inode filesystems an inobt record may have
-			 * a non-zero holemask: each bit covers
-			 * XFS_INODES_PER_HOLEMASK_BIT (= XFS_INODES_PER_CHUNK/16 = 4)
-			 * inodes; a set bit means those inode positions are NOT
-			 * actually backed by allocated blocks (the underlying agbno
-			 * is not part of the inode chunk).
-			 *
-			 * For "full" chunk records (holemask == 0) ir_count is 64
-			 * (XFS_INODES_PER_CHUNK).  On sparse records ir_count gives
-			 * the actual allocated inode count.
-			 */
-			holemask = irec.ir_holemask;
-			chunk_inodes = irec.ir_count;
-			if (chunk_inodes == 0)
-				chunk_inodes = XFS_INODES_PER_CHUNK;
-
-			nblocks = (XFS_INODES_PER_CHUNK * isize) / bsize;
-
-			/* Read each block in the chunk */
-			for (int blk = 0; blk < nblocks; blk++) {
-				xfs_daddr_t chunk_daddr;
-				struct xfs_dinode *dip;
-				int holebit_lo, holebit_hi, blk_inodes_per_holebit;
-				int blk_is_hole;
-
-				/* M2/A4: skip sparse holes — those agbno's are not
-				 * inode storage; reading them returns dir/bmbt/free
-				 * blocks and would feed garbage to verify_fast. */
-				blk_inodes_per_holebit = XFS_INODES_PER_HOLEMASK_BIT;
-				holebit_lo = (blk * inodes_per_block) / blk_inodes_per_holebit;
-				holebit_hi = ((blk + 1) * inodes_per_block - 1) /
-					     blk_inodes_per_holebit;
-				blk_is_hole = 1;
-				for (int hb = holebit_lo; hb <= holebit_hi; hb++) {
-					if (!(holemask & (1U << hb))) {
-						blk_is_hole = 0;
-						break;
-					}
-				}
-				if (blk_is_hole)
-					continue;
-
-				chunk_daddr = XFS_AGB_TO_DADDR(mp, agno,
-					chunk_agbno + blk);
-				dip = read_inode_chunk(ctx, chunk_daddr, bsize);
-				if (!dip)
-					continue;
-
-				for (j = 0; j < inodes_per_block; j++) {
-					int slot = blk * inodes_per_block + j;
-					int is_free = 0;
-					agino = rec_agino + slot;
-
-					/* Determine free state from inobt freemask */
-					{
-						xfs_inobt_rec_t *rp;
-						uint64_t freemask;
-						rp = XFS_INOBT_REC_ADDR(mp, block, i + 1);
-						freemask = be64_to_cpu(rp->ir_free);
-						is_free = !!(freemask & (1ULL << slot));
-					}
-
-					/*
-					 * In SCAN_FREED mode we look at every slot,
-					 * relying on dinode magic+UUID+ino verification
-					 * inside recover_inode_process to filter junk.
-					 *
-					 * Without it we keep the conservative behavior:
-					 * only allocated slots.
-					 */
-					if (is_free && !(ctx->flags & RECOV_FLAG_SCAN_FREED))
-						continue;
-
-					ctx->stats.inodes_total++;
-
-					recover_inode_process(ctx,
-						(struct xfs_dinode *)((char *)dip + j * isize),
-						XFS_AGINO_TO_INO(mp, agno, agino),
-						agno,
-						chunk_agbno + blk,
-						j);
-				}
-
-				free(dip);
-			}
-		}
-	} else {
-		/* Internal node — read children */
-		xfs_inobt_ptr_t *pp;
-		nrecs = be16_to_cpu(block->bb_numrecs);
-		nrecs = btree_clamp_numrecs(nrecs,
-			xfs_inobt_maxrecs(mp, mp->m_sb.sb_blocksize, 0));
-
-		/* PTR_ADDR's last arg is the btree geometry MAX record count
-		 * (pointers sit after a full-capacity key array), NOT the
-		 * in-use nrecs — passing nrecs read child pointers from the
-		 * wrong offset on any non-full internal node. */
-		pp = XFS_INOBT_PTR_ADDR(mp, block, 1,
-				xfs_inobt_maxrecs(mp, mp->m_sb.sb_blocksize, 0));
-
-		for (i = 0; i < nrecs; i++) {
-			struct xfs_buf *child_bp;
-			xfs_agblock_t child_blk;
-
-			child_blk = be32_to_cpu(pp[i]);
-			/* B2: skip corrupt child pointers. */
-			if (!btree_agbino_in_ag(mp, child_blk))
-				continue;
-			daddr = XFS_AGB_TO_DADDR(mp, agno, child_blk);
-			/* m_bsize is already in 512-byte basic blocks
-			 * (= XFS_FSB_TO_BB(mp,1)); shifting by BBSHIFT again
-			 * yielded 0 and read nothing — multi-level inobt
-			 * children were silently dropped. */
-			child_bp = read_meta_buf(mp, daddr, mp->m_bsize);
-			if (!child_bp)
-				continue;
-
-			/* Process child leaf block */
-			{
-				struct xfs_btree_block *child_blk_ptr;
-				int child_nrecs, j;
-				child_blk_ptr = child_bp->b_addr;
-				if (be16_to_cpu(child_blk_ptr->bb_level) == 0) {
-					child_nrecs = be16_to_cpu(
-						child_blk_ptr->bb_numrecs);
-					child_nrecs = btree_clamp_numrecs(child_nrecs,
-						xfs_inobt_maxrecs(mp, mp->m_sb.sb_blocksize, 1));
-					for (j = 0; j < child_nrecs; j++) {
-						struct xfs_inobt_rec_incore irec;
-						xfs_agblock_t chunk_agbno;
-						int nblocks;
-						uint16_t holemask;
-
-						xfs_inobt_btrec_to_irec(mp,
-							(union xfs_btree_rec *)XFS_INOBT_REC_ADDR(mp, child_blk_ptr, j + 1),
-							&irec);
-
-						chunk_agbno = XFS_AGINO_TO_AGBNO(
-							mp, irec.ir_startino);
-
-				/* Guard: skip chunks at AG block 0 (metadata area) */
-				if (chunk_agbno == 0)
-					continue;
-
-						holemask = irec.ir_holemask;
-						nblocks = (XFS_INODES_PER_CHUNK * isize) / bsize;
-
-						for (int blk = 0; blk < nblocks; blk++) {
-							struct xfs_dinode *dip;
-							xfs_daddr_t chunk_daddr;
-							int k;
-							int holebit_lo, holebit_hi;
-							int blk_is_hole;
-
-							/* M2/A4 sparse hole skip — same as leaf path */
-							holebit_lo = (blk * inodes_per_block) /
-								XFS_INODES_PER_HOLEMASK_BIT;
-							holebit_hi = ((blk + 1) * inodes_per_block - 1) /
-								XFS_INODES_PER_HOLEMASK_BIT;
-							blk_is_hole = 1;
-							for (int hb = holebit_lo; hb <= holebit_hi; hb++) {
-								if (!(holemask & (1U << hb))) {
-									blk_is_hole = 0; break;
-								}
-							}
-							if (blk_is_hole)
-								continue;
-
-							chunk_daddr = XFS_AGB_TO_DADDR(mp, agno,
-								chunk_agbno + blk);
-							dip = read_inode_chunk(ctx, chunk_daddr, bsize);
-							if (!dip)
-								continue;
-
-							for (k = 0; k < inodes_per_block; k++) {
-								int slot = blk * inodes_per_block + k;
-								int is_free =
-								    !!(irec.ir_free & (1ULL << slot));
-
-								if (is_free &&
-								    !(ctx->flags & RECOV_FLAG_SCAN_FREED))
-									continue;
-								ctx->stats.inodes_total++;
-								recover_inode_process(ctx,
-									(struct xfs_dinode *)((char *)dip + k * isize),
-									XFS_AGINO_TO_INO(mp, agno,
-										irec.ir_startino + slot),
-									agno,
-									chunk_agbno + blk, k);
-							}
-							free(dip);
-						}
-					}
-				}
-			}
-			libxfs_putbuf(child_bp);
-		}
-	}
+	/* R7: recursive inobt walk (walk_inobt_block) handles arbitrary
+	 * btree depth — previously only one level was descended, losing
+	 * chunks on 3+-level inobt (large filesystems). */
+	walk_inobt_block(ctx, agno, block, be16_to_cpu(block->bb_level));
 
 	libxfs_putbuf(bp);
 	return 0;

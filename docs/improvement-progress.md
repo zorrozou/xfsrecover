@@ -38,6 +38,7 @@
 | R4 跨内核特性兼容 | ✅ | 367c322 | init.c 70% | 特性检测+未知告警+优雅降级 |
 | R5 覆盖率评估+补漏 | ✅ | （本步） | db/ 82.8% | 95% 不现实；诚实补漏+记录硬缺口 |
 | R6 合并→master | ✅ | （merge） | db/ 82.8% | refactor/improvement-plan 合入 master |
+| R7 inobt 多层递归修复 | ✅ | （本步） | 见下 | 3+-层 inobt 不再丢 chunk |
 
 ## 已知既有 bug/缺口（R1-R4 处理对象）
 
@@ -178,3 +179,18 @@
   - R4 跨内核特性兼容（特性检测 + 未知告警 + 优雅降级）
   - R5 覆盖率评估 + 补漏（db/ 82.8%，诚实记录硬缺口）
   - R6 合并到 master
+
+### R7 — inobt 多层 B+tree 递归修复（2026-06-23，第二轮审计）
+**问题**（第一轮 R1 计划遗留）：`recover_scan.c::scan_ag_inodes` 的 inobt 内部节点分支只下降一层，且只处理 `bb_level==0` 的子块（叶子）；若 inobt ≥3 层（大型 fs，单 AG inode 数 > ~8M），中间内部节点的子块是非叶子 → 不递归 → 整棵子树的叶子 chunk 全部丢失，对应 inode 漏扫。`walk_bno_tree` 早已正确递归，二者不一致。
+
+**改动**：
+- 抽出 `process_inobt_leaf(ctx, agno, block)`（叶子记录→inode chunk→逐 inode 分类），消除原先 root-leaf / child-leaf 两份重复逻辑。
+- 新增 `walk_inobt_block(ctx, agno, block, level)`：level==0 调 `process_inobt_leaf`；否则按 maxrecs 取 ptr 数组，对每个合法子指针递归 `walk_inobt_block(child, child->bb_level)`。带 B3 深度上限（RECOV_BTREE_MAXLEVEL=32）+ B2 指针校验。
+- `scan_ag_inodes` 精简为：读 root → `walk_inobt_block(ctx, agno, root, root->bb_level)`，删除原来内联的 if-leaf/else-internal 块及未用变量。
+
+**测试**：
+- `tc_inj_multilevel_inobt3.sh`：V4 fs（无 CRC 便于裸块注入），300 文件 → 在现有 inobt 叶子之上注入 2 个内部层（root L2 → internal L1 → leaf L0，AGI root/level=3），断言 `inodes_total >= 300`。PASS（inodes_total=320，证明 3 层全下降；旧代码只降一层 → ~0）。
+- 回归：M00_smoke、M12_size_matrix、M32_multilevel_inobt（2 层，inodes_total=60032）、tc_inj_multilevel_bno、tc_inj_multilevel_bmbt_c1 全 PASS（1/2 层不回归）。
+- 真 3 层 inobt 需单 AG >8M inode（测试机不现实），故用注入证明；递归模式与已测的 walk_bno_tree 一致。
+
+**关键数据**：V4 xfs_btree_block 短头=16B，inobt internal maxrecs=(4096-16)/8=510，ptr[1] 偏移=16+510*4=2056；XFS_IBT_MAGIC=0x494e4254。

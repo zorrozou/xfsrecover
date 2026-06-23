@@ -33,9 +33,8 @@
 |---|:-:|---|---:|---|
 | 基线对齐 + 计划修订 | ✅ | bae6a0c | 84%(基线) | 分支构建/冒烟通过，计划对齐分支 |
 | R1 force/裸设备恢复 | ✅ | a1dc34a | 见下 | raw 路径覆盖；4/4 功能断言通过 |
-| R2 数据库 drop 场景 | ✅ | （本步） | recover_carve.c 90% | 4 DB 签名；4/4 功能断言通过 |
-| R3 V4 pre-CRC 兼容 | ⬜ | – | – | |
-| R3 V4 pre-CRC 兼容 | ⬜ | – | – | |
+| R2 数据库 drop 场景 | ✅ | 3cab5ed | recover_carve.c 90% | 4 DB 签名；4/4 功能断言通过 |
+| R3 V4 pre-CRC 兼容 | ✅ | （本步） | recover_dir.c 78% | V4 不崩+无假阳性；ftype 修复 |
 | R4 跨内核特性兼容 | ⬜ | – | – | |
 | R5 覆盖率→95% | ⬜ | – | – | |
 | R6 合并→master | ⬜ | – | – | |
@@ -108,5 +107,24 @@
 **回归**：`tc_inj_carve_multisig`（PDF/ZIP/SQLite/PNG/GZ）仍 PASS；`tc_inj_attr_crafted`/`tc_inj_verbose_run` PASS。修了 multisig 的 `/tmp/inj_sig.bin` 残留（sticky 目录下 root 属主文件导致下次 ubuntu 写失败）——加 `rm -f` 自清理。
 
 **覆盖率**（gcovr，cov 二进制经 `sudo env TOOL=` 透传）：`recover_carve.c` **90%**（108/120）；4 个 DB validator + 签名表 + dispatch 路径全覆盖；未覆盖为 sqlite 边界 + write/verbose 错误路径。
+
+### R3 — V4 pre-CRC 兼容性审计（2026-06-23）
+**审计**：`mkfs.xfs -m crc=0` 建 V4 fs（di_version 1/2 inode、dir2 magic、attr leaf V4、无 rmapbt/reflink、AGFL 无 CRC 头），全通道实测。结论：inode/dir/attr 代码用 libxfs 宏（`XFS_DFORK_PTR`/`XFS_DFORK_SIZE`/`dinode_get_nextents`/`XFS_LITINO`）已正确处理 V1/V2/V3；AGFL/BMBT/dir2/attr-leaf/symlink V4 vs V5 分支齐全。发现两类真 bug：
+
+**Bug 1（R2 回归，pgwal 假阳性）**：`pgwal_validate` 用大端读 `xlp_tli`/`xlp_pageaddr`，但 PostgreSQL WAL 是平台端序（x86 小端）——真实段 tli=1 存为 `01 00 00 00`，被 `be32` 读成 16777216，校验失败；同时仅靠 `byte[1]==0xD1`+`tli>0` 在 V4 残留数据块上产生 4 个假阳性 `carve_*_pgwal`。
+- 修复：改小端读 `xlp_tli@4`（限 1..0xFFFF）+ `xlp_pageaddr@8`（限 `%8192==0`，WAL 页必然 8K 对齐）。假阳性清零、真实段检出恢复。
+
+**Bug 2（V4+ftype 目录项大小）**：`recover_dir.c` 按 `v5`(CRC) 选 entsize，但 filetype 字节由 `sb FTYPE` 特性决定、与 CRC 无关。`mkfs.xfs -m crc=0` 默认 `ftype=1` → V4 fs 用 dir2 magic **但**目录项带 filetype 字节，旧逻辑按 v5=0 算小了 entsize，错位解析。`recover_inode.c` sf-dir 解析同病（用 `hascrc` 判 ftype）。
+- 修复：两处改用 `xfs_sb_version_hasftype(&mp->m_sb)` 决定 entsize/sf-dir ftype 字节。V5（hascrc=hasftype=1）行为不变。
+
+**测试**：
+- `tc_inj_v4_compat.sh`：V4 fs（40 文件目录+symlink+xattr），rm+umount，恢复。断言 rc=0（不崩）+ 0 假阳性 pgwal/pgheap carve。2/2 PASS。
+- `tc_inj_v4_dir_ftype.sh`：确定性注入——用 Python 构造 V4 dir2 BLOCK 块（magic 0x58443242 + 2 个 ftype 项 file1/file2），dd 到空闲块 agbno 100，恢复，断言 `C3: dir block ... entries=2`（验证 ftype entsize）。1/1 PASS。
+- 关键数据（服务器 `sizeof` 探针）：`xfs_dir2_data_hdr_t`=16，`XFS_DIR2_BLOCK_MAGIC`=0x58443242，`XFS_DIR2_DATA_ALIGN`=8。
+
+**回归**：V5 `tc_inj_carve_multisig`/`tc_inj_attr_crafted`/`tc_inj_carve_db` 仍 PASS（ftype 修复对 V5 无行为变化）。
+
+**覆盖率**：`recover_dir.c` 78%（ftype 分支覆盖）；`recover_inode.c` 33%（受限于这 5 个用例，全量回归覆盖更多）。R3 触达的 ftype 分支均被 v4_dir_ftype 覆盖。
+
 
 

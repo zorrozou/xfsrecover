@@ -142,13 +142,22 @@ innodb_total_blocks(const uint8_t *h, int fs_bsize)
  * value is bumped each PostgreSQL major version (XLOG_PAGE_MAGIC: 0xD10E,
  * 0xD10F, 0xD110, ... 0xD113 for PG16).  Stored little-endian, so the HIGH
  * byte (0xD1) is stable at offset 1 while the low byte varies.  We prefilter
- * on byte[1]==0xD1 and validate via xlp_tli@4 (timeline, > 0). */
+ * on byte[1]==0xD1, then validate tightly to avoid false positives on random
+ * data (a bare magic + non-zero TLI produced spurious carve hits on V4 fs):
+ *   - xlp_tli@4 (timeline) in 1..0xFFFF (real timelines are small)
+ *   - xlp_pageaddr@8 is 8 KiB-page-aligned (every WAL page is) */
 static int
 pgwal_validate(const uint8_t *b, int bsize)
 {
 	if (bsize < 16) return 0;
-	uint32_t tli = be32_at(b, 4);
-	if (tli == 0 || tli > 0x7fffffff) return 0;
+	/* PostgreSQL WAL is PLATFORM-endian (little-endian on x86), not BE. */
+	uint32_t tli = (uint32_t)b[4] | ((uint32_t)b[5] << 8) |
+		       ((uint32_t)b[6] << 16) | ((uint32_t)b[7] << 24);
+	if (tli == 0 || tli > 0xFFFF) return 0;
+	uint64_t pageaddr = 0;
+	for (int i = 0; i < 8; i++)
+		pageaddr |= (uint64_t)b[8 + i] << (8 * i);
+	if (pageaddr % 8192 != 0) return 0;
 	return 1;
 }
 

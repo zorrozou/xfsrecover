@@ -548,7 +548,9 @@ recover_inode_local_semantic(recovery_context_t *ctx, recovered_inode_t *ri,
 		 *   u8 filetype  (V3 / V5 only — ftype=1 in superblock)
 		 *   u8 ino[4 or 8]   (depends on i8count)
 		 */
-		int v3_ftype = xfs_sb_version_hascrc(&ctx->mp->m_sb) ? 1 : 0;
+		/* R3: filetype byte is gated on sb FTYPE, not CRC — a V4+ftype
+		 * fs has filetype-bearing sf-dir entries. */
+		int v3_ftype = xfs_sb_version_hasftype(&ctx->mp->m_sb) ? 1 : 0;
 		int ino_sz = (i8count == 0) ? 4 : 8;
 		p = (uint8_t *)fork_ptr + hdr_size;
 		uint8_t *end = (uint8_t *)fork_ptr + fork_size;

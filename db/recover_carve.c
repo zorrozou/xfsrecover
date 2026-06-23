@@ -146,6 +146,17 @@ bmp_exact(const uint8_t *h)
 	return (sz >= 54 && sz <= 256U * 1024 * 1024) ? (uint64_t)sz : 0;
 }
 
+static uint64_t
+riff_exact(const uint8_t *h)
+{
+	/* RIFF container (WebP/AVI/WAV): bytes 0-3 = "RIFF", bytes 4-7 =
+	 * file size - 8 (LE u32).  Exact file size = size@4 + 8. */
+	uint32_t sz = (uint32_t)h[4] | ((uint32_t)h[5] << 8) |
+		      ((uint32_t)h[6] << 16) | ((uint32_t)h[7] << 24);
+	uint64_t total = (uint64_t)sz + 8;
+	return (total >= 12 && total <= 256U * 1024 * 1024) ? total : 0;
+}
+
 static int
 sqlite_total_blocks(const uint8_t *h, int fs_bsize)
 {
@@ -259,7 +270,7 @@ static const file_sig_t signatures[] = {
 	{ "sqlite",(const uint8_t *)"SQLite format 3\x00", 16, 0, 4096, NULL, sqlite_total_blocks, NULL },
 	{ "tiff",  (const uint8_t *)"\x49\x49\x2a\x00", 4, 0, 64, NULL, NULL, NULL },
 	{ "tiff",  (const uint8_t *)"\x4d\x4d\x00\x2a", 4, 0, 64, NULL, NULL, NULL },
-	{ "riff",  (const uint8_t *)"RIFF", 4, 0, 256,   NULL, NULL, NULL },
+	{ "riff",  (const uint8_t *)"RIFF", 4, 0, 256,   NULL, NULL, NULL, riff_exact },
 	{ "7z",    (const uint8_t *)"\x37\x7a\xbc\xaf\x27\x1c", 6, 0, 1024, NULL, NULL, NULL },
 	{ "mp4",   (const uint8_t *)"ftyp", 4, 4, 1024, NULL, NULL, NULL }, /* MP4/MOV ftyp box @4 */
 	{ "mkv",   (const uint8_t *)"\x1a\x45\xdf\xa3", 4, 0, 1024, NULL, NULL, NULL }, /* Matroska/WebM EBML */

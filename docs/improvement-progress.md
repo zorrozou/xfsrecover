@@ -40,7 +40,8 @@
 | R6 合并→master | ✅ | （merge） | db/ 82.8% | refactor/improvement-plan 合入 master |
 | R7 inobt 多层递归修复 | ✅ | a792b53 | 见下 | 3+-层 inobt 不再丢 chunk |
 | R8 physscan NREXT64 修复 | ✅ | 77b26f0 | 见下 | G2 正确读 NREXT64 inode extent 数 |
-| R9 physscan V2 ino 归属 | ✅ | （本步） | 见下 | G2 对 V4 fs 的 V2 inode 用位置推导 ino |
+| R9 physscan V2 ino 归属 | ✅ | 2802704 | 见下 | G2 对 V4 fs 的 V2 inode 用位置推导 ino |
+| R10 DB 运行中 drop 端到端 | ✅ | （本步） | – | 实测 MariaDB DROP TABLE → C1 恢复 .ibd |
 
 ## 已知既有 bug/缺口（R1-R4 处理对象）
 
@@ -212,3 +213,15 @@
 **改动**：V3 用 `di_ino`；V2 改用物理字节位置推导 ino：`byteoff = off + pos`（G2 扫描缓冲偏移+槽内偏移）→ `agno = byteoff / (agblocks*bsize)`、`agbno`、`slot` → `XFS_AGINO_TO_INO`。对 chunk 对齐的真 inode 位置推导值=真 ino（去重正确）；对 journal 残留副本（非对齐）是确定性合成 ino（不再随机垃圾，碰撞概率低）。
 
 **测试** `tc_inj_physscan_v2.sh`：V4 fs，拷贝真实 V2 EXTENTS inode 注入空闲块 agbno=25，跑 G2，断言恢复为 `files/<25*inodes_per_block>_low.recovered`（AG0 位置推导 ino=400）。PASS（旧代码读偏移152垃圾）。回归 physscan_pass7/stale/nrext64/v4_compat 仍 PASS。
+
+### R10 — 数据库运行中 DROP TABLE 端到端验证（2026-06-23）
+**目标**：实测用户场景"数据库运行中文件被数据库程序 drop"（R2 只测了 cp+rm 的 carve 签名，未跑真实 DB DROP）。
+
+**方法** `tc_inj_db_drop_live.sh`：loop XFS 上 `mariadb-install-db` 初始化 datadir → 启动 mariadbd → 建库建表（InnoDB，2000 行带唯一 marker）→ FLUSH → **DROP TABLE（mariadbd 运行中）** → mysqladmin shutdown → umount → `xfsrecover -q -s -P -X` → grep marker。
+
+**结果**：marker 在 `files/135_medium.recovered` 命中（C1 元数据恢复）。
+- 关键发现：MariaDB DROP TABLE unlink .ibd 后，**inode 的 extent map 在磁盘上残留**（di_mode=0 但 di_nextents>0，DEL_MEDIUM 层级）。C1（`-r` 扫 freed 槽位）经残留 extent map 直接读出 .ibd 数据页 → marker 恢复。
+- C6 carve=0：C1 先 `recover_claim_extent` 占用 .ibd 数据块（含 FSP_HDR page0），carve 命中已 claimed 块 → 跳过（无重复输出，符合 M6 dedup 设计）。R2 的 InnoDB carve 签名作为**兜底**——当 inode 被彻底清零（crash/dirty 场景 extent map 丢失）时才接管。
+- 结论：clean-ish 停库 + umount 的 DB DROP 场景，C1 元数据路径即可恢复（最佳结果，sha 精确）；carve/G4 兜底覆盖 inode 清零的更坏场景。
+
+**注意（测试工程）**：MariaDB 不支持 `generate_series`/CTE-before-INSERT，改用 Python 生成 VALUES；每次跑前必须 `pkill mariadbd` + `losetup -D` 清理残留（失败退出不触发 trap 清理 mariadbd）。

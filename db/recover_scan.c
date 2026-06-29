@@ -215,8 +215,14 @@ walk_inobt_block(recovery_context_t *ctx, xfs_agnumber_t agno,
 		if (!child_bp)
 			continue;
 		child = child_bp->b_addr;
-		walk_inobt_block(ctx, agno, child,
-				 be16_to_cpu(child->bb_level));
+		/* B4: recurse with level-1 (decrementing) rather than trusting
+		 * child->bb_level.  A corrupt/cyclic pointer whose child claims
+		 * the same level would otherwise loop forever (the MAXLEVEL guard
+		 * only catches blocks that *claim* a high level, not same-level
+		 * cycles).  Decrementing guarantees termination; a level mismatch
+		 * with the child's bb_level just means we treat it as one level
+		 * deeper, which is safe for a recovery walk. */
+		walk_inobt_block(ctx, agno, child, level - 1);
 		libxfs_putbuf(child_bp);
 	}
 }

@@ -799,8 +799,10 @@ emit_snap(recovery_context_t *ctx, xfs_ino_t ino,
 	if (is_replay) {
 		recover_replace_inode(ctx, ri);
 	} else {
+		/* B1: count journal-injected file once (C4 channel). */
 		ctx->stats.inodes_high_conf++;
 		ctx->stats.chan[CHAN_C4]++;
+		ctx->stats.inodes_recovered++;
 		recover_output_inode(ctx, ri);
 	}
 

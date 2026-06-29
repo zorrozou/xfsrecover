@@ -111,11 +111,8 @@ phys_dinode_plausible(recovery_context_t *ctx, struct xfs_dinode *dip,
 static int
 phys_already_recovered(recovery_context_t *ctx, xfs_ino_t ino)
 {
-	recovered_file_t *rf;
-	for (rf = ctx->file_list; rf; rf = rf->next) {
-		if (rf->ino == ino) return 1;
-	}
-	return 0;
+	/* F3: O(1) hash-set lookup instead of O(file_count) list walk. */
+	return recover_ino_already_output(ctx, ino);
 }
 
 #define PHYS_SCAN_BUFSZ   (4 * 1024 * 1024)   /* 4 MB per pread */
@@ -275,10 +272,43 @@ recover_phys_scan(recovery_context_t *ctx)
 						ri->local_len = fork_size;
 					}
 				}
+			} else if (dip->di_format == XFS_DINODE_FMT_BTREE &&
+				   ri->nextents > 0) {
+				/* G2 BTREE support: walk the bmdr root + external
+				 * BMBT blocks to recover large/fragmented files
+				 * whose extent map is in BTREE form.  Previously
+				 * skipped -> big fragmented files (mp4/dmg/rpm with
+				 * many extents) were lost even though their stale
+				 * dinode copy survived in the journal region. */
+				walk_extents_btree(ctx, ri, dip);
+				/* Filter implausible extents from a possibly-stale/
+				 * corrupt BTREE, mirroring the EXTENTS-path checks. */
+				if (ri->extents && ri->n_extents > 0) {
+					int kept = 0, k;
+					for (k = 0; k < ri->n_extents; k++) {
+						xfs_fsblock_t sb = ri->extents[k].startblock;
+						xfs_filblks_t bc = ri->extents[k].blockcount;
+						if (bc == 0 || bc > mp->m_sb.sb_dblocks)
+							continue;
+						if (sb >= mp->m_sb.sb_dblocks)
+							continue;
+						if (kept != k)
+							ri->extents[kept] = ri->extents[k];
+						kept++;
+					}
+					ri->n_extents = kept;
+				}
+				/* Cap: a stale inode with an absurd extent count is
+				 * almost certainly corrupt -> drop, don't emit junk. */
+				if (ri->n_extents > 100000) {
+					if (ctx->flags & RECOV_FLAG_VERBOSE)
+						printf("  G2: ino=%llu rejected (btree n_extents=%d)\n",
+						       (unsigned long long)ino, ri->n_extents);
+					free(ri->extents);
+					ri->extents = NULL;
+					ri->n_extents = 0;
+				}
 			}
-			/* BTREE format requires reading BMBT root → external blocks;
-			 * skip in physical scan to avoid recursive I/O storms.
-			 * Pass 2 / Pass 5 / Pass 6 are responsible for BTREE. */
 
 			/* Sanity bound on di_size: refuse > device size to avoid
 			 * runaway outputs. */
@@ -303,7 +333,10 @@ recover_phys_scan(recovery_context_t *ctx)
 				       (unsigned long long)(off + pos));
 
 			if (ri->n_extents > 0 || ri->local_len > 0) {
+				/* B1: G2 files flow through the C1 output path; count them once
+				 * here (recover_output_inode no longer bumps these). */
 				ctx->stats.chan[CHAN_C1]++;
+				ctx->stats.inodes_recovered++;
 				recover_output_inode(ctx, ri);
 				found++;
 			}

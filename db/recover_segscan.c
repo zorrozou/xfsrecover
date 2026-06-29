@@ -25,7 +25,8 @@
  *   SEG_ZERO_GAP      16      — consecutive zero blocks to break a segment
  *                               (lets sparse-file holes stay inside the segment)
  *   SEG_MIN_BLOCKS    1       — minimum segment size (4 KB)
- *   SEG_MAX_BLOCKS    65536   — split a segment if it exceeds 256 MB
+ *   SEG_MAX_BLOCKS    0       — 0 = unlimited (zero-gap detection splits
+ *                               segments naturally; see B6)
  *
  * Skipping policy:
  *   - First few blocks of each AG (sb/AGF/AGI/AGFL/inobt root etc) are

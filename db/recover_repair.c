@@ -169,11 +169,8 @@ collect_rmap_inodes(recovery_context_t *ctx, xfs_agnumber_t agno,
 static int
 inode_already_recovered(recovery_context_t *ctx, xfs_ino_t ino)
 {
-	recovered_file_t *rf;
-	for (rf = ctx->file_list; rf; rf = rf->next) {
-		if (rf->ino == ino) return 1;
-	}
-	return 0;
+	/* F3: O(1) hash-set lookup instead of O(file_count) list walk. */
+	return recover_ino_already_output(ctx, ino);
 }
 
 int

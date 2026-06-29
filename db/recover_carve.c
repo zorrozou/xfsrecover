@@ -259,18 +259,18 @@ pgheap_validate(const uint8_t *b, int bsize)
 /* Known file signatures */
 static const file_sig_t signatures[] = {
 	{ "elf",   (const uint8_t *)"\x7f\x45\x4c\x46", 4, 0,  64,   NULL, NULL, NULL },
-	{ "png",   (const uint8_t *)"\x89\x50\x4e\x47\x0d\x0a\x1a\x0a", 8, 0, 32, NULL, NULL, png_term },
-	{ "jpg",   (const uint8_t *)"\xff\xd8\xff", 3, 0,  64,  NULL, NULL, jpg_term },
-	{ "gif",   (const uint8_t *)"GIF8", 4, 0,  16,   NULL, NULL, gif_term },
-	{ "bmp",   (const uint8_t *)"BM", 2, 0, 256, NULL, bmp_total, NULL, bmp_exact },
-	{ "pdf",   (const uint8_t *)"%PDF", 4, 0, 256,   NULL, NULL, pdf_term },
-	{ "zip",   (const uint8_t *)"PK\x03\x04", 4, 0, 1024, NULL, NULL, zip_term },
+	{ "png",   (const uint8_t *)"\x89\x50\x4e\x47\x0d\x0a\x1a\x0a", 8, 0, 32, NULL, NULL, NULL, png_term },
+	{ "jpg",   (const uint8_t *)"\xff\xd8\xff", 3, 0,  64,  NULL, NULL, NULL, jpg_term },
+	{ "gif",   (const uint8_t *)"GIF8", 4, 0,  16,   NULL, NULL, NULL, gif_term },
+	{ "bmp",   (const uint8_t *)"BM", 2, 0, 256, NULL, bmp_total, bmp_exact, NULL },
+	{ "pdf",   (const uint8_t *)"%PDF", 4, 0, 256,   NULL, NULL, NULL, pdf_term },
+	{ "zip",   (const uint8_t *)"PK\x03\x04", 4, 0, 1024, NULL, NULL, NULL, zip_term },
 	{ "gz",    (const uint8_t *)"\x1f\x8b\x08", 3, 0, 256, NULL, NULL, NULL },
 	{ "bz2",   (const uint8_t *)"BZh", 3, 0, 256,   NULL, NULL, NULL },
 	{ "sqlite",(const uint8_t *)"SQLite format 3\x00", 16, 0, 4096, NULL, sqlite_total_blocks, NULL },
 	{ "tiff",  (const uint8_t *)"\x49\x49\x2a\x00", 4, 0, 64, NULL, NULL, NULL },
 	{ "tiff",  (const uint8_t *)"\x4d\x4d\x00\x2a", 4, 0, 64, NULL, NULL, NULL },
-	{ "riff",  (const uint8_t *)"RIFF", 4, 0, 256,   NULL, NULL, NULL, riff_exact },
+	{ "riff",  (const uint8_t *)"RIFF", 4, 0, 256,   NULL, NULL, riff_exact, NULL },
 	{ "7z",    (const uint8_t *)"\x37\x7a\xbc\xaf\x27\x1c", 6, 0, 1024, NULL, NULL, NULL },
 	{ "mp4",   (const uint8_t *)"ftyp", 4, 4, 1024, NULL, NULL, NULL }, /* MP4/MOV ftyp box @4 */
 	{ "mkv",   (const uint8_t *)"\x1a\x45\xdf\xa3", 4, 0, 1024, NULL, NULL, NULL }, /* Matroska/WebM EBML */
@@ -347,6 +347,7 @@ recover_carve_check(recovery_context_t *ctx, void *buf,
 		int blocks_written = 1;
 		uint64_t total_bytes;
 		int first_end = sig->term_fn ? sig->term_fn(data, bsize) : 0;
+		if (first_end > bsize) first_end = bsize;  /* defensive: term_fn must never exceed block bounds */
 		if (first_end > 0) {
 			write_all(outfd, data, first_end);
 			total_bytes = first_end;
@@ -390,6 +391,7 @@ recover_carve_check(recovery_context_t *ctx, void *buf,
 					break;
 				/* Terminator: write [0,end) of this block, stop. */
 				int end = sig->term_fn ? sig->term_fn(cbuf, bsize) : 0;
+				if (end > bsize) end = bsize;        /* defensive: term_fn must never exceed block bounds */
 				if (end > 0) {
 					write_all(outfd, cbuf, end);
 					total_bytes += end;

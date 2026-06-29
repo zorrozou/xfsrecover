@@ -184,7 +184,7 @@ walk_extents_btree_block(recovery_context_t *ctx,
 			 struct xfs_btree_block *block,
 			 int level);
 
-static int
+int
 walk_extents_btree(recovery_context_t *ctx,
 		   recovered_inode_t *ri,
 		   struct xfs_dinode *dip)

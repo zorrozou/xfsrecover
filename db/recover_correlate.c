@@ -22,6 +22,7 @@
 #include <time.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <signal.h>
 
 static char  *output_files_dir = NULL;
 static FILE  *manifest_fp = NULL;
@@ -57,7 +58,20 @@ manifest_add_file(recovery_context_t *ctx, int type,
 	}
 	ctx->file_count++;
 
+	/* F3: track every output ino for O(1) already-recovered checks. */
+	if (ino != 0)
+		ino_lsn_map_insert(&ctx->recovered_inos, (uint64_t)ino, 0);
+
 	return 0;
+}
+
+/* F3: O(1) already-output test (replaces O(n) file_list walks). */
+int
+recover_ino_already_output(recovery_context_t *ctx, xfs_ino_t ino)
+{
+	if (!ctx || ino == 0)
+		return 0;
+	return ino_lsn_map_lookup(&ctx->recovered_inos, (uint64_t)ino, NULL);
 }
 
 /* ─── C3 directory entry lookup ─── */
@@ -238,7 +252,9 @@ recover_output_inode(recovery_context_t *ctx, recovered_inode_t *ri)
 	char *buf;
 	int bsize = ctx->mp->m_sb.sb_blocksize;
 
-	if (!ri || ri->n_extents == 0)
+	/* B2: skip only if there's nothing to write.  LOCAL-format inodes have
+	 * n_extents==0 but carry inline local_data, so must NOT be rejected here. */
+	if (!ri || (ri->n_extents == 0 && ri->local_len == 0))
 		return 0;
 
 	/* B5: stop recovering once the output quota is reached. */
@@ -311,9 +327,13 @@ recover_output_inode(recovery_context_t *ctx, recovered_inode_t *ri)
 						write_all(outfd, rtbuf, (size_t)nread);
 					free(rtbuf);
 				}
-				ctx->stats.blocks_recovered += ex->blockcount;
+				/* B3: rt extents counted in rtextents; report in fs-block units
+				 * (blockcount*rextsize) and bytes (blockcount*rextsize*bsize).
+				 * The post-loop accumulator skips rt extents to avoid
+				 * double-counting and the missing rextsize factor. */
+				ctx->stats.blocks_recovered += (uint64_t)ex->blockcount * rextsize;
 				ctx->stats.bytes_recovered +=
-					(uint64_t)ex->blockcount * bsize;
+					(uint64_t)ex->blockcount * rextsize * bsize;
 				continue;
 			}
 
@@ -355,8 +375,10 @@ recover_output_inode(recovery_context_t *ctx, recovered_inode_t *ri)
 		close(outfd);
 		free(buf);
 
-		/* Update block/byte stats */
+		/* Update block/byte stats (rt extents already counted above). */
 		for (int i = 0; i < ri->n_extents; i++) {
+			if (ri->is_rt && ctx->rtdev_fd >= 0)
+				continue;
 			ctx->stats.blocks_recovered += ri->extents[i].blockcount;
 			ctx->stats.bytes_recovered +=
 				(uint64_t)ri->extents[i].blockcount * bsize;
@@ -379,8 +401,10 @@ recover_output_inode(recovery_context_t *ctx, recovered_inode_t *ri)
 	manifest_add_file(ctx, RECOV_TYPE_C1, ri->ino, display_name, relpath,
 		ri->di_size);
 
-	ctx->stats.chan[CHAN_C1]++;
-	ctx->stats.inodes_recovered++;
+	/* B1: per-channel counters and inodes_recovered are incremented by the
+	 * caller (C1/G2/G1/C4) so each file is attributed to exactly one channel
+	 * and counted once — previously this path double-counted C1 and
+	 * inodes_recovered for every caller that also bumped them. */
 
 	return 0;
 }
@@ -703,6 +727,34 @@ recover_output_finish(recovery_context_t *ctx)
 
 /* ─── M8: progress + checkpoint ─── */
 
+static void write_checkpoint(recovery_context_t *ctx);  /* F6 forward decl */
+
+/* F6 — graceful interrupt.  SIGINT/SIGTERM set a flag (async-signal-safe);
+ * the recovery loops poll recover_check_interrupt() at pass boundaries and
+ * per-AG/per-GB progress ticks, then flush the checkpoint and exit so a
+ * Ctrl-C mid-Pass-3/7/8 resumes on the next run instead of losing the AG. */
+static volatile sig_atomic_t g_recover_interrupt = 0;
+static void recover_on_signal(int s) { (void)s; g_recover_interrupt = 1; }
+void recover_install_signal_handlers(void)
+{
+	struct sigaction sa;
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = recover_on_signal;
+	sigemptyset(&sa.sa_mask);
+	sa.sa_flags = SA_RESTART;   /* don't EINTR in-flight pread/pwrite */
+	sigaction(SIGINT,  &sa, NULL);
+	sigaction(SIGTERM, &sa, NULL);
+}
+static void recover_check_interrupt(recovery_context_t *ctx)
+{
+	if (!g_recover_interrupt)
+		return;
+	write_checkpoint(ctx);
+	fprintf(stderr, "\nInterrupted — checkpoint saved to %s\n",
+		ctx->cp_path);
+	exit(130);
+}
+
 /* Throttled progress line.  In VERBOSE mode always prints.  In quiet
  * mode, prints only if ≥5 s elapsed since last call.  A msg starting
  * with "Pass" forces emission so that pass boundaries are always
@@ -712,6 +764,7 @@ recover_output_finish(recovery_context_t *ctx)
 void
 recover_progress(recovery_context_t *ctx, const char *fmt, ...)
 {
+	recover_check_interrupt(ctx);
 	time_t now = time(NULL);
 	int verbose = !!(ctx->flags & RECOV_FLAG_VERBOSE);
 	int force = (fmt && strncmp(fmt, "Pass", 4) == 0);
@@ -792,6 +845,7 @@ void
 recover_checkpoint_progress(recovery_context_t *ctx, int pass_idx,
 			     uint32_t ag)
 {
+	recover_check_interrupt(ctx);
 	if (ctx->flags & RECOV_FLAG_NO_CHECKPOINT)
 		return;
 	if (!ctx->cp_path[0])

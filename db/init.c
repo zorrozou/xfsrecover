@@ -451,6 +451,8 @@ int main(int argc, char **argv)
 			rctx.flags |= RECOV_FLAG_NO_REPLAY;
 		}
 
+		/* F6: let SIGINT/SIGTERM flush the checkpoint so a Ctrl-C resumes. */
+		recover_install_signal_handlers();
 		retval = run_recovery(&rctx);
 
 		close(rctx.device_fd);
@@ -458,6 +460,7 @@ int main(int argc, char **argv)
 			close(rctx.rtdev_fd);
 		free(rctx.ag_info);
 		ino_lsn_map_free(&rctx.disk_lsn);
+		ino_lsn_map_free(&rctx.recovered_inos);
 	}
 
 	exit(retval ? 1 : 0);

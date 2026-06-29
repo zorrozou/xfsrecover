@@ -207,6 +207,12 @@ typedef struct {
 	/* C2: hash map (ino→di_lsn) replacing the O(n) linear array+scan. */
 	struct ino_lsn_map disk_lsn;
 
+	/* F3: hash set of every ino that has been output to the manifest (any
+	 * channel), replacing the O(file_count) linear scans in
+	 * phys_already_recovered / inode_already_recovered.  Zero-init'd by
+	 * main()'s memset; freed via ino_lsn_map_free. */
+	struct ino_lsn_map recovered_inos;
+
 	/* D7 — finer-grained resume: next AG to process within Pass 3 (the
 	 * slow per-AG free-space scan).  Persisted in .checkpoint so a crash
 	 * mid-Pass-3 resumes at the last completed AG instead of AG 0. */
@@ -235,6 +241,9 @@ int recover_inode_process(recovery_context_t *ctx,
 int recover_inode_walk_extents(recovery_context_t *ctx,
 			       recovered_inode_t *ri,
 			       struct xfs_dinode *dip);
+/* G2 physscan BTREE support (exposed from recover_inode.c). */
+int walk_extents_btree(recovery_context_t *ctx, recovered_inode_t *ri,
+		      struct xfs_dinode *dip);
 int recover_inode_local(recovery_context_t *ctx,
 			recovered_inode_t *ri,
 			struct xfs_dinode *dip);
@@ -255,10 +264,7 @@ int recover_rmap_walk(recovery_context_t *ctx);
 /* recover_refcount.c — D2 refcountbt + E3 OWN_COW (M7) */
 int recover_refcount_walk(recovery_context_t *ctx);
 
-/* recover_repair.c — M9/G1 RMAP→BMBT extent reconstruction */
-int recover_repair_rmap_to_bmbt(recovery_context_t *ctx);
-
-/* recover_repair.c — M9/G1 RMAP→BMBT extent reconstruction */
+/* recover_repair.c — M9/G1 RMAP→BMBT extent reconstruction (B5: dedup'd). */
 int recover_repair_rmap_to_bmbt(recovery_context_t *ctx);
 
 /* recover_physscan.c — G2 full-device dinode magic scan (Pass 7) */
@@ -310,6 +316,8 @@ void recover_checkpoint_progress(recovery_context_t *ctx, int pass_idx,
 				  uint32_t ag);
 int  recover_checkpoint_load(recovery_context_t *ctx);
 void recover_checkpoint_clear(recovery_context_t *ctx);
+/* F6: install SIGINT/SIGTERM handlers for graceful checkpoint-and-exit. */
+void recover_install_signal_handlers(void);
 
 /* M11 — journal-aware inode replay (recover_correlate.c).
  *
@@ -351,6 +359,8 @@ void ino_lsn_map_init(struct ino_lsn_map *m);
 void ino_lsn_map_free(struct ino_lsn_map *m);
 void ino_lsn_map_insert(struct ino_lsn_map *m, uint64_t ino, uint64_t lsn);
 int  ino_lsn_map_lookup(const struct ino_lsn_map *m, uint64_t ino, uint64_t *out);
+/* F3: O(1) test for whether <ino> has already been emitted to the manifest. */
+int  recover_ino_already_output(recovery_context_t *ctx, xfs_ino_t ino);
 
 /* B5: returns 1 once the recovered-output quota (ctx->max_output_bytes)
  * has been reached; 0 when unlimited or not yet reached.  Channels poll

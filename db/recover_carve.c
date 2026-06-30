@@ -61,6 +61,13 @@ typedef struct {
 	 * terminator in this block (write whole block, continue). NULL = no
 	 * terminator detection (cap via max_blocks/total_blocks). */
 	int        (*term_fn)(const uint8_t *block, int bsize);
+	/* Optional exact total file length via multi-block header parsing (e.g. MP4
+	 * ISO-BMFF box walk). Returns total bytes (0 = undeterminable). Unlike
+	 * exact_bytes (single header), this may pread further box headers off the
+	 * device to follow boxes — mdat/moov/... — that span many blocks, so it can
+	 * size multi-GiB files exactly from just a handful of header reads. */
+	uint64_t   (*length_fn)(recovery_context_t *ctx,
+				xfs_fsblock_t base_fsb, int bsize);
 } file_sig_t;
 
 /* ─── format-specific helpers ─── */
@@ -256,6 +263,91 @@ pgheap_validate(const uint8_t *b, int bsize)
 	return 1;
 }
 
+/* RPM lead-header validation.  Lead layout: @0 magic ED AB EE DB, @4 major
+ * (3 or 4), @5 minor (0), @6 type (0=binary / 1=source), @7 archnum.  The
+ * 4-byte magic collides ~23× by chance across a 100 GiB image; requiring a
+ * plausible major/minor/type cuts virtually all false positives. */
+static int
+rpm_validate(const uint8_t *b, int bsize)
+{
+	if (bsize < 8) return 0;
+	if (b[4] != 3 && b[4] != 4) return 0;   /* rpm major version */
+	if (b[5] != 0) return 0;                 /* minor */
+	if (b[6] > 1) return 0;                  /* type: binary/source */
+	return 1;
+}
+
+/* Exact total length of an MP4/MOV file by walking ISO-BMFF top-level boxes,
+ * starting at the ftyp box (which the magic prefilter matched at offset 4, so
+ * the box — and the file — begins at offset 0 of base_fsb).
+ *
+ * Each box: [size:4 BE][type:4][payload].  size==1 => 64-bit largesize at +8;
+ * size==0 => box extends to EOF (length undeterminable, we bail).  We pread
+ * only box HEADERS (8 or 16 bytes) at the running offset and sum sizes until a
+ * type is not a plausible 4CC, a size is implausible, or we hit the cap — so
+ * even a multi-GiB file needs only a handful of small preads (mdat's payload
+ * is skipped by jumping forward by its declared size).
+ *
+ * Returns the exact file length in bytes, or 0 if it could not be determined
+ * (in which case the caller falls back to the block cap — no worse than before).
+ */
+#define MP4_MAX_BYTES   (4ULL * 1024 * 1024 * 1024)   /* 4 GiB sanity cap */
+static uint64_t
+mp4_length(recovery_context_t *ctx, xfs_fsblock_t base_fsb, int bsize)
+{
+	uint64_t file_off = (uint64_t)base_fsb * (uint64_t)bsize;
+	uint64_t cur = file_off;
+	uint64_t total = 0;
+	uint8_t hdr[16];
+	int boxes = 0;
+
+	for (;;) {
+		ssize_t got = pread(ctx->device_fd, hdr, 16, (off_t)cur);
+		if (got < 8)
+			break;
+
+		uint64_t size = ((uint64_t)hdr[0] << 24) | ((uint64_t)hdr[1] << 16) |
+				((uint64_t)hdr[2] << 8)  | hdr[3];
+		/* type must read like a 4CC: letters / digits / space.  Random data
+		 * (e.g. mdat payload once we've overshot) fails this and stops us. */
+		int plausible = 1;
+		for (int i = 4; i < 8; i++) {
+			uint8_t c = hdr[i];
+			if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+			      (c >= '0' && c <= '9') || c == ' ')) {
+				plausible = 0;
+				break;
+			}
+		}
+		if (!plausible)
+			break;
+
+		uint64_t hdr_size = 8;
+		if (size == 1) {
+			if (got < 16)
+				break;
+			size = ((uint64_t)hdr[8]  << 56) | ((uint64_t)hdr[9]  << 48) |
+			       ((uint64_t)hdr[10] << 40) | ((uint64_t)hdr[11] << 32) |
+			       ((uint64_t)hdr[12] << 24) | ((uint64_t)hdr[13] << 16) |
+			       ((uint64_t)hdr[14] << 8)  | hdr[15];
+			hdr_size = 16;
+		} else if (size == 0) {
+			break;    /* extends to EOF — can't size exactly */
+		}
+		if (size < hdr_size || size > MP4_MAX_BYTES)
+			break;    /* implausible box size */
+
+		total += size;
+		cur += size;
+		boxes++;
+		if (total > MP4_MAX_BYTES || boxes > 64)
+			break;
+	}
+
+	/* Trust only if we walked at least ftyp + one more real box. */
+	return (boxes >= 2 && total >= 16) ? total : 0;
+}
+
 /* Known file signatures */
 static const file_sig_t signatures[] = {
 	{ "elf",   (const uint8_t *)"\x7f\x45\x4c\x46", 4, 0,  64,   NULL, NULL, NULL },
@@ -272,8 +364,9 @@ static const file_sig_t signatures[] = {
 	{ "tiff",  (const uint8_t *)"\x4d\x4d\x00\x2a", 4, 0, 64, NULL, NULL, NULL },
 	{ "riff",  (const uint8_t *)"RIFF", 4, 0, 256,   NULL, NULL, riff_exact, NULL },
 	{ "7z",    (const uint8_t *)"\x37\x7a\xbc\xaf\x27\x1c", 6, 0, 1024, NULL, NULL, NULL },
-	{ "mp4",   (const uint8_t *)"ftyp", 4, 4, 1024, NULL, NULL, NULL }, /* MP4/MOV ftyp box @4 */
-	{ "mkv",   (const uint8_t *)"\x1a\x45\xdf\xa3", 4, 0, 1024, NULL, NULL, NULL }, /* Matroska/WebM EBML */
+	{ "mp4",   (const uint8_t *)"ftyp", 4, 4, 262144, NULL, NULL, NULL, NULL, mp4_length }, /* MP4/MOV: exact length via ISO-BMFF box walk */
+	{ "mkv",   (const uint8_t *)"\x1a\x45\xdf\xa3", 4, 0, 1024, NULL, NULL, NULL, NULL }, /* Matroska/WebM EBML */
+	{ "rpm",   (const uint8_t *)"\xed\xab\xee\xdb", 4, 0, 65536, rpm_validate, NULL, NULL, NULL, NULL }, /* RPM package lead */
 	/* R2 — database signatures */
 	{ "lucene",(const uint8_t *)"\x3f\xd7\x6c\x17", 4, 0, 8192, NULL, NULL, NULL }, /* Lucene/ES segment */
 	{ "innodb",(const uint8_t *)"\x00\x00\x00\x00", 4, INNODB_FSP_NOT_USED, 65536,
@@ -358,13 +451,22 @@ recover_carve_check(recovery_context_t *ctx, void *buf,
 		write_all(outfd, data, bsize);
 		total_bytes = bsize;
 
-		/* Decide stop condition: known total or terminator search */
+		/* The file (and its first box/header) starts at base_fsb. */
+		xfs_fsblock_t base_fsb =
+			(xfs_fsblock_t)agno * mp->m_sb.sb_agblocks + agbno;
+
+		/* Decide stop condition: exact length via multi-block header parse
+		 * (mp4 ISO-BMFF box walk), known total (sqlite/innodb/bmp), or fall
+		 * back to the format's block cap. */
 		int target_blocks = 0;
-		if (sig->total_blocks) {
-			target_blocks = sig->total_blocks(data, bsize);
-			if (target_blocks <= 0)
-				target_blocks = sig->max_blocks;
+		uint64_t exact_total = 0;   /* exact byte length from length_fn */
+		if (sig->length_fn) {
+			exact_total = sig->length_fn(ctx, base_fsb, bsize);
+			if (exact_total > 0)
+				target_blocks = (int)((exact_total + bsize - 1) / bsize);
 		}
+		if (target_blocks <= 0 && sig->total_blocks)
+			target_blocks = sig->total_blocks(data, bsize);
 
 		/* Continuation reads: read consecutive disk blocks at
 		 * device fd offsets contiguous with the original.  We
@@ -377,8 +479,6 @@ recover_carve_check(recovery_context_t *ctx, void *buf,
 		 *   3. blocks_written >= sig->max_blocks (safety cap) */
 		void *cbuf = malloc(bsize);
 		if (cbuf) {
-			xfs_fsblock_t base_fsb =
-				(xfs_fsblock_t)agno * mp->m_sb.sb_agblocks + agbno;
 			int max = sig->max_blocks > 0 ? sig->max_blocks : 1;
 			if (target_blocks > 0 && target_blocks < max)
 				max = target_blocks;
@@ -412,9 +512,20 @@ recover_carve_check(recovery_context_t *ctx, void *buf,
 		if (sig->exact_bytes) {
 			uint64_t eb = sig->exact_bytes(data);
 			if (eb > 0 && eb <= total_bytes) {
-				ftruncate(outfd, (off_t)eb);
-				total_bytes = eb;
+				if (ftruncate(outfd, (off_t)eb) == 0)
+					total_bytes = eb;
 			}
+		}
+
+		/* length_fn (mp4 ISO-BMFF box walk) sizes the file exactly even though
+		 * it isn't block-aligned; trim the block-padded carve to the precise
+		 * byte count so the output hashes identically to the original.  If the
+		 * carve came up short (contiguity break -> total_bytes < exact_total)
+		 * we leave the partial file as-is — it won't match, but we never claim
+		 * a false FULL. */
+		if (exact_total > 0 && exact_total <= total_bytes) {
+			if (ftruncate(outfd, (off_t)exact_total) == 0)
+				total_bytes = exact_total;
 		}
 
 		close(outfd);

@@ -301,11 +301,15 @@ walk_extents_btree_block(recovery_context_t *ctx,
 			xfs_bmbt_maxrecs(mp, mp->m_sb.sb_blocksize, 1));
 		rec = XFS_BMBT_REC_ADDR(mp, block, 1);
 
-		/* Grow extent array */
-		ri->extents = realloc(ri->extents,
+		/* Grow extent array.  Use a temp: on realloc() failure the original
+		 * buffer is NOT freed, so assigning directly would leak it AND leave
+		 * ri->extents NULL while ri->n_extents is still non-zero — a later
+		 * deref/free would crash.  Keep the old pointer on failure. */
+		void *_new = realloc(ri->extents,
 			(ri->n_extents + nrecs) * sizeof(*ri->extents));
-		if (!ri->extents)
+		if (!_new)
 			return -1;
+		ri->extents = _new;
 
 		for (i = 0; i < nrecs; i++) {
 			xfs_bmbt_irec_t irec;

@@ -655,7 +655,11 @@ scan_journal_window(recovery_context_t *ctx, FILE *outfd,
  *     use earliest valid snapshot (= di_mode != 0, has DEXT or DDATA),
  *     emitting through the regular C1 path.  This preserves M5 behavior.
  */
-#define MAX_JINJ_INO       4096
+/* Cap on distinct inodes tracked for journal-aware replay.  4096 was too low
+ * for a busy filesystem and silently dropped snapshots for ino #4097+.  Each
+ * bucket is ~588 B, so 65536 costs ~38 MiB of BSS — cheap relative to the
+ * 100+ GiB images we scan. */
+#define MAX_JINJ_INO       65536
 #define MAX_JINJ_PER_INO   8
 struct jinj_snap_buf {
 	uint64_t  di_lsn;

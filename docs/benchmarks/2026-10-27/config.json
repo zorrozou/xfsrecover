@@ -1,0 +1,34 @@
+{
+  "versions": [
+    [
+      "github-before",
+      "c2d7243",
+      "/home/ubuntu/xfsrecover-ab-20261027/sources/github-before/build/db/xfsrecover"
+    ],
+    [
+      "internal-before",
+      "67f6b64",
+      "/home/ubuntu/xfsrecover-ab-20261027/sources/internal-before/build/db/xfsrecover"
+    ],
+    [
+      "audit-after",
+      "e070e9f",
+      "/home/ubuntu/xfsrecover-ab-20261027/sources/audit-after/build/db/xfsrecover"
+    ]
+  ],
+  "seeds": [
+    20261027,
+    20261028
+  ],
+  "scenarios": [
+    "mapping-32bit-counts",
+    "mapping-nrext64",
+    "bmbt-core",
+    "journal-core-loss",
+    "rm-clean",
+    "rm-shutdown",
+    "rm-overwrite",
+    "reformat-xfs"
+  ],
+  "max_output_mib": 4096
+}

@@ -104,3 +104,22 @@ UBSAN_OPTIONS=halt_on_error=1 meson test -C build-asan --print-errorlogs
 单元测试覆盖编码块地址、短尾 AG、RT 块单位、缺失 RT 设备、短读/配额、fork/xattr 边界、输出软/硬链接、journal 事务提交与分片、generation、绕回/扩展头和 CRC。`M9/tc_inj_multilevel_bmbt_c1.sh` 验证 8192 extent 的三层 BMBT 和 64 MiB 稀疏文件哈希，并在清除盘上 inode 核心后强制核验 C4 DEXT/DBROOT 候选哈希。
 
 M0–M8 的历史用例多数验证行为或标记，不等于逐字节内容正确。`local-run.sh` 将各设备档位映射到同一个小镜像，因此其 PASS 不能证明 TB 级容量适配。用例集没有覆盖所有 XFS 新特性或真实断电时序。
+
+## 同镜像旧新版配对对比
+
+`compare_versions.py` 在 Linux 上新建私有 loop 文件镜像，冻结后给各版本使用独立副本。原件留在镜像外，逐文件比较 SHA-256，并区分独立完整文件、嵌在更大输出中的完整字节、部分内容和未命中。它不接受已有块设备。需要 root、Python 3.10+、xfsprogs、mount/losetup 和 GNU cp；需准备足够磁盘空间保存镜像与候选。
+
+先将三个固定提交分别导出并用同一构建配置编译，然后运行（替换二进制绝对路径；工作目录必须专用于本次测试）：
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 python3 testfw/test_compare_versions.py
+sudo python3 testfw/compare_versions.py --work /var/tmp/xfsrecover-ab-new \
+  --version github-before:c2d7243:/absolute/github-before/build/db/xfsrecover \
+  --version internal-before:67f6b64:/absolute/internal-before/build/db/xfsrecover \
+  --version audit-after:e070e9f:/absolute/audit-after/build/db/xfsrecover \
+  --seeds 20261027 20261028 --max-output-mib 4096
+```
+
+默认运行 8 个场景，可用 `--scenarios` 选择子集。每个场景保留冻结镜像、原件、fixture.json；每个版本保留输出、run.log、result.json；总表为 results.json。重复相同配置会跳过已有结果，因此更换二进制时必须使用新的工作目录，不能把旧结果当作重跑结果。恢复进程限时和限内存，评分进程不受该限制。
+
+同种子控制载荷而非文件系统 UUID 或分配时序；跨机器重建不保证镜像哈希相同。需要严格复核某次结果时，应使用该次冻结镜像与原件。已完成的三版本配对结果、指标定义与限制见 [2026-10 对比报告](comparison-2026-10.md)。

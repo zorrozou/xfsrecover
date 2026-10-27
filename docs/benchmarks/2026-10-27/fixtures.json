@@ -1,0 +1,4234 @@
+[
+  {
+    "scenario": "bmbt-core",
+    "seed": 20261027,
+    "geometry": {
+      "agblocks": 68267,
+      "agblklog": 17,
+      "inopblog": 3,
+      "blocksize": 4096,
+      "inodesize": 512,
+      "features_incompat": 43
+    },
+    "bmbt_root": "u3.bmbt.level = 2\n",
+    "flags": [
+      "-q",
+      "-r",
+      "-s",
+      "-P",
+      "-X",
+      "-M",
+      "4096",
+      "-J"
+    ],
+    "records": [
+      {
+        "name": "fragmented.bin",
+        "kind": "bmbt",
+        "ino": 131,
+        "size": 67108864,
+        "sha256": "4d2f3f5fd7643cc8fbb112ca9a9035a302b3ef628023a6155c3c538d6417499b",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/bmbt-core-20261027/originals/fragmented.bin",
+        "fingerprints": [
+          "2752a6d24472720a41b4e2f1ac3713141de389baa380de6ed5fa9e3b2eeec4c6",
+          "79a40e9cb7030ab92c3065b9baf3a71e674de99a06947314b9d10aa87c360f03",
+          "06a61e679e0ede6d7451b239f6fcf689ac9fae0ca8dfc1992105e2719040d6ce",
+          "aa021c7b2382492890416c76db9d32187907c7f3e75824448e5d1bd9ba095971"
+        ],
+        "post_damage_inode": "core.gen = 137263459"
+      }
+    ],
+    "image": "/home/ubuntu/xfsrecover-ab-20261027/matrix/bmbt-core-20261027/golden.img",
+    "image_sha256": "390f8d3470442ad4d1bfdf483af11cf37df8f248de3da5a0582976417d5049a9"
+  },
+  {
+    "scenario": "bmbt-core",
+    "seed": 20261028,
+    "geometry": {
+      "agblocks": 68267,
+      "agblklog": 17,
+      "inopblog": 3,
+      "blocksize": 4096,
+      "inodesize": 512,
+      "features_incompat": 43
+    },
+    "bmbt_root": "u3.bmbt.level = 2\n",
+    "flags": [
+      "-q",
+      "-r",
+      "-s",
+      "-P",
+      "-X",
+      "-M",
+      "4096",
+      "-J"
+    ],
+    "records": [
+      {
+        "name": "fragmented.bin",
+        "kind": "bmbt",
+        "ino": 131,
+        "size": 67108864,
+        "sha256": "08fbebbc6c629f032f66b664527f059ccf9f4534fdf8f862ea87fa8b42dc2ef6",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/bmbt-core-20261028/originals/fragmented.bin",
+        "fingerprints": [
+          "58684a43bd8bd901567e99758cdc89f894fab23b87b6b0982b19ded300da6837",
+          "cadf2c0986371abc3fe1abbb3e7037d88ed549910ff3d3e8d6e0a828543d4881",
+          "25e4a80f424f23925f025af758d5b6b822ef08eec8182b800825327f65053357",
+          "4b9490a392749dbda6093401eef6d779585a0ee6fca1859844092724e66d7f95"
+        ],
+        "post_damage_inode": "core.gen = 2940675747"
+      }
+    ],
+    "image": "/home/ubuntu/xfsrecover-ab-20261027/matrix/bmbt-core-20261028/golden.img",
+    "image_sha256": "18c5bbf2fc037c9f13c432539c8720a4ac581bf8025d9d7fa49b0f5b8373567a"
+  },
+  {
+    "scenario": "journal-core-loss",
+    "seed": 20261027,
+    "geometry": {
+      "agblocks": 68267,
+      "agblklog": 17,
+      "inopblog": 3,
+      "blocksize": 4096,
+      "inodesize": 512,
+      "features_incompat": 43
+    },
+    "bmbt_root": "u3.bmbt.level = 2\n",
+    "flags": [
+      "-q",
+      "-r",
+      "-s",
+      "-P",
+      "-X",
+      "-M",
+      "4096"
+    ],
+    "records": [
+      {
+        "name": "fragmented.bin",
+        "kind": "bmbt",
+        "ino": 131,
+        "size": 67108864,
+        "sha256": "4d2f3f5fd7643cc8fbb112ca9a9035a302b3ef628023a6155c3c538d6417499b",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/journal-core-loss-20261027/originals/fragmented.bin",
+        "fingerprints": [
+          "2752a6d24472720a41b4e2f1ac3713141de389baa380de6ed5fa9e3b2eeec4c6",
+          "79a40e9cb7030ab92c3065b9baf3a71e674de99a06947314b9d10aa87c360f03",
+          "06a61e679e0ede6d7451b239f6fcf689ac9fae0ca8dfc1992105e2719040d6ce",
+          "aa021c7b2382492890416c76db9d32187907c7f3e75824448e5d1bd9ba095971"
+        ],
+        "post_damage_inode": "core.gen = 2189579408"
+      },
+      {
+        "name": "extent.bin",
+        "kind": "dext",
+        "ino": 132,
+        "size": 65536,
+        "sha256": "7212693108758b4537ca7b290e90cb0dfdcfbacacf9f87783e939b728a16218f",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/journal-core-loss-20261027/originals/extent.bin",
+        "fingerprints": [
+          "f81909954f7524533ab562b0a7ad808a3438f278abb2d624757c7959d267e06b",
+          "4453a2e2363ab12d4fe8f707ddde0ac3d8ee2463292da193ad3cc9c2065dedff",
+          "6915ba2598eba9ed5a79fb9d62e841b0ca2523e84317986275055889cf3a03be",
+          "530e3d21dffd2e7ee7b9f00b171ca02abcf3512570d7fd99e0d964538fe88c2b",
+          "c76724b630f9e3e55a6235992e4d482473baef754a0f19addb4d1df6273a3f4d"
+        ],
+        "post_damage_inode": "core.gen = 2464515339"
+      }
+    ],
+    "image": "/home/ubuntu/xfsrecover-ab-20261027/matrix/journal-core-loss-20261027/golden.img",
+    "image_sha256": "5f0faec87dac7ea5b6b53fe5eeac445e26baef52855a9f63e36cb04ebf0452ac"
+  },
+  {
+    "scenario": "journal-core-loss",
+    "seed": 20261028,
+    "geometry": {
+      "agblocks": 68267,
+      "agblklog": 17,
+      "inopblog": 3,
+      "blocksize": 4096,
+      "inodesize": 512,
+      "features_incompat": 43
+    },
+    "bmbt_root": "u3.bmbt.level = 2\n",
+    "flags": [
+      "-q",
+      "-r",
+      "-s",
+      "-P",
+      "-X",
+      "-M",
+      "4096"
+    ],
+    "records": [
+      {
+        "name": "fragmented.bin",
+        "kind": "bmbt",
+        "ino": 131,
+        "size": 67108864,
+        "sha256": "08fbebbc6c629f032f66b664527f059ccf9f4534fdf8f862ea87fa8b42dc2ef6",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/journal-core-loss-20261028/originals/fragmented.bin",
+        "fingerprints": [
+          "58684a43bd8bd901567e99758cdc89f894fab23b87b6b0982b19ded300da6837",
+          "cadf2c0986371abc3fe1abbb3e7037d88ed549910ff3d3e8d6e0a828543d4881",
+          "25e4a80f424f23925f025af758d5b6b822ef08eec8182b800825327f65053357",
+          "4b9490a392749dbda6093401eef6d779585a0ee6fca1859844092724e66d7f95"
+        ],
+        "post_damage_inode": "core.gen = 267751973"
+      },
+      {
+        "name": "extent.bin",
+        "kind": "dext",
+        "ino": 132,
+        "size": 65536,
+        "sha256": "a38390d869d04e71f7a495877bbe2cef0b2c7dd5a39d8c5f988f389de4843816",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/journal-core-loss-20261028/originals/extent.bin",
+        "fingerprints": [
+          "e53d0760a8c9d1c5733431c7cf53f6748f1c2ff09eb845dfcffd2ea86a08f8a0",
+          "2c1fa070bcc822cfa0799292e136c20a117973aeb10a0fd370afdccedf0aa7cc",
+          "cfca4f8a662861eee5cc48b6289c1694f56c59e80b7010424eb3272080af2ed9",
+          "c2d670510b8a9841ce4be8ed6514b25b552f8a8348b41dba24785c35263307d8",
+          "71798701d24029122bd524ff12fd882bb6772823b7151ada0194472100fbcff4"
+        ],
+        "post_damage_inode": "core.gen = 3186216684"
+      }
+    ],
+    "image": "/home/ubuntu/xfsrecover-ab-20261027/matrix/journal-core-loss-20261028/golden.img",
+    "image_sha256": "39f465d183f9fa15977e27e8ca0cfe0992fa0271b6c025ff79018b7a961df361"
+  },
+  {
+    "scenario": "mapping-32bit-counts",
+    "seed": 20261027,
+    "geometry": {
+      "agblocks": 68267,
+      "agblklog": 17,
+      "inopblog": 3,
+      "blocksize": 4096,
+      "inodesize": 512,
+      "features_incompat": 11
+    },
+    "unwritten_bmap": "data offset 0 startblock 24 (0/24) count 16 flag 1\n",
+    "flags": [
+      "-q",
+      "-r",
+      "-s",
+      "-J",
+      "-P",
+      "-X",
+      "-M",
+      "4096"
+    ],
+    "records": [
+      {
+        "name": "sparse-0.bin",
+        "kind": "sparse",
+        "ino": 2097281,
+        "size": 2097159,
+        "sha256": "fa96d7ee7e08db544c6edd7ad433c763d296cc8656b29f3dea0f9947c2f20ea7",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-32bit-counts-20261027/originals/sparse-0.bin",
+        "fingerprints": [
+          "2752a6d24472720a41b4e2f1ac3713141de389baa380de6ed5fa9e3b2eeec4c6",
+          "000000000000000000000000000062a68430315563e1fcafd15bf31a8d595ae3"
+        ],
+        "post_damage_inode": "core.gen = 660420621"
+      },
+      {
+        "name": "sparse-1.bin",
+        "kind": "sparse",
+        "ino": 2097283,
+        "size": 2097159,
+        "sha256": "e752bf7bdd9ab39b15edb2846f97ae17ac4194fd94bb9f2e9ab7dd7cd34717ee",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-32bit-counts-20261027/originals/sparse-1.bin",
+        "fingerprints": [
+          "490104e3b8f3d44e64d35722a6a88c08f908ca1fdfde006bb1a029d57edd05b0",
+          "00000000000000000000000000002712d769c33638064f5b2fe61da9fec9fa37"
+        ],
+        "post_damage_inode": "core.gen = 4100573658"
+      },
+      {
+        "name": "sparse-2.bin",
+        "kind": "sparse",
+        "ino": 2097285,
+        "size": 2097159,
+        "sha256": "77f718be64e4dbf4274695a05ae485673747190052ec5b86b59f91da5f874c50",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-32bit-counts-20261027/originals/sparse-2.bin",
+        "fingerprints": [
+          "526eba93f7e2fbd1fbeed638ae1aec765c4bd1f78e4dd25ff93aefde31855be3",
+          "00000000000000000000000000006c72760e77fa4362a11be9549d656dd0929c"
+        ],
+        "post_damage_inode": "core.gen = 3273886608"
+      },
+      {
+        "name": "sparse-3.bin",
+        "kind": "sparse",
+        "ino": 2097287,
+        "size": 2097159,
+        "sha256": "0ce1f6a4d5a361c5657dd0d159c82d1f115160b764c8956c3d04674433106f59",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-32bit-counts-20261027/originals/sparse-3.bin",
+        "fingerprints": [
+          "8f66cc83168c0e2d45828dd4a29b9d911c07e2e10201af7eab33a24c0c2f6a95",
+          "00000000000000000000000000003bebb76701e956c4b3850188a1eade75a55a"
+        ],
+        "post_damage_inode": "core.gen = 2150049345"
+      },
+      {
+        "name": "sparse-4.bin",
+        "kind": "sparse",
+        "ino": 2097289,
+        "size": 2097159,
+        "sha256": "d0c349debe2086a44802755ab926b4ebe8b7c92fbefa63bf2917fb428995cddf",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-32bit-counts-20261027/originals/sparse-4.bin",
+        "fingerprints": [
+          "4778f459ac41fa0f37a049e5569c37ea135fe9f4cf862d123b40a9b95a343173",
+          "00000000000000000000000000005df37c55830f90a91147b23db697b6e83867"
+        ],
+        "post_damage_inode": "core.gen = 3416173388"
+      },
+      {
+        "name": "sparse-5.bin",
+        "kind": "sparse",
+        "ino": 2097291,
+        "size": 2097159,
+        "sha256": "150eadc309d4b082afc94c27d7cdce7f6433c49588799064237cc2fc7fe59b62",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-32bit-counts-20261027/originals/sparse-5.bin",
+        "fingerprints": [
+          "d6720072f53158be1688d5f7e50b2ee1ab3b90964c19fe589346e56327bec942",
+          "0000000000000000000000000000d53173c20cd979a7599fbb4b3a634792f6bd"
+        ],
+        "post_damage_inode": "core.gen = 846747119"
+      },
+      {
+        "name": "sparse-6.bin",
+        "kind": "sparse",
+        "ino": 2097293,
+        "size": 2097159,
+        "sha256": "4ad72930d08109e50ec44a5b59aadf5f1881dd7b84f3eb7f55517951d6b43818",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-32bit-counts-20261027/originals/sparse-6.bin",
+        "fingerprints": [
+          "542da484a17723c3222a5e9f3e81ced0bbd3dcb4bb2025b455b510f2a4ca7f7a",
+          "0000000000000000000000000000f033adec08deaa8a8ec5810d25c1ec0ff532"
+        ],
+        "post_damage_inode": "core.gen = 1953798590"
+      },
+      {
+        "name": "sparse-7.bin",
+        "kind": "sparse",
+        "ino": 2097295,
+        "size": 2097159,
+        "sha256": "b8e30ba8b21b013590fe9c5d47af78c9e1f2cb044ca36a7ae925027d9e58fb77",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-32bit-counts-20261027/originals/sparse-7.bin",
+        "fingerprints": [
+          "a7201790221e99670c1d7f63ea099af65b4a0542fdb0c791c4673c7d7981fdb0",
+          "0000000000000000000000000000cac6eaa5b25514134b9d32b6463480d1a5e5"
+        ],
+        "post_damage_inode": "core.gen = 2195177113"
+      },
+      {
+        "name": "sparse-8.bin",
+        "kind": "sparse",
+        "ino": 2097297,
+        "size": 2097159,
+        "sha256": "1213a8ad20cc473831547d10536f3e6cebe7ac0e4bfc84e91ace76545f28d666",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-32bit-counts-20261027/originals/sparse-8.bin",
+        "fingerprints": [
+          "8ed21205121e3bce5af4a3eaf5ae7c6bcd75e00a172ee4b65ee95149c4619041",
+          "00000000000000000000000000006dbfe20231abd7d56612a844dbf3d693b59f"
+        ],
+        "post_damage_inode": "core.gen = 3825063073"
+      },
+      {
+        "name": "sparse-9.bin",
+        "kind": "sparse",
+        "ino": 2097299,
+        "size": 2097159,
+        "sha256": "c960ec13e780a85b19d9ef0343bd800a071a2907de654f8db3ea09d56ca8a06b",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-32bit-counts-20261027/originals/sparse-9.bin",
+        "fingerprints": [
+          "e1d1bbbc5be73f8bf92f9792ab0829ef427a43cb9e477910d579bdcbb18dfc0a",
+          "000000000000000000000000000010c93008b143690fdd94529235a169e8ced3"
+        ],
+        "post_damage_inode": "core.gen = 3166665160"
+      },
+      {
+        "name": "sparse-10.bin",
+        "kind": "sparse",
+        "ino": 2097301,
+        "size": 2097159,
+        "sha256": "9d7a20536c4e25e35093559971c088515f1a6afa2f529bc706ed6cab8ff14743",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-32bit-counts-20261027/originals/sparse-10.bin",
+        "fingerprints": [
+          "0aa695dd7bb0039503122252b4d0e514d9e03c5b02ed3346eb05e746429c5e9e",
+          "000000000000000000000000000007755c4d02f99f3633e3ba3558318e83745f"
+        ],
+        "post_damage_inode": "core.gen = 3222399191"
+      },
+      {
+        "name": "sparse-11.bin",
+        "kind": "sparse",
+        "ino": 2097303,
+        "size": 2097159,
+        "sha256": "b8bfb64c9f6585e66bbe94ef65226719871a87dad60a6366fe5ae4d7426ffb61",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-32bit-counts-20261027/originals/sparse-11.bin",
+        "fingerprints": [
+          "33d73b56e7fea3a1cd05a3b7cd28550e4036639bae232ed8d2a2c9cf6a4871eb",
+          "0000000000000000000000000000637392fb060d79d37fc5d33fef56f9553c69"
+        ],
+        "post_damage_inode": "core.gen = 938171623"
+      },
+      {
+        "name": "empty",
+        "kind": "empty",
+        "ino": 143,
+        "size": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-32bit-counts-20261027/originals/empty",
+        "fingerprints": [],
+        "post_damage_inode": "core.gen = 23355056"
+      },
+      {
+        "name": "all-hole",
+        "kind": "all-hole",
+        "ino": 144,
+        "size": 65536,
+        "sha256": "de2f256064a0af797747c2b97505dc0b9f3df0de4f489eac731c23ae9ca9cc31",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-32bit-counts-20261027/originals/all-hole",
+        "fingerprints": [],
+        "post_damage_inode": "core.gen = 1084063824"
+      },
+      {
+        "name": "unwritten",
+        "kind": "unwritten",
+        "ino": 145,
+        "size": 65536,
+        "sha256": "de2f256064a0af797747c2b97505dc0b9f3df0de4f489eac731c23ae9ca9cc31",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-32bit-counts-20261027/originals/unwritten",
+        "fingerprints": [],
+        "post_damage_inode": "core.gen = 125678513"
+      },
+      {
+        "name": "rmap-sparse",
+        "kind": "rmap-core-loss",
+        "ino": 146,
+        "size": 1052672,
+        "sha256": "eb320636c42b48d7a976860df63bef45dbf2c8007586cfc4bb32ec08246b51ee",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-32bit-counts-20261027/originals/rmap-sparse",
+        "fingerprints": [
+          "e3616ca9ddb41a3b17cb570378865756a2dfab8ee9431e3c7a7ee8857e0cac1d",
+          "5f4dffee976d3baae8c9e6c55920540484e59f17935919a8ca2f6b7b1319827b"
+        ],
+        "post_damage_inode": "core.gen = 281610672"
+      }
+    ],
+    "image": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-32bit-counts-20261027/golden.img",
+    "image_sha256": "8779365c043f07943cb24fd55cbd689bcb5d479a7f24cdaf0ebc01936ff40f49"
+  },
+  {
+    "scenario": "mapping-32bit-counts",
+    "seed": 20261028,
+    "geometry": {
+      "agblocks": 68267,
+      "agblklog": 17,
+      "inopblog": 3,
+      "blocksize": 4096,
+      "inodesize": 512,
+      "features_incompat": 11
+    },
+    "unwritten_bmap": "data offset 0 startblock 24 (0/24) count 16 flag 1\n",
+    "flags": [
+      "-q",
+      "-r",
+      "-s",
+      "-J",
+      "-P",
+      "-X",
+      "-M",
+      "4096"
+    ],
+    "records": [
+      {
+        "name": "sparse-0.bin",
+        "kind": "sparse",
+        "ino": 2097281,
+        "size": 2097159,
+        "sha256": "81667f94a66b83cdf712424c637793b7ce17de28316d67bb49de4473a2ca79d2",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-32bit-counts-20261028/originals/sparse-0.bin",
+        "fingerprints": [
+          "58684a43bd8bd901567e99758cdc89f894fab23b87b6b0982b19ded300da6837",
+          "00000000000000000000000000003a6d3d678ac6b479323ebd3d437f1df1bef5"
+        ],
+        "post_damage_inode": "core.gen = 2063402503"
+      },
+      {
+        "name": "sparse-1.bin",
+        "kind": "sparse",
+        "ino": 2097283,
+        "size": 2097159,
+        "sha256": "01e29466cd2f2387d2f7aaf0c4c77829aa6ace55f98364f8dea931fcb2b5dd5f",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-32bit-counts-20261028/originals/sparse-1.bin",
+        "fingerprints": [
+          "50ae209bc046e8bfb3051d73640258aa0b59cfa34af5632d5551e7f7ed977a58",
+          "0000000000000000000000000000472d37183124705c96f4f3f0641a40d77cc4"
+        ],
+        "post_damage_inode": "core.gen = 3269150806"
+      },
+      {
+        "name": "sparse-2.bin",
+        "kind": "sparse",
+        "ino": 2097285,
+        "size": 2097159,
+        "sha256": "6fa065128dfb6c07ce0718f478d98672592e1e6141c5c40927fa7958487f33e3",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-32bit-counts-20261028/originals/sparse-2.bin",
+        "fingerprints": [
+          "8d0ce6d74dd17414f6f6c15866acef00d982e67577be203b7b97a2deb884b9b8",
+          "000000000000000000000000000070e443e3c3dc49d92a414d8ee63ead1e1218"
+        ],
+        "post_damage_inode": "core.gen = 3340190198"
+      },
+      {
+        "name": "sparse-3.bin",
+        "kind": "sparse",
+        "ino": 2097287,
+        "size": 2097159,
+        "sha256": "14dd85a63fef458ce0369dd886184b0eb2bc113bf0a2fe78afbd69938bc52319",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-32bit-counts-20261028/originals/sparse-3.bin",
+        "fingerprints": [
+          "7d21a38694011c00f3ce18961875689ae541d8ad1f953c6c473d04ebc6960cac",
+          "000000000000000000000000000084dea3ebeed13e9825ea822ac2fe9bf34d2b"
+        ],
+        "post_damage_inode": "core.gen = 578116513"
+      },
+      {
+        "name": "sparse-4.bin",
+        "kind": "sparse",
+        "ino": 2097289,
+        "size": 2097159,
+        "sha256": "c3ecd0b8d9c87fa848b1be09d4365844a6273e329eddaafe0828f8588449a6dd",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-32bit-counts-20261028/originals/sparse-4.bin",
+        "fingerprints": [
+          "3488019b73caa4e9a8550e3672ac6ba896506d10e8207c320b4d22c746ac33ad",
+          "0000000000000000000000000000e2db8d57b21b3bd6e850236c9a845f4b9717"
+        ],
+        "post_damage_inode": "core.gen = 120814844"
+      },
+      {
+        "name": "sparse-5.bin",
+        "kind": "sparse",
+        "ino": 2097291,
+        "size": 2097159,
+        "sha256": "d3d065abc4ee66425839d85eb4cda5efeaef3e4389f7a2a3e8db3ee13c7deb8c",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-32bit-counts-20261028/originals/sparse-5.bin",
+        "fingerprints": [
+          "39e86924399f76ded5045cbc0390614b465501f03c33736b2aa3d66282d89459",
+          "0000000000000000000000000000b34a8b7db536a7ab165bffe91d31f174fb8a"
+        ],
+        "post_damage_inode": "core.gen = 3522258410"
+      },
+      {
+        "name": "sparse-6.bin",
+        "kind": "sparse",
+        "ino": 2097293,
+        "size": 2097159,
+        "sha256": "053893e2b4980eece1ea4263570d931496c9b96385137e71f86f21a1b6e0337a",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-32bit-counts-20261028/originals/sparse-6.bin",
+        "fingerprints": [
+          "57fbb0fe25dd23fe833ff54488d03bc7f0f7b38dac881a1290a1e53b4abf4bef",
+          "00000000000000000000000000008e8c02f7559f0e54acd10cdbb3c44ace7d23"
+        ],
+        "post_damage_inode": "core.gen = 3524440227"
+      },
+      {
+        "name": "sparse-7.bin",
+        "kind": "sparse",
+        "ino": 2097295,
+        "size": 2097159,
+        "sha256": "2009d1e038b6b7e8ca1b9f2ccc3ecfd1796e5eafe880e3c330e13f1eb58c1c8b",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-32bit-counts-20261028/originals/sparse-7.bin",
+        "fingerprints": [
+          "af59fcc1b27f75b56972c9359521d8b173420e9157fb81b32d2aaeb6695d6234",
+          "0000000000000000000000000000110d7cd0efd573e512707c313c56e7f45ece"
+        ],
+        "post_damage_inode": "core.gen = 3818631778"
+      },
+      {
+        "name": "sparse-8.bin",
+        "kind": "sparse",
+        "ino": 2097297,
+        "size": 2097159,
+        "sha256": "3368d87ef3d0c18ec993a27563851203c479ca57249a6b16002dcb0b53b289aa",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-32bit-counts-20261028/originals/sparse-8.bin",
+        "fingerprints": [
+          "23dc20f09887cc2252ca18a0791011afaa2e07ed10c28d71944898ac7a9af559",
+          "00000000000000000000000000001dd3cffae565371c2787d3a7825903958da2"
+        ],
+        "post_damage_inode": "core.gen = 1876485002"
+      },
+      {
+        "name": "sparse-9.bin",
+        "kind": "sparse",
+        "ino": 2097299,
+        "size": 2097159,
+        "sha256": "54872b309a96c931fb0057962bac59f5aefe2a6419bc88dcf3ec3565c3270b6f",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-32bit-counts-20261028/originals/sparse-9.bin",
+        "fingerprints": [
+          "3c473d4b12aea578090f564561af2fe2934c95f07eca73e8ddceb2024b87d90b",
+          "000000000000000000000000000083ca888cf879700f667ab922d0064b45f33a"
+        ],
+        "post_damage_inode": "core.gen = 162055251"
+      },
+      {
+        "name": "sparse-10.bin",
+        "kind": "sparse",
+        "ino": 2097301,
+        "size": 2097159,
+        "sha256": "130d14715f458a0f9c2662ccdbf7c17e8176d343e40495a39cad5276bbc6d9a2",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-32bit-counts-20261028/originals/sparse-10.bin",
+        "fingerprints": [
+          "03656fd06bd92153e8617083cb8c49e457f067e101e4a7145b7083ac9ef5c7d2",
+          "00000000000000000000000000008451b7dc107dd0511d41914c681203e8088b"
+        ],
+        "post_damage_inode": "core.gen = 958115181"
+      },
+      {
+        "name": "sparse-11.bin",
+        "kind": "sparse",
+        "ino": 2097303,
+        "size": 2097159,
+        "sha256": "1bd7e8efacd935f3304a6fc7a8f55ba696a477a28fe4d44e73f3cc1b43c53f2c",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-32bit-counts-20261028/originals/sparse-11.bin",
+        "fingerprints": [
+          "a06610cb38194ad2055eda27d2e6233e658ce8b4aadbe1b426ad6eeb0a19af77",
+          "0000000000000000000000000000e81445faf81f256255a10ef6ea17a841b067"
+        ],
+        "post_damage_inode": "core.gen = 1280745702"
+      },
+      {
+        "name": "empty",
+        "kind": "empty",
+        "ino": 143,
+        "size": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-32bit-counts-20261028/originals/empty",
+        "fingerprints": [],
+        "post_damage_inode": "core.gen = 2532933539"
+      },
+      {
+        "name": "all-hole",
+        "kind": "all-hole",
+        "ino": 144,
+        "size": 65536,
+        "sha256": "de2f256064a0af797747c2b97505dc0b9f3df0de4f489eac731c23ae9ca9cc31",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-32bit-counts-20261028/originals/all-hole",
+        "fingerprints": [],
+        "post_damage_inode": "core.gen = 3925392781"
+      },
+      {
+        "name": "unwritten",
+        "kind": "unwritten",
+        "ino": 145,
+        "size": 65536,
+        "sha256": "de2f256064a0af797747c2b97505dc0b9f3df0de4f489eac731c23ae9ca9cc31",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-32bit-counts-20261028/originals/unwritten",
+        "fingerprints": [],
+        "post_damage_inode": "core.gen = 3556836586"
+      },
+      {
+        "name": "rmap-sparse",
+        "kind": "rmap-core-loss",
+        "ino": 146,
+        "size": 1052672,
+        "sha256": "a6938e588aee06be934c28451ef813a1f6119bdbd930b8cbb0653f1bb7a3a802",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-32bit-counts-20261028/originals/rmap-sparse",
+        "fingerprints": [
+          "4f2472f93c840cc75a331a88356bdb068a9f0f1fe0958148bb271ed1b4f8d42b",
+          "2e0d2e4aa82ba9eed8bca17bebf9ea8a45381c1ae9588efaebfd0c7ddb5af870"
+        ],
+        "post_damage_inode": "core.gen = 1431313348"
+      }
+    ],
+    "image": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-32bit-counts-20261028/golden.img",
+    "image_sha256": "29b6845ac7e0acbea73c6a7b6dffbf6564c43d45e065880387de9dea8551b0c0"
+  },
+  {
+    "scenario": "mapping-nrext64",
+    "seed": 20261027,
+    "geometry": {
+      "agblocks": 68267,
+      "agblklog": 17,
+      "inopblog": 3,
+      "blocksize": 4096,
+      "inodesize": 512,
+      "features_incompat": 43
+    },
+    "unwritten_bmap": "data offset 0 startblock 24 (0/24) count 16 flag 1\n",
+    "flags": [
+      "-q",
+      "-r",
+      "-s",
+      "-J",
+      "-P",
+      "-X",
+      "-M",
+      "4096"
+    ],
+    "records": [
+      {
+        "name": "sparse-0.bin",
+        "kind": "sparse",
+        "ino": 2097281,
+        "size": 2097159,
+        "sha256": "fa96d7ee7e08db544c6edd7ad433c763d296cc8656b29f3dea0f9947c2f20ea7",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-nrext64-20261027/originals/sparse-0.bin",
+        "fingerprints": [
+          "2752a6d24472720a41b4e2f1ac3713141de389baa380de6ed5fa9e3b2eeec4c6",
+          "000000000000000000000000000062a68430315563e1fcafd15bf31a8d595ae3"
+        ],
+        "post_damage_inode": "core.gen = 2649879811"
+      },
+      {
+        "name": "sparse-1.bin",
+        "kind": "sparse",
+        "ino": 2097283,
+        "size": 2097159,
+        "sha256": "e752bf7bdd9ab39b15edb2846f97ae17ac4194fd94bb9f2e9ab7dd7cd34717ee",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-nrext64-20261027/originals/sparse-1.bin",
+        "fingerprints": [
+          "490104e3b8f3d44e64d35722a6a88c08f908ca1fdfde006bb1a029d57edd05b0",
+          "00000000000000000000000000002712d769c33638064f5b2fe61da9fec9fa37"
+        ],
+        "post_damage_inode": "core.gen = 4229801105"
+      },
+      {
+        "name": "sparse-2.bin",
+        "kind": "sparse",
+        "ino": 2097285,
+        "size": 2097159,
+        "sha256": "77f718be64e4dbf4274695a05ae485673747190052ec5b86b59f91da5f874c50",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-nrext64-20261027/originals/sparse-2.bin",
+        "fingerprints": [
+          "526eba93f7e2fbd1fbeed638ae1aec765c4bd1f78e4dd25ff93aefde31855be3",
+          "00000000000000000000000000006c72760e77fa4362a11be9549d656dd0929c"
+        ],
+        "post_damage_inode": "core.gen = 3602690293"
+      },
+      {
+        "name": "sparse-3.bin",
+        "kind": "sparse",
+        "ino": 2097287,
+        "size": 2097159,
+        "sha256": "0ce1f6a4d5a361c5657dd0d159c82d1f115160b764c8956c3d04674433106f59",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-nrext64-20261027/originals/sparse-3.bin",
+        "fingerprints": [
+          "8f66cc83168c0e2d45828dd4a29b9d911c07e2e10201af7eab33a24c0c2f6a95",
+          "00000000000000000000000000003bebb76701e956c4b3850188a1eade75a55a"
+        ],
+        "post_damage_inode": "core.gen = 1336440286"
+      },
+      {
+        "name": "sparse-4.bin",
+        "kind": "sparse",
+        "ino": 2097289,
+        "size": 2097159,
+        "sha256": "d0c349debe2086a44802755ab926b4ebe8b7c92fbefa63bf2917fb428995cddf",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-nrext64-20261027/originals/sparse-4.bin",
+        "fingerprints": [
+          "4778f459ac41fa0f37a049e5569c37ea135fe9f4cf862d123b40a9b95a343173",
+          "00000000000000000000000000005df37c55830f90a91147b23db697b6e83867"
+        ],
+        "post_damage_inode": "core.gen = 2606898346"
+      },
+      {
+        "name": "sparse-5.bin",
+        "kind": "sparse",
+        "ino": 2097291,
+        "size": 2097159,
+        "sha256": "150eadc309d4b082afc94c27d7cdce7f6433c49588799064237cc2fc7fe59b62",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-nrext64-20261027/originals/sparse-5.bin",
+        "fingerprints": [
+          "d6720072f53158be1688d5f7e50b2ee1ab3b90964c19fe589346e56327bec942",
+          "0000000000000000000000000000d53173c20cd979a7599fbb4b3a634792f6bd"
+        ],
+        "post_damage_inode": "core.gen = 1487845623"
+      },
+      {
+        "name": "sparse-6.bin",
+        "kind": "sparse",
+        "ino": 2097293,
+        "size": 2097159,
+        "sha256": "4ad72930d08109e50ec44a5b59aadf5f1881dd7b84f3eb7f55517951d6b43818",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-nrext64-20261027/originals/sparse-6.bin",
+        "fingerprints": [
+          "542da484a17723c3222a5e9f3e81ced0bbd3dcb4bb2025b455b510f2a4ca7f7a",
+          "0000000000000000000000000000f033adec08deaa8a8ec5810d25c1ec0ff532"
+        ],
+        "post_damage_inode": "core.gen = 4137067236"
+      },
+      {
+        "name": "sparse-7.bin",
+        "kind": "sparse",
+        "ino": 2097295,
+        "size": 2097159,
+        "sha256": "b8e30ba8b21b013590fe9c5d47af78c9e1f2cb044ca36a7ae925027d9e58fb77",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-nrext64-20261027/originals/sparse-7.bin",
+        "fingerprints": [
+          "a7201790221e99670c1d7f63ea099af65b4a0542fdb0c791c4673c7d7981fdb0",
+          "0000000000000000000000000000cac6eaa5b25514134b9d32b6463480d1a5e5"
+        ],
+        "post_damage_inode": "core.gen = 1491093028"
+      },
+      {
+        "name": "sparse-8.bin",
+        "kind": "sparse",
+        "ino": 2097297,
+        "size": 2097159,
+        "sha256": "1213a8ad20cc473831547d10536f3e6cebe7ac0e4bfc84e91ace76545f28d666",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-nrext64-20261027/originals/sparse-8.bin",
+        "fingerprints": [
+          "8ed21205121e3bce5af4a3eaf5ae7c6bcd75e00a172ee4b65ee95149c4619041",
+          "00000000000000000000000000006dbfe20231abd7d56612a844dbf3d693b59f"
+        ],
+        "post_damage_inode": "core.gen = 1765440184"
+      },
+      {
+        "name": "sparse-9.bin",
+        "kind": "sparse",
+        "ino": 2097299,
+        "size": 2097159,
+        "sha256": "c960ec13e780a85b19d9ef0343bd800a071a2907de654f8db3ea09d56ca8a06b",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-nrext64-20261027/originals/sparse-9.bin",
+        "fingerprints": [
+          "e1d1bbbc5be73f8bf92f9792ab0829ef427a43cb9e477910d579bdcbb18dfc0a",
+          "000000000000000000000000000010c93008b143690fdd94529235a169e8ced3"
+        ],
+        "post_damage_inode": "core.gen = 482623207"
+      },
+      {
+        "name": "sparse-10.bin",
+        "kind": "sparse",
+        "ino": 2097301,
+        "size": 2097159,
+        "sha256": "9d7a20536c4e25e35093559971c088515f1a6afa2f529bc706ed6cab8ff14743",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-nrext64-20261027/originals/sparse-10.bin",
+        "fingerprints": [
+          "0aa695dd7bb0039503122252b4d0e514d9e03c5b02ed3346eb05e746429c5e9e",
+          "000000000000000000000000000007755c4d02f99f3633e3ba3558318e83745f"
+        ],
+        "post_damage_inode": "core.gen = 1704504965"
+      },
+      {
+        "name": "sparse-11.bin",
+        "kind": "sparse",
+        "ino": 2097303,
+        "size": 2097159,
+        "sha256": "b8bfb64c9f6585e66bbe94ef65226719871a87dad60a6366fe5ae4d7426ffb61",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-nrext64-20261027/originals/sparse-11.bin",
+        "fingerprints": [
+          "33d73b56e7fea3a1cd05a3b7cd28550e4036639bae232ed8d2a2c9cf6a4871eb",
+          "0000000000000000000000000000637392fb060d79d37fc5d33fef56f9553c69"
+        ],
+        "post_damage_inode": "core.gen = 1107442757"
+      },
+      {
+        "name": "empty",
+        "kind": "empty",
+        "ino": 143,
+        "size": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-nrext64-20261027/originals/empty",
+        "fingerprints": [],
+        "post_damage_inode": "core.gen = 2440516989"
+      },
+      {
+        "name": "all-hole",
+        "kind": "all-hole",
+        "ino": 144,
+        "size": 65536,
+        "sha256": "de2f256064a0af797747c2b97505dc0b9f3df0de4f489eac731c23ae9ca9cc31",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-nrext64-20261027/originals/all-hole",
+        "fingerprints": [],
+        "post_damage_inode": "core.gen = 3224523953"
+      },
+      {
+        "name": "unwritten",
+        "kind": "unwritten",
+        "ino": 145,
+        "size": 65536,
+        "sha256": "de2f256064a0af797747c2b97505dc0b9f3df0de4f489eac731c23ae9ca9cc31",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-nrext64-20261027/originals/unwritten",
+        "fingerprints": [],
+        "post_damage_inode": "core.gen = 931252986"
+      },
+      {
+        "name": "rmap-sparse",
+        "kind": "rmap-core-loss",
+        "ino": 146,
+        "size": 1052672,
+        "sha256": "eb320636c42b48d7a976860df63bef45dbf2c8007586cfc4bb32ec08246b51ee",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-nrext64-20261027/originals/rmap-sparse",
+        "fingerprints": [
+          "e3616ca9ddb41a3b17cb570378865756a2dfab8ee9431e3c7a7ee8857e0cac1d",
+          "5f4dffee976d3baae8c9e6c55920540484e59f17935919a8ca2f6b7b1319827b"
+        ],
+        "post_damage_inode": "core.gen = 956120279"
+      }
+    ],
+    "image": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-nrext64-20261027/golden.img",
+    "image_sha256": "52de379d989423193b2d16e5da37afbdac1116f0f88bf9f925a4e6642ed45f6e"
+  },
+  {
+    "scenario": "mapping-nrext64",
+    "seed": 20261028,
+    "geometry": {
+      "agblocks": 68267,
+      "agblklog": 17,
+      "inopblog": 3,
+      "blocksize": 4096,
+      "inodesize": 512,
+      "features_incompat": 43
+    },
+    "unwritten_bmap": "data offset 0 startblock 24 (0/24) count 16 flag 1\n",
+    "flags": [
+      "-q",
+      "-r",
+      "-s",
+      "-J",
+      "-P",
+      "-X",
+      "-M",
+      "4096"
+    ],
+    "records": [
+      {
+        "name": "sparse-0.bin",
+        "kind": "sparse",
+        "ino": 2097281,
+        "size": 2097159,
+        "sha256": "81667f94a66b83cdf712424c637793b7ce17de28316d67bb49de4473a2ca79d2",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-nrext64-20261028/originals/sparse-0.bin",
+        "fingerprints": [
+          "58684a43bd8bd901567e99758cdc89f894fab23b87b6b0982b19ded300da6837",
+          "00000000000000000000000000003a6d3d678ac6b479323ebd3d437f1df1bef5"
+        ],
+        "post_damage_inode": "core.gen = 1919944914"
+      },
+      {
+        "name": "sparse-1.bin",
+        "kind": "sparse",
+        "ino": 2097283,
+        "size": 2097159,
+        "sha256": "01e29466cd2f2387d2f7aaf0c4c77829aa6ace55f98364f8dea931fcb2b5dd5f",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-nrext64-20261028/originals/sparse-1.bin",
+        "fingerprints": [
+          "50ae209bc046e8bfb3051d73640258aa0b59cfa34af5632d5551e7f7ed977a58",
+          "0000000000000000000000000000472d37183124705c96f4f3f0641a40d77cc4"
+        ],
+        "post_damage_inode": "core.gen = 1195249337"
+      },
+      {
+        "name": "sparse-2.bin",
+        "kind": "sparse",
+        "ino": 2097285,
+        "size": 2097159,
+        "sha256": "6fa065128dfb6c07ce0718f478d98672592e1e6141c5c40927fa7958487f33e3",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-nrext64-20261028/originals/sparse-2.bin",
+        "fingerprints": [
+          "8d0ce6d74dd17414f6f6c15866acef00d982e67577be203b7b97a2deb884b9b8",
+          "000000000000000000000000000070e443e3c3dc49d92a414d8ee63ead1e1218"
+        ],
+        "post_damage_inode": "core.gen = 2979194986"
+      },
+      {
+        "name": "sparse-3.bin",
+        "kind": "sparse",
+        "ino": 2097287,
+        "size": 2097159,
+        "sha256": "14dd85a63fef458ce0369dd886184b0eb2bc113bf0a2fe78afbd69938bc52319",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-nrext64-20261028/originals/sparse-3.bin",
+        "fingerprints": [
+          "7d21a38694011c00f3ce18961875689ae541d8ad1f953c6c473d04ebc6960cac",
+          "000000000000000000000000000084dea3ebeed13e9825ea822ac2fe9bf34d2b"
+        ],
+        "post_damage_inode": "core.gen = 3927434528"
+      },
+      {
+        "name": "sparse-4.bin",
+        "kind": "sparse",
+        "ino": 2097289,
+        "size": 2097159,
+        "sha256": "c3ecd0b8d9c87fa848b1be09d4365844a6273e329eddaafe0828f8588449a6dd",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-nrext64-20261028/originals/sparse-4.bin",
+        "fingerprints": [
+          "3488019b73caa4e9a8550e3672ac6ba896506d10e8207c320b4d22c746ac33ad",
+          "0000000000000000000000000000e2db8d57b21b3bd6e850236c9a845f4b9717"
+        ],
+        "post_damage_inode": "core.gen = 1294835455"
+      },
+      {
+        "name": "sparse-5.bin",
+        "kind": "sparse",
+        "ino": 2097291,
+        "size": 2097159,
+        "sha256": "d3d065abc4ee66425839d85eb4cda5efeaef3e4389f7a2a3e8db3ee13c7deb8c",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-nrext64-20261028/originals/sparse-5.bin",
+        "fingerprints": [
+          "39e86924399f76ded5045cbc0390614b465501f03c33736b2aa3d66282d89459",
+          "0000000000000000000000000000b34a8b7db536a7ab165bffe91d31f174fb8a"
+        ],
+        "post_damage_inode": "core.gen = 2045441989"
+      },
+      {
+        "name": "sparse-6.bin",
+        "kind": "sparse",
+        "ino": 2097293,
+        "size": 2097159,
+        "sha256": "053893e2b4980eece1ea4263570d931496c9b96385137e71f86f21a1b6e0337a",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-nrext64-20261028/originals/sparse-6.bin",
+        "fingerprints": [
+          "57fbb0fe25dd23fe833ff54488d03bc7f0f7b38dac881a1290a1e53b4abf4bef",
+          "00000000000000000000000000008e8c02f7559f0e54acd10cdbb3c44ace7d23"
+        ],
+        "post_damage_inode": "core.gen = 923816001"
+      },
+      {
+        "name": "sparse-7.bin",
+        "kind": "sparse",
+        "ino": 2097295,
+        "size": 2097159,
+        "sha256": "2009d1e038b6b7e8ca1b9f2ccc3ecfd1796e5eafe880e3c330e13f1eb58c1c8b",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-nrext64-20261028/originals/sparse-7.bin",
+        "fingerprints": [
+          "af59fcc1b27f75b56972c9359521d8b173420e9157fb81b32d2aaeb6695d6234",
+          "0000000000000000000000000000110d7cd0efd573e512707c313c56e7f45ece"
+        ],
+        "post_damage_inode": "core.gen = 1583046782"
+      },
+      {
+        "name": "sparse-8.bin",
+        "kind": "sparse",
+        "ino": 2097297,
+        "size": 2097159,
+        "sha256": "3368d87ef3d0c18ec993a27563851203c479ca57249a6b16002dcb0b53b289aa",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-nrext64-20261028/originals/sparse-8.bin",
+        "fingerprints": [
+          "23dc20f09887cc2252ca18a0791011afaa2e07ed10c28d71944898ac7a9af559",
+          "00000000000000000000000000001dd3cffae565371c2787d3a7825903958da2"
+        ],
+        "post_damage_inode": "core.gen = 1149895346"
+      },
+      {
+        "name": "sparse-9.bin",
+        "kind": "sparse",
+        "ino": 2097299,
+        "size": 2097159,
+        "sha256": "54872b309a96c931fb0057962bac59f5aefe2a6419bc88dcf3ec3565c3270b6f",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-nrext64-20261028/originals/sparse-9.bin",
+        "fingerprints": [
+          "3c473d4b12aea578090f564561af2fe2934c95f07eca73e8ddceb2024b87d90b",
+          "000000000000000000000000000083ca888cf879700f667ab922d0064b45f33a"
+        ],
+        "post_damage_inode": "core.gen = 1954603999"
+      },
+      {
+        "name": "sparse-10.bin",
+        "kind": "sparse",
+        "ino": 2097301,
+        "size": 2097159,
+        "sha256": "130d14715f458a0f9c2662ccdbf7c17e8176d343e40495a39cad5276bbc6d9a2",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-nrext64-20261028/originals/sparse-10.bin",
+        "fingerprints": [
+          "03656fd06bd92153e8617083cb8c49e457f067e101e4a7145b7083ac9ef5c7d2",
+          "00000000000000000000000000008451b7dc107dd0511d41914c681203e8088b"
+        ],
+        "post_damage_inode": "core.gen = 1380231638"
+      },
+      {
+        "name": "sparse-11.bin",
+        "kind": "sparse",
+        "ino": 2097303,
+        "size": 2097159,
+        "sha256": "1bd7e8efacd935f3304a6fc7a8f55ba696a477a28fe4d44e73f3cc1b43c53f2c",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-nrext64-20261028/originals/sparse-11.bin",
+        "fingerprints": [
+          "a06610cb38194ad2055eda27d2e6233e658ce8b4aadbe1b426ad6eeb0a19af77",
+          "0000000000000000000000000000e81445faf81f256255a10ef6ea17a841b067"
+        ],
+        "post_damage_inode": "core.gen = 2438120638"
+      },
+      {
+        "name": "empty",
+        "kind": "empty",
+        "ino": 143,
+        "size": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-nrext64-20261028/originals/empty",
+        "fingerprints": [],
+        "post_damage_inode": "core.gen = 2707389855"
+      },
+      {
+        "name": "all-hole",
+        "kind": "all-hole",
+        "ino": 144,
+        "size": 65536,
+        "sha256": "de2f256064a0af797747c2b97505dc0b9f3df0de4f489eac731c23ae9ca9cc31",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-nrext64-20261028/originals/all-hole",
+        "fingerprints": [],
+        "post_damage_inode": "core.gen = 3733194807"
+      },
+      {
+        "name": "unwritten",
+        "kind": "unwritten",
+        "ino": 145,
+        "size": 65536,
+        "sha256": "de2f256064a0af797747c2b97505dc0b9f3df0de4f489eac731c23ae9ca9cc31",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-nrext64-20261028/originals/unwritten",
+        "fingerprints": [],
+        "post_damage_inode": "core.gen = 3321186159"
+      },
+      {
+        "name": "rmap-sparse",
+        "kind": "rmap-core-loss",
+        "ino": 146,
+        "size": 1052672,
+        "sha256": "a6938e588aee06be934c28451ef813a1f6119bdbd930b8cbb0653f1bb7a3a802",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-nrext64-20261028/originals/rmap-sparse",
+        "fingerprints": [
+          "4f2472f93c840cc75a331a88356bdb068a9f0f1fe0958148bb271ed1b4f8d42b",
+          "2e0d2e4aa82ba9eed8bca17bebf9ea8a45381c1ae9588efaebfd0c7ddb5af870"
+        ],
+        "post_damage_inode": "core.gen = 3452174861"
+      }
+    ],
+    "image": "/home/ubuntu/xfsrecover-ab-20261027/matrix/mapping-nrext64-20261028/golden.img",
+    "image_sha256": "a7482940ec20499c1e59ad2df0d692175cab19ce23c5b923a2dfee00d0671e11"
+  },
+  {
+    "scenario": "reformat-xfs",
+    "seed": 20261027,
+    "geometry": {
+      "agblocks": 68267,
+      "agblklog": 17,
+      "inopblog": 3,
+      "blocksize": 4096,
+      "inodesize": 512,
+      "features_incompat": 43
+    },
+    "flags": [
+      "-q",
+      "-r",
+      "-s",
+      "-M",
+      "4096"
+    ],
+    "records": [
+      {
+        "name": "victim-0.text",
+        "kind": "text",
+        "ino": 132,
+        "size": 1024,
+        "sha256": "e938372691b3fc3638754bf5df1a797edb90776ebe25189787e72ca83869bb2c",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/reformat-xfs-20261027/originals/victim-0.text",
+        "fingerprints": [
+          "3939303661373035333031656339383936386266656365333139646361613331",
+          "3335666265373761343136303434373336323336313430666430336132613434",
+          "3330623336333131343564366662363231353638323866363464306239343431",
+          "3961366661353331653932356261616432343534366439303039333863613630",
+          "3739633462393062663538663564396232313532626637636364633831623165"
+        ],
+        "post_damage_inode": "core.gen = 1633794858"
+      },
+      {
+        "name": "victim-0.random",
+        "kind": "random",
+        "ino": 1179777,
+        "size": 1024,
+        "sha256": "95005122e9b1ad5770e0555701ba3586515333634b8b52bb36d66e73d6a72736",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/reformat-xfs-20261027/originals/victim-0.random",
+        "fingerprints": [
+          "a03d418fafaef7ac775416e3d3d0212d330d1f7ccfa83b2d36b4b52723e8e960",
+          "f27f2a527832424b965313e188a6c8c5325eca19881c4073f730637876a89ea2",
+          "b4967e8494a7fd4f948c9ef982f4636fac5814e11c297abef5c3ffeaf3f2aa72",
+          "777afdc4eaa719510399ec0c41bcb340f3965c067640d8b528900f4b0460b88c",
+          "1048f8fa54f41c49fbb98bc95027aefd77dd1ff7ebea1d3c76b194213c3963ff"
+        ],
+        "post_damage_inode": "core.gen = 3280671151"
+      },
+      {
+        "name": "victim-0.zip",
+        "kind": "zip",
+        "ino": 2097281,
+        "size": 1144,
+        "sha256": "c86faea9bccfb06844f316a41585bc8f985526060cd43f83741c363d0f0a9e39",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/reformat-xfs-20261027/originals/victim-0.zip",
+        "fingerprints": [
+          "ce120bdd317630e7b675ff05e9a7cf1fe320c131196212bcde0c9cfa842ae876",
+          "1a8e17fb54fc1ed3ff931a2092c672902d7bc45cf42672ff615b849bfbe1425e",
+          "fda02d86b6e52b2405c516dfc98746271bba0f9bdfa12c60b9de0494c4ce9c21",
+          "5f5dab43424141ddeadd3870f97c7462123ba9d260c3294edb7cf5dc6b0a6f40",
+          "506040901400040000000400000b000000000000000000000080010000000070"
+        ],
+        "post_damage_inode": "core.gen = 1462617123"
+      },
+      {
+        "name": "victim-0.gzip",
+        "kind": "gzip",
+        "ino": 134,
+        "size": 1047,
+        "sha256": "9bd743a132fd036bf1c3ceb3c879485bab36435b04e62229f469433cc48f1f90",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/reformat-xfs-20261027/originals/victim-0.gzip",
+        "fingerprints": [
+          "5704fef9a2b9080bcbaa9a29a6444dc5adce0343743d998cc374f8e98cda69f0",
+          "091f5b3c24647144c181e213c6096d8aa8a3fb2939309c14b1b50f71f4eb9866",
+          "eb403bc369bca51ebb28054d11bc62130c48b0b48076589e9fa4cf3e2b6c44c8",
+          "84a40b9b3f40bf5c6235574d0deebef463172628f09b40712289c97013155c5a",
+          "57300b985d887c35f371f800886af1ecf9f429848cb36631dc6b522c1bd6a4fe"
+        ],
+        "post_damage_inode": "core.gen = 1633794858"
+      },
+      {
+        "name": "victim-0.png",
+        "kind": "png",
+        "ino": 1179779,
+        "size": 852,
+        "sha256": "99783d100a3b1600ad0ab1977e02d5c2b516e20b030e9c78469bbfd9e02e4ca2",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/reformat-xfs-20261027/originals/victim-0.png",
+        "fingerprints": [
+          "50e4bee3096043cba9db793a80f208397a4351ab2555dc232749ad642106d599",
+          "283fc14df20fea277d54fcd3971c3267967d2db39f9dd857a215ba9735bf0a00",
+          "09db1f5dd48489b3c630476f1989000cb40033fb1fbf6315bab36d33202d217e",
+          "00772f95cb63808217f8a811194dfdd02361f6e9373858357505fd56fd84ab49",
+          "1b54e3c5cf45565feb4838d4c1553362ab7347e1d73fcd144bad51b9a516d16d"
+        ],
+        "post_damage_inode": "core.gen = 2552214366"
+      },
+      {
+        "name": "victim-0.pdf",
+        "kind": "pdf",
+        "ino": 2097283,
+        "size": 2391,
+        "sha256": "7a1295c59391b72612bb3835e81b7974c4a1f6e4f82d3f6f038b40a8746403c6",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/reformat-xfs-20261027/originals/victim-0.pdf",
+        "fingerprints": [
+          "3737663236353736303230383161383535366433303963393365323361353137",
+          "3463353465636165666632373432633430343464333531376536626539663062",
+          "3832623937636264666430633962653765633138633838333634323361323530",
+          "6636616165396636393466323265653238353465663731626433623333613961",
+          "3835203030303030206e200a747261696c65720a3c3c2f53697a6520342f526f"
+        ],
+        "post_damage_inode": "core.gen = 3939335914"
+      },
+      {
+        "name": "victim-0.sqlite",
+        "kind": "sqlite",
+        "ino": 136,
+        "size": 8192,
+        "sha256": "f057f055fc319f0763dc46253292caaf4bc81a9f7e6548478813ff00f9942a49",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/reformat-xfs-20261027/originals/victim-0.sqlite",
+        "fingerprints": [
+          "0d750a1dfc9da8bb1c242c6885ae8e7a6a32e0d7c67517819722908a665af7d0"
+        ],
+        "post_damage_inode": "core.gen = 1633794858"
+      },
+      {
+        "name": "victim-0.sparse",
+        "kind": "sparse",
+        "ino": 1179781,
+        "size": 65553,
+        "sha256": "ecae9f702457a71bf9de84b272bdbe4d93e9f8e18e51afe65d8bd04c3c4eebc6",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/reformat-xfs-20261027/originals/victim-0.sparse",
+        "fingerprints": [
+          "ba037aaccde2246a2585861b9ada847a99e2f3c53dae9621b5957a4b38b29fbe",
+          "ebc2e30effe15adf2c66c3ec30e6dd13d7cd9c1c17eb5f1e7e88a4378aa5fa1f"
+        ],
+        "post_damage_inode": "core.gen = 3967104391"
+      },
+      {
+        "name": "victim-1.text",
+        "kind": "text",
+        "ino": 2097285,
+        "size": 65536,
+        "sha256": "cb33e398272095d0ed3ae390d2232a91f5a7d4de22fa4295613a800b944a720d",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/reformat-xfs-20261027/originals/victim-1.text",
+        "fingerprints": [
+          "6535333030383730396238663064306533383630643330306233633136643762",
+          "6338323739336265646264363630393263646536613464613830333536633834",
+          "3965386564333637663239393335393363376134656139643236633033353639",
+          "6139396130396235383365613964653262383730393361383562646264346566",
+          "3138396439336130356263643866326439366564313238303635333033636434"
+        ],
+        "post_damage_inode": "core.gen = 2050322289"
+      },
+      {
+        "name": "victim-1.random",
+        "kind": "random",
+        "ino": 138,
+        "size": 65536,
+        "sha256": "9ff63e8fdd37fcc43f7b8c72919b251aa490d1a9adf423c319a4d006565be990",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/reformat-xfs-20261027/originals/victim-1.random",
+        "fingerprints": [
+          "b66459fc5505fa6b25706d1f954151619af3d84e3815e0a24973f99cd4e419d6",
+          "b2c9e13f505177e83598fa22654b0ad6045218352e64344ddc04b3f8c07cd54b",
+          "e082e24e3314e47d25467dcf7d90198b3a73d6eb9239fa995f28ae5528aca2f1",
+          "0085a63cb71815e4ea970593a4d90a21fb7c6d1a8840d493e8b4ffb7bd90c8e2",
+          "7519eeae3ffeddb92e72fd40fb1981e18a84092b676a2595ef2c60de82631fb3"
+        ],
+        "post_damage_inode": "core.gen = 1633794858"
+      },
+      {
+        "name": "victim-1.zip",
+        "kind": "zip",
+        "ino": 1179783,
+        "size": 65656,
+        "sha256": "d37455bf6671c617b73cbb4937d57203ad30ca355341113902a0a593de85c909",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/reformat-xfs-20261027/originals/victim-1.zip",
+        "fingerprints": [
+          "0b31258644c946d601086cabb249d99f44ec803e4a014c78d8d4c639b57e0595",
+          "4333b1a0150ad6005801872efd07b9c329c78ca20a404e25976c8eac1fff7b3e",
+          "d2b74cf998362ec0dce3bb1ddf403020a2a5d77ede961a0e27aa2e48581944ca",
+          "05e55df7acc10084faa297faba24424f11f2d98ccb53d4028a690a39c5b50aa2",
+          "50a8c0884000000100000001000b000000000000000000000080010000000070"
+        ],
+        "post_damage_inode": "core.gen = 751684632"
+      },
+      {
+        "name": "victim-1.gzip",
+        "kind": "gzip",
+        "ino": 2097287,
+        "size": 65574,
+        "sha256": "bcd761d3eabde430d6df8e48998e4dee28a07e0c9f5458c1aca5638467f3f675",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/reformat-xfs-20261027/originals/victim-1.gzip",
+        "fingerprints": [
+          "fea61f0e752b04dd3812ad03c597d5460b563efe543256caad67fbba534f8445",
+          "79cf287bc21a24668b7531000540fabfba0e57d811cc33f6a0af23484b2b1f34",
+          "7a0f7de1896cb7086d7c4e000940f6bf2aac0d5156b009b96be260e89c7c1213",
+          "bc3a03427fc944fa9f7ae4eb6cfa5c7201ed3f12c0ae6c6d349cef9cf2cfa5e8",
+          "4fdf09ede70c8328968ad79ba96f2667a9e9174ed61e3601fedf20738a990fa0"
+        ],
+        "post_damage_inode": "core.gen = 860142024"
+      },
+      {
+        "name": "victim-1.png",
+        "kind": "png",
+        "ino": 140,
+        "size": 49363,
+        "sha256": "d9aceb82f569f78230790c2346ae98b38ce013a79e92975de6176d8508ef83eb",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/reformat-xfs-20261027/originals/victim-1.png",
+        "fingerprints": [
+          "a070a9ef258d7e4aab7600db0fb28c8ea0202bc4f3d8d70217ccdca0c96e08a6",
+          "5cc099f7f0b10e71f2ee1a4c482ab7853ae3f1acc779f4969d72b3d7000207d1",
+          "5fb3a08ff3a8f8aab3d43c4500c19589bae3c96d7a05ba17ce054f4c46f4a0b1",
+          "db9e6a60f71c6b4e00fbe58049eecffcf1efeb35c87ae07565e85c9ced461171",
+          "97368143882762da1ceec0f65770c685242a04df9cc81fdbb9ce3401a0eb453d"
+        ],
+        "post_damage_inode": "core.gen = 1633794858"
+      },
+      {
+        "name": "victim-1.pdf",
+        "kind": "pdf",
+        "ino": 1179785,
+        "size": 133433,
+        "sha256": "e35cc154834d325cc25008e414ad2a0e2471124dc7c66b59559db3b018bddcea",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/reformat-xfs-20261027/originals/victim-1.pdf",
+        "fingerprints": [
+          "3534333432326235373937386265633766636565646661316462633731383337",
+          "3431343536656239303836613233316261396462623435356565633235356637",
+          "3361613534376161396338643636633530376137656334343734343062646235",
+          "3535323163353138616165666633343833396539306539316236626364343338",
+          "203030303030206e200a747261696c65720a3c3c2f53697a6520342f526f6f74"
+        ],
+        "post_damage_inode": "core.gen = 2538534539"
+      },
+      {
+        "name": "victim-1.sqlite",
+        "kind": "sqlite",
+        "ino": 2097289,
+        "size": 73728,
+        "sha256": "8be860cbcb214569b23f4aa25dbe9d902b75cf4e3163360f26da1c58679546ff",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/reformat-xfs-20261027/originals/victim-1.sqlite",
+        "fingerprints": [
+          "6055d37b2e1f5da5a84c94b9953b430cd9602246226022b1123ae0a26ccf7a80",
+          "0000000b2ddb7093fd69b07e92bb6061a10d2fbb5fd35e5fccd2fe260fe6aad9",
+          "265894a9777a03db1e8634dce8b5f5ae66ee4a274d831687ff50a6dd40c7b44b"
+        ],
+        "post_damage_inode": "core.gen = 2941805554"
+      },
+      {
+        "name": "victim-1.sparse",
+        "kind": "sparse",
+        "ino": 142,
+        "size": 1048593,
+        "sha256": "1014426a4f794b0414ec4d81d2cc917a6750f29838bb715db562aa650fef01fc",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/reformat-xfs-20261027/originals/victim-1.sparse",
+        "fingerprints": [
+          "24752bfafd69ace8303aaea4c6361e03560fdc1c7ff03034da68df6f188b04cf",
+          "ba95e32e6537a75e098692a069512ad7f8852772cab6b07d6ef3a58c2fec3ce6"
+        ],
+        "post_damage_inode": "core.gen = 1633794858"
+      },
+      {
+        "name": "victim-2.text",
+        "kind": "text",
+        "ino": 1179787,
+        "size": 2097152,
+        "sha256": "d3c569c5521212d1e599465724130006e0302227b6559830d7159f0896532e73",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/reformat-xfs-20261027/originals/victim-2.text",
+        "fingerprints": [
+          "3137366535633864623463373165636263383264666464633262613761396431",
+          "3139383237383164376530353863386263313533393663333064303165336263",
+          "3264393437353434396164663961653961613036363464613665616136383934",
+          "3137376666623339646135623561306561666239373762326130323761356437",
+          "3537646264333766656637623865326531303038393963336561303163396535"
+        ],
+        "post_damage_inode": "core.gen = 2212489604"
+      },
+      {
+        "name": "victim-2.random",
+        "kind": "random",
+        "ino": 2097291,
+        "size": 2097152,
+        "sha256": "8e7925e903e0cd7568fc0ec0c6a49281a962d70efc4b26bc8c5650ca22ebdee9",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/reformat-xfs-20261027/originals/victim-2.random",
+        "fingerprints": [
+          "340d55de4b2a6d51fe3b64a9e55472ef6d2f1e7f71ecdbd1af9e21d8dca5db11",
+          "c65c8603d1c41c624cd806263d0e21817dffe062508dce3b4043769b0cfb43fc",
+          "ce374e0938078a37726cb683b41bfaa681068de3b2dd595bafb7b8164a5ada11",
+          "513b6a33601d4813c9e833d78590312bd6bcc013fc17f9774a0bd6073dda31b6",
+          "e620db4182d70c6d69a35bd27ea3c22c2c5f249348f4353a4416077554a0e696"
+        ],
+        "post_damage_inode": "core.gen = 3633196941"
+      },
+      {
+        "name": "victim-2.zip",
+        "kind": "zip",
+        "ino": 144,
+        "size": 2097272,
+        "sha256": "7ace8f02ef2d08c3ea22cfb17cbd1eacd2cb62d347688100be52355710a857c3",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/reformat-xfs-20261027/originals/victim-2.zip",
+        "fingerprints": [
+          "741eca578ab489b9c0bd55f8f7efc752c3fba01f9739e92e0a8fcab35337ec0f",
+          "c41f7a38177b4a2b7c568cbc13d8edff71dabcb0a1f8f3e8686b1c652d709872",
+          "681b163393ed3963c557659c5c12d10ec38c46d6b5a7b5d7e1a5b926e68a15d8",
+          "261fb06876b7f9013dcbcd378c16a54b4748ae4b8986553c4dfa9e6b7024b584",
+          "508405e43c00002000000020000b000000000000000000000080010000000070"
+        ],
+        "post_damage_inode": "core.gen = 1633794858"
+      },
+      {
+        "name": "victim-2.gzip",
+        "kind": "gzip",
+        "ino": 1179789,
+        "size": 2097810,
+        "sha256": "73d336ab43510789a15505b9d1ac443a01b3fc57eecd2858a237b56d39426ebf",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/reformat-xfs-20261027/originals/victim-2.gzip",
+        "fingerprints": [
+          "c0226ba0129c92d8b91564ada0db180be14eee5ec62af94ada8e573f70976d33",
+          "96fb4fde612092fcc993069f4c53bb7eafcd50eac29c331f795ee9fe0625113a",
+          "6e8a58826139ecb8488cf4e22a01cba49bbd94d842c52153f1c3ff86f279d0b0",
+          "5dd192fe61519af1075aaefa78af4ce9cbf5ac9dc65bdc7a36990fa4e74bd6bd",
+          "0fcce83ebb73f2a0f43a10409c224cf4ff2e3880d13edd025993b4b822c17fd4"
+        ],
+        "post_damage_inode": "core.gen = 561932625"
+      },
+      {
+        "name": "victim-2.png",
+        "kind": "png",
+        "ino": 2097293,
+        "size": 787252,
+        "sha256": "30c57a05d6aff31bfb085fe48cbcc4226fec4e37d821f41a2d16676fcdbd77ed",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/reformat-xfs-20261027/originals/victim-2.png",
+        "fingerprints": [
+          "da3ef24138ea170214a5007bde1b25d2d0b88c7996183c88d259c56176246810",
+          "fb31a67699c843c6282cefd09641af8d58be44519c827ead7b2f4d90c309e800",
+          "dc0556c6a8645fbb85d7306db9a1006e83160b1c03e6cce76b28b845d3d48985",
+          "a7f0b1b6227c75cb2afdcac064aa55279e1772865f1aad225d3a549af9f4ef1e",
+          "e3910efb33497634048e9cf1c8eccc62aff288d3e2a0ab8a3e665a57a5df6798"
+        ],
+        "post_damage_inode": "core.gen = 3218660481"
+      },
+      {
+        "name": "victim-2.pdf",
+        "kind": "pdf",
+        "ino": 146,
+        "size": 4260154,
+        "sha256": "cd3e7c0b3621c3c00e6a7dc1e3639b26487cb54bc37f0501ef246df4c15e806d",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/reformat-xfs-20261027/originals/victim-2.pdf",
+        "fingerprints": [
+          "6633343338383831376663373531356261343364626439643638343837313833",
+          "6532363030386332663538616465363935333335333438333037383932333064",
+          "3839646561386436313734333031366464346330383862366361303631303561",
+          "3939663562323533373661333866346337353535336564623338333633386463",
+          "3030303030206e200a747261696c65720a3c3c2f53697a6520342f526f6f7420"
+        ],
+        "post_damage_inode": "core.gen = 1633794858"
+      },
+      {
+        "name": "victim-2.sqlite",
+        "kind": "sqlite",
+        "ino": 1179791,
+        "size": 2105344,
+        "sha256": "35f3d046d2f3209c709aadd6a9e93cf040a7f38224b6526ad3d2f2dbacd4ee87",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/reformat-xfs-20261027/originals/victim-2.sqlite",
+        "fingerprints": [
+          "65cab69392c3a0fd6727f6b15844172077650ec7cdc57243f0c44c8dd744f57d",
+          "000001030288f0a6478cbb9387ac7eb84f1bd6a978a7f3d6305d03dd2e2f2886",
+          "7bac20affe0d6c89747f63a95faa907b27fe9f8168d33cc2796daf8c81930419",
+          "bee2dc9ea3233dd35945bef7d1ea367f42b82473f1e457ac5b99a13a0355b5c7"
+        ],
+        "post_damage_inode": "core.gen = 1573373944"
+      },
+      {
+        "name": "victim-2.sparse",
+        "kind": "sparse",
+        "ino": 2097295,
+        "size": 4194321,
+        "sha256": "49cf27041693f1f1b4ac5be77133caceb1374987cb347e63f1120bea406c978b",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/reformat-xfs-20261027/originals/victim-2.sparse",
+        "fingerprints": [
+          "363b66e042b1863ef0fc177a4ab72e3d1ad0a1f040b57a5c3b736c02ce4a75a5",
+          "9e216501a8bc5b7ee006388e337da51f131c6934efaa619b4fe05b565eb33dbe"
+        ],
+        "post_damage_inode": "core.gen = 1154474261"
+      }
+    ],
+    "image": "/home/ubuntu/xfsrecover-ab-20261027/matrix/reformat-xfs-20261027/golden.img",
+    "image_sha256": "c98b8062331bf82e379d32f9530aa1f28d922b5a5bdc5b6f7f72150c77d83394"
+  },
+  {
+    "scenario": "reformat-xfs",
+    "seed": 20261028,
+    "geometry": {
+      "agblocks": 68267,
+      "agblklog": 17,
+      "inopblog": 3,
+      "blocksize": 4096,
+      "inodesize": 512,
+      "features_incompat": 43
+    },
+    "flags": [
+      "-q",
+      "-r",
+      "-s",
+      "-M",
+      "4096"
+    ],
+    "records": [
+      {
+        "name": "victim-0.text",
+        "kind": "text",
+        "ino": 132,
+        "size": 1024,
+        "sha256": "601681bf786ce1bc556bea77de69f8c9ac92c2cc1dda831315a7275953acc6f8",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/reformat-xfs-20261028/originals/victim-0.text",
+        "fingerprints": [
+          "3935343933326639656665633635613130623637663530373934393038643035",
+          "6562666461383830303831363665633739353635386436646439623935613536",
+          "3237323463326461323739393735303463313430343433613234383236656432",
+          "3131343664636135653534386335353437653737656366376536633962323534",
+          "6461613766613137316364373532383534326366303137633637323934616130"
+        ],
+        "post_damage_inode": "core.gen = 1503417581"
+      },
+      {
+        "name": "victim-0.random",
+        "kind": "random",
+        "ino": 1179777,
+        "size": 1024,
+        "sha256": "a807bf3d8db9c8758ba7da32453aabf3d5260707cb80c172d19e4231c2c95e90",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/reformat-xfs-20261028/originals/victim-0.random",
+        "fingerprints": [
+          "dcea642dc2ca19bde18b1772498d2d2e377d24760df15bc1eefd52ae928bcce4",
+          "a444c13045a88c182bdb91202cbc5c12b9bbd7dffa8da5639f895c6472e69563",
+          "7798a456f447c70a091c716a8104a64b44ce3b428e63464505b6f595665941bd",
+          "146a1c9d3116b8ab5218a6d000669ed868980bcb819d14fd5fe204726c6f661c",
+          "e77b591f6577d969b47268d5f35932e6d5aa4e95ffd13f7c84c4962c392a41e6"
+        ],
+        "post_damage_inode": "core.gen = 1735876232"
+      },
+      {
+        "name": "victim-0.zip",
+        "kind": "zip",
+        "ino": 2097281,
+        "size": 1144,
+        "sha256": "6bb25a020112ff68b78c957cf323bfd01829603cecf3c7332657807829b505ae",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/reformat-xfs-20261028/originals/victim-0.zip",
+        "fingerprints": [
+          "b6474a3a2079c68d3635cccf4636bac85751b0264ab808743bdb9e59c5e23956",
+          "b753e94bdc5c30c24cb5d7ad2c157f4e097fb661a22655b5315b09bffe3b075a",
+          "f66defb85d0abe86b5b2c83a51feeb5acb2944ce272dc2c33be5f2ea8dec8354",
+          "810653872ac19b4acd2bf418154c3586e964bf5a162cac7f1e8316b446f29228",
+          "5071c8453f00040000000400000b000000000000000000000080010000000070"
+        ],
+        "post_damage_inode": "core.gen = 105405919"
+      },
+      {
+        "name": "victim-0.gzip",
+        "kind": "gzip",
+        "ino": 134,
+        "size": 1047,
+        "sha256": "2dc748a3c170c2d756bac4c4b2e4b78b3929823d417ccddb7b012fc96326720c",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/reformat-xfs-20261028/originals/victim-0.gzip",
+        "fingerprints": [
+          "531625ddec97f7085a4feffcbfff7445dd33fab2cb121acd4df9b21d334fc821",
+          "bf6e76a1fa800b38342c990ab180a99c75ff0015eb763626431d86d9c7b54487",
+          "b432576813049987207a870ff530522c47732459ca6c282877609972ce6f2f55",
+          "c9f60fab2fff59dbe711037023a0c7df582c6e86a26331286304175c01d5a4c0",
+          "9c96ac9dd728ec536410d392aa2fb038577a2d62f8dc8cbbc4a15870ce07ede7"
+        ],
+        "post_damage_inode": "core.gen = 1503417581"
+      },
+      {
+        "name": "victim-0.png",
+        "kind": "png",
+        "ino": 1179779,
+        "size": 852,
+        "sha256": "95ed8b40f4d2792dd30f1debd2a4842266f6dc58553717d211597baf0021a91c",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/reformat-xfs-20261028/originals/victim-0.png",
+        "fingerprints": [
+          "274d526dc48827e5c9e5f9a7a56e5d8168ef486dace3e12b2b1cb58620f46321",
+          "3368932f89e27deb7cdf2a4f1a0b92a90a34321eea2c9fa4f84111ee55c14300",
+          "3f4e6b1572dfa85c40cc6b83ca6b005fa81f4d77d3fbfa18e832d0e437079e9e",
+          "a802b3abc2f2b66e4c22f9d261f1358ab94d44808a9c3c0d1b8eb218cf2acdcb",
+          "b5c2e9412dbe2effe185bd824b0eb608505445752314b8f6ea360b0e43ba3649"
+        ],
+        "post_damage_inode": "core.gen = 3507870247"
+      },
+      {
+        "name": "victim-0.pdf",
+        "kind": "pdf",
+        "ino": 2097283,
+        "size": 2391,
+        "sha256": "3dcc9972c55053c821da0681e0712f49eb106e29f3513275048779891ab1c1a8",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/reformat-xfs-20261028/originals/victim-0.pdf",
+        "fingerprints": [
+          "3364646234643865393063323237346464633665616566633231316338323631",
+          "6634653861303237343034626437373333366663306236663439636439643834",
+          "3465666437386661656266383239366334653565306339356534326332353562",
+          "6533313131656635393232316330326463396464383231386535643963353265",
+          "3835203030303030206e200a747261696c65720a3c3c2f53697a6520342f526f"
+        ],
+        "post_damage_inode": "core.gen = 3414680498"
+      },
+      {
+        "name": "victim-0.sqlite",
+        "kind": "sqlite",
+        "ino": 136,
+        "size": 8192,
+        "sha256": "0412236c135221ac9f367d9975ba538a5f99a0302b38f342794851988b45e424",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/reformat-xfs-20261028/originals/victim-0.sqlite",
+        "fingerprints": [
+          "39bdbc720a4ddb272ba8433b675af8b1e3b7be9582566d4324b93548e2f0c096"
+        ],
+        "post_damage_inode": "core.gen = 1503417581"
+      },
+      {
+        "name": "victim-0.sparse",
+        "kind": "sparse",
+        "ino": 1179781,
+        "size": 65553,
+        "sha256": "c4b34f4ac5c223253c7ce606544d31aaad5185fbf82e99e72287eefbb354cd25",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/reformat-xfs-20261028/originals/victim-0.sparse",
+        "fingerprints": [
+          "5566020244bfbc625780ef11a96a190ea5ea4334433fde7b47488b6809beaf57",
+          "897fc80e9b2a596900e7bdd499a8594081a49ecacd784b2ea8ddc98e70d49995"
+        ],
+        "post_damage_inode": "core.gen = 2027223363"
+      },
+      {
+        "name": "victim-1.text",
+        "kind": "text",
+        "ino": 2097285,
+        "size": 65536,
+        "sha256": "013e2549af4cd7ed52617891157350aa73bb609e49dd27a84d7b902a2bfe3d26",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/reformat-xfs-20261028/originals/victim-1.text",
+        "fingerprints": [
+          "3236323161623366623033323236623037626339353433666133313739333361",
+          "6131363861633866376164613531613539393130386531393963323561323064",
+          "3461626131653061363161333065393537376663373139373131353439616662",
+          "3163653266386132313362623832356466313266313464613962336337646432",
+          "3964663937616163346461646461326434343763326132363061303134326330"
+        ],
+        "post_damage_inode": "core.gen = 11087167"
+      },
+      {
+        "name": "victim-1.random",
+        "kind": "random",
+        "ino": 138,
+        "size": 65536,
+        "sha256": "7c5c4a3320f549444fbcd78574e1b8debdbf3978eb3e0c64f96082e9f337c5d4",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/reformat-xfs-20261028/originals/victim-1.random",
+        "fingerprints": [
+          "69fc28dffba01df78cdb0b2dec60d0a8c54c31ad8a082d23d0a0502af6fc25ba",
+          "d6ee1c7b8621eb3d2966e8ddae934dffe7a7397ed09bbb64be9f4c7f238d8a36",
+          "62bb423d40ead080ad4234e09f85c97fcc1857f0f142e57ccfc02dfc73b2e8cb",
+          "3fcaaf082c17641879c38593f87e2c37ea233eb6580de9f93e7cf454dd2b91be",
+          "e49b05be6bf218762d92175483b8652bb74aedf486cb6aa7aa0b79bad384b864"
+        ],
+        "post_damage_inode": "core.gen = 1503417581"
+      },
+      {
+        "name": "victim-1.zip",
+        "kind": "zip",
+        "ino": 1179783,
+        "size": 65656,
+        "sha256": "7be29f617f312868eb95d4ffa9012fd23dc40e478fe1d2239b9438d7129d729b",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/reformat-xfs-20261028/originals/victim-1.zip",
+        "fingerprints": [
+          "0e2340dcc4847503fa0acf160e6d050655054d7e9e286ae5bbb557fe151bca09",
+          "514d7722ba6cd049f3724cc795c51ae844307197bd6128d93d8060ecf9a22bf0",
+          "db8358b36596ba4e40cc48c7fd30cde17dd6e194ba1315669d443626883e9cf4",
+          "47f190a892803c041f2e9cbaac1c161166f27ac5e134e64334ebea0e44605f9f",
+          "5042d144c500000100000001000b000000000000000000000080010000000070"
+        ],
+        "post_damage_inode": "core.gen = 3815252918"
+      },
+      {
+        "name": "victim-1.gzip",
+        "kind": "gzip",
+        "ino": 2097287,
+        "size": 65574,
+        "sha256": "b1f6910ff91c02a1fb694e3a9d647f1640a4241fbe4016735c542944abcfff1f",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/reformat-xfs-20261028/originals/victim-1.gzip",
+        "fingerprints": [
+          "ff9f88a2bd529bb7a9e7790f0556315ddaa6074e2e47c74072dc616412e861bf",
+          "5c33b673a6ff43dc66b3ce00ff3f00c0220dbeeea8664689091bf4a207d85920",
+          "f0e2a65117000d40f2bf3e866bc6e85a839180dba89276c703d724c2a7424f13",
+          "ea3574613b89dd326cf0abea341701ef3f10c08d1e4d969fcfaaf9a469f8765b",
+          "4925779723af0f1255ad72bf06cde5530a0062b87a14b1ec06d9e8da85441dc6"
+        ],
+        "post_damage_inode": "core.gen = 3691199900"
+      },
+      {
+        "name": "victim-1.png",
+        "kind": "png",
+        "ino": 140,
+        "size": 49363,
+        "sha256": "36967ddfb7811db97d7d50265c8a0eb099a92b9e79de2571217ffd6c07c07b77",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/reformat-xfs-20261028/originals/victim-1.png",
+        "fingerprints": [
+          "bfa81292bc55b51b80255a54ff61963ccc45fdff74d7593f06bef15e740ee2ab",
+          "abca87ebc4082f09dfbce4d293d9cbec4738df31cd6571a54dcd85f70050d301",
+          "68c931d47b07e59e9a3fffac00ef25aa1483c867a700dfb75774840e148a57b0",
+          "5586c7c566529a636fc37056429fac29bbe3fa85eead9bd98be672328b21216e",
+          "a7a8ad594c0f6652c913bd6140d997d2b4cd04d1e1ee90dd16445762a23f24c1"
+        ],
+        "post_damage_inode": "core.gen = 1503417581"
+      },
+      {
+        "name": "victim-1.pdf",
+        "kind": "pdf",
+        "ino": 1179785,
+        "size": 133433,
+        "sha256": "4ce472cb9d9fd529eb20b2ab5ad8ae4c9680fd9c15a2c0078a9c2bd900d70558",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/reformat-xfs-20261028/originals/victim-1.pdf",
+        "fingerprints": [
+          "3931333031633330373038333264313661363039343735646463366161363766",
+          "6263326230626439383730343962366538663730306231306638303963366438",
+          "3032366362656461373233643961666330613964356463303862306638613339",
+          "3933383464656134643461366365306234613530336363636631343530313239",
+          "203030303030206e200a747261696c65720a3c3c2f53697a6520342f526f6f74"
+        ],
+        "post_damage_inode": "core.gen = 1229530297"
+      },
+      {
+        "name": "victim-1.sqlite",
+        "kind": "sqlite",
+        "ino": 2097289,
+        "size": 73728,
+        "sha256": "733844abe6f0bf3af37da7bac734b84a5e5c62c3a70727f4bd2363581239cd72",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/reformat-xfs-20261028/originals/victim-1.sqlite",
+        "fingerprints": [
+          "b54d26a743248871bb93795eb21418807764e8ef3503936c1e2965c9b5b8aa6e",
+          "0000000b7693d23abec4f18dc042c2fc2268465ede2f39b7357d8e22de00177b",
+          "61feac41838c69479e8bf6d5d1f6c43d1d1f313cdf9b665ce4618bbdab821e18"
+        ],
+        "post_damage_inode": "core.gen = 718896324"
+      },
+      {
+        "name": "victim-1.sparse",
+        "kind": "sparse",
+        "ino": 142,
+        "size": 1048593,
+        "sha256": "56f44b5764fea8f1b642bd88daa112e81f4e31662381560f815a7d46807b6f74",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/reformat-xfs-20261028/originals/victim-1.sparse",
+        "fingerprints": [
+          "132586525390759ebef17c37f1c402e0369cf3f3630ad87146f2ed175344f2da",
+          "124b96572538b6d4a3fcacf2fa024f6f7fa14c2facc574e981dee9224d7f137b"
+        ],
+        "post_damage_inode": "core.gen = 1503417581"
+      },
+      {
+        "name": "victim-2.text",
+        "kind": "text",
+        "ino": 1179787,
+        "size": 2097152,
+        "sha256": "794e38ac6f82890860ef6896c310580aa550eca5dd8139f7b73b330fcb16b77b",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/reformat-xfs-20261028/originals/victim-2.text",
+        "fingerprints": [
+          "6561613164336532353361366636346130333066353863623566376562663339",
+          "3636613161636433663630373431323636393332623633616435613735353163",
+          "6533636233636435613437646462366636333665376465303365613966323035",
+          "3064393865386564663361356230376437633736366139623736313264326563",
+          "3364323034613133626162306666663839663936613236373333353239663238"
+        ],
+        "post_damage_inode": "core.gen = 1066029095"
+      },
+      {
+        "name": "victim-2.random",
+        "kind": "random",
+        "ino": 2097291,
+        "size": 2097152,
+        "sha256": "311c6ea07f983a4744c1a6934879800e0177266d2c4cbe901b7273970b3d96d1",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/reformat-xfs-20261028/originals/victim-2.random",
+        "fingerprints": [
+          "c5b73ccc8e29d6e473221e6cda6721bc5abd74b8f5d20e47049e36b8f4ac8f7b",
+          "304c6a17126619f2adc68e237f028ac5a6f33d11e1ad63206c3f5c4c2a762238",
+          "df957c68560ed5a8ded7e38ebe04d74806f33a6c46ab2819d595554f765d03af",
+          "a5de2e011f150258822a1a5ba26cbf7137e2cfaace1d0a551f2c5ba1a74d64a9",
+          "a61e6697c0aeac7e9302a514c6d26ee40de9fdaf6af6a0f54d01d33e642af766"
+        ],
+        "post_damage_inode": "core.gen = 687629078"
+      },
+      {
+        "name": "victim-2.zip",
+        "kind": "zip",
+        "ino": 144,
+        "size": 2097272,
+        "sha256": "c2db3e56bef5c289047450f5397239f25a238589288c251ed9552f6cd649ead6",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/reformat-xfs-20261028/originals/victim-2.zip",
+        "fingerprints": [
+          "4cb955f8278fd3522af4226152c475ae29ced1031afaa987b5a368b9eae9c668",
+          "8fec401e39c14818318d570279ab2c7837bc52a747ecbe0756164ad98c69bbe2",
+          "2fb785276ff6cdaca3506341783ac66bcd0fed53aed807598e82769c18d6d6f8",
+          "1b90d79acd60a0a387658a6dcd64153a8e10e7123577c462b756dbaaf9cf1b48",
+          "5033f3100500002000000020000b000000000000000000000080010000000070"
+        ],
+        "post_damage_inode": "core.gen = 1503417581"
+      },
+      {
+        "name": "victim-2.gzip",
+        "kind": "gzip",
+        "ino": 1179789,
+        "size": 2097810,
+        "sha256": "647818d7d44b6182f296bc0418278aec9acc20270564a1c14cef13a8550dfae9",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/reformat-xfs-20261028/originals/victim-2.gzip",
+        "fingerprints": [
+          "184a826e2c896a2c3f166cb6542ead78af4a4d0f837d114dab33d8ddadf70873",
+          "d3f9df81e8b923e315cee87f35e9cac37a0b4aa2a98dd117c91d58a103da8926",
+          "f50a875291c6dc1f82d776e2d9b8acaf49f7fbd867e0da74d0d61d14bd20f6a4",
+          "fc02f2a8b4b088cd2ab946ebb0aa4a0be897ab886162c31c37bcc72950b1013a",
+          "cf8538741a2fc0575a794b1eb074e959d2eafca9c78fc3a40c769e22999a3e44"
+        ],
+        "post_damage_inode": "core.gen = 3070324567"
+      },
+      {
+        "name": "victim-2.png",
+        "kind": "png",
+        "ino": 2097293,
+        "size": 787252,
+        "sha256": "cbca3210e526adc176027ded964e6e9512de9980f84225680435ebe50c4dfdfd",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/reformat-xfs-20261028/originals/victim-2.png",
+        "fingerprints": [
+          "446f7801f7447238a141c86c56a56d21c28c26682efe7ee42194ba519862fad3",
+          "5f4b65e53bd98283a9e09019edda45625d67a4326935cb43c807113ccf2cad00",
+          "56ce171e69ec99cdd15539ae69c900f96c95a463418d52ea899d1040e55ae173",
+          "c9c8dabe1999ce273ea47819f9abcc35621958d4956798136f4377d0a0687e37",
+          "fd7cc5ee1285418f29b8ccb3891487b5010bcab896fb10b95f995e48afb146cc"
+        ],
+        "post_damage_inode": "core.gen = 1445295109"
+      },
+      {
+        "name": "victim-2.pdf",
+        "kind": "pdf",
+        "ino": 146,
+        "size": 4260154,
+        "sha256": "27923e5c8a307720ea817bba4c4e1c0ca8b28caefe342936fa5dc1128199ded1",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/reformat-xfs-20261028/originals/victim-2.pdf",
+        "fingerprints": [
+          "6539666565653735633736633564316136383766336263303133363138333661",
+          "3736653936323765383165363437393364613335643161613366353766393832",
+          "3062356333656534363764643533383964613038336539333132623862346133",
+          "3930396233613566383438613062396639353537316465353237653839613563",
+          "3030303030206e200a747261696c65720a3c3c2f53697a6520342f526f6f7420"
+        ],
+        "post_damage_inode": "core.gen = 1503417581"
+      },
+      {
+        "name": "victim-2.sqlite",
+        "kind": "sqlite",
+        "ino": 1179791,
+        "size": 2105344,
+        "sha256": "71522847cbfc3c9ae267af998cdba49329ca57af7147ef6c34c209d1a56e3ec0",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/reformat-xfs-20261028/originals/victim-2.sqlite",
+        "fingerprints": [
+          "3735aed4f9e65ee00df33c87e5e6dc65daab35604b1702fbe45f573fd2f38c57",
+          "000001034fd58c7c6e56000d022635ef97c2090856ac148b5490d07509951bf2",
+          "ccec5377dec6cfb41c5872b80b66ec4643c4d7a9e4bec133a8410638f7135ca6",
+          "707bae8f05649383ac532d575f7784221e9bcec325ccf6bd4431e442c591196d"
+        ],
+        "post_damage_inode": "core.gen = 2260690168"
+      },
+      {
+        "name": "victim-2.sparse",
+        "kind": "sparse",
+        "ino": 2097295,
+        "size": 4194321,
+        "sha256": "6f1d33724c99fb4aeb78016986efb39fc75647774be36e11cdcd29194680583c",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/reformat-xfs-20261028/originals/victim-2.sparse",
+        "fingerprints": [
+          "d7f329952746dcad8024f7983b3e5904a91bd7539c36771abc787a2c1b68564f",
+          "46e69912a5d992ada56f9c0db337cf270da5dc62ca2928526a06215c459a9a70"
+        ],
+        "post_damage_inode": "core.gen = 4003679662"
+      }
+    ],
+    "image": "/home/ubuntu/xfsrecover-ab-20261027/matrix/reformat-xfs-20261028/golden.img",
+    "image_sha256": "446d7797e65b0b9f7130a1da9b6db903a33b6e8cb3e3fe589929fd180c10c1fb"
+  },
+  {
+    "scenario": "rm-clean",
+    "seed": 20261027,
+    "geometry": {
+      "agblocks": 68267,
+      "agblklog": 17,
+      "inopblog": 3,
+      "blocksize": 4096,
+      "inodesize": 512,
+      "features_incompat": 43
+    },
+    "flags": [
+      "-q",
+      "-r",
+      "-s",
+      "-M",
+      "4096"
+    ],
+    "records": [
+      {
+        "name": "victim-0.text",
+        "kind": "text",
+        "ino": 132,
+        "size": 1024,
+        "sha256": "e938372691b3fc3638754bf5df1a797edb90776ebe25189787e72ca83869bb2c",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-clean-20261027/originals/victim-0.text",
+        "fingerprints": [
+          "3939303661373035333031656339383936386266656365333139646361613331",
+          "3335666265373761343136303434373336323336313430666430336132613434",
+          "3330623336333131343564366662363231353638323866363464306239343431",
+          "3961366661353331653932356261616432343534366439303039333863613630",
+          "3739633462393062663538663564396232313532626637636364633831623165"
+        ],
+        "post_damage_inode": "core.gen = 2126566708"
+      },
+      {
+        "name": "victim-0.random",
+        "kind": "random",
+        "ino": 1179777,
+        "size": 1024,
+        "sha256": "95005122e9b1ad5770e0555701ba3586515333634b8b52bb36d66e73d6a72736",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-clean-20261027/originals/victim-0.random",
+        "fingerprints": [
+          "a03d418fafaef7ac775416e3d3d0212d330d1f7ccfa83b2d36b4b52723e8e960",
+          "f27f2a527832424b965313e188a6c8c5325eca19881c4073f730637876a89ea2",
+          "b4967e8494a7fd4f948c9ef982f4636fac5814e11c297abef5c3ffeaf3f2aa72",
+          "777afdc4eaa719510399ec0c41bcb340f3965c067640d8b528900f4b0460b88c",
+          "1048f8fa54f41c49fbb98bc95027aefd77dd1ff7ebea1d3c76b194213c3963ff"
+        ],
+        "post_damage_inode": "core.gen = 394713107"
+      },
+      {
+        "name": "victim-0.zip",
+        "kind": "zip",
+        "ino": 2097281,
+        "size": 1144,
+        "sha256": "c86faea9bccfb06844f316a41585bc8f985526060cd43f83741c363d0f0a9e39",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-clean-20261027/originals/victim-0.zip",
+        "fingerprints": [
+          "ce120bdd317630e7b675ff05e9a7cf1fe320c131196212bcde0c9cfa842ae876",
+          "1a8e17fb54fc1ed3ff931a2092c672902d7bc45cf42672ff615b849bfbe1425e",
+          "fda02d86b6e52b2405c516dfc98746271bba0f9bdfa12c60b9de0494c4ce9c21",
+          "5f5dab43424141ddeadd3870f97c7462123ba9d260c3294edb7cf5dc6b0a6f40",
+          "506040901400040000000400000b000000000000000000000080010000000070"
+        ],
+        "post_damage_inode": "core.gen = 3974085593"
+      },
+      {
+        "name": "victim-0.gzip",
+        "kind": "gzip",
+        "ino": 134,
+        "size": 1047,
+        "sha256": "9bd743a132fd036bf1c3ceb3c879485bab36435b04e62229f469433cc48f1f90",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-clean-20261027/originals/victim-0.gzip",
+        "fingerprints": [
+          "5704fef9a2b9080bcbaa9a29a6444dc5adce0343743d998cc374f8e98cda69f0",
+          "091f5b3c24647144c181e213c6096d8aa8a3fb2939309c14b1b50f71f4eb9866",
+          "eb403bc369bca51ebb28054d11bc62130c48b0b48076589e9fa4cf3e2b6c44c8",
+          "84a40b9b3f40bf5c6235574d0deebef463172628f09b40712289c97013155c5a",
+          "57300b985d887c35f371f800886af1ecf9f429848cb36631dc6b522c1bd6a4fe"
+        ],
+        "post_damage_inode": "core.gen = 4055119459"
+      },
+      {
+        "name": "victim-0.png",
+        "kind": "png",
+        "ino": 1179779,
+        "size": 852,
+        "sha256": "99783d100a3b1600ad0ab1977e02d5c2b516e20b030e9c78469bbfd9e02e4ca2",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-clean-20261027/originals/victim-0.png",
+        "fingerprints": [
+          "50e4bee3096043cba9db793a80f208397a4351ab2555dc232749ad642106d599",
+          "283fc14df20fea277d54fcd3971c3267967d2db39f9dd857a215ba9735bf0a00",
+          "09db1f5dd48489b3c630476f1989000cb40033fb1fbf6315bab36d33202d217e",
+          "00772f95cb63808217f8a811194dfdd02361f6e9373858357505fd56fd84ab49",
+          "1b54e3c5cf45565feb4838d4c1553362ab7347e1d73fcd144bad51b9a516d16d"
+        ],
+        "post_damage_inode": "core.gen = 458321051"
+      },
+      {
+        "name": "victim-0.pdf",
+        "kind": "pdf",
+        "ino": 2097283,
+        "size": 2391,
+        "sha256": "7a1295c59391b72612bb3835e81b7974c4a1f6e4f82d3f6f038b40a8746403c6",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-clean-20261027/originals/victim-0.pdf",
+        "fingerprints": [
+          "3737663236353736303230383161383535366433303963393365323361353137",
+          "3463353465636165666632373432633430343464333531376536626539663062",
+          "3832623937636264666430633962653765633138633838333634323361323530",
+          "6636616165396636393466323265653238353465663731626433623333613961",
+          "3835203030303030206e200a747261696c65720a3c3c2f53697a6520342f526f"
+        ],
+        "post_damage_inode": "core.gen = 3867779801"
+      },
+      {
+        "name": "victim-0.sqlite",
+        "kind": "sqlite",
+        "ino": 136,
+        "size": 8192,
+        "sha256": "f057f055fc319f0763dc46253292caaf4bc81a9f7e6548478813ff00f9942a49",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-clean-20261027/originals/victim-0.sqlite",
+        "fingerprints": [
+          "0d750a1dfc9da8bb1c242c6885ae8e7a6a32e0d7c67517819722908a665af7d0"
+        ],
+        "post_damage_inode": "core.gen = 916697616"
+      },
+      {
+        "name": "victim-0.sparse",
+        "kind": "sparse",
+        "ino": 1179781,
+        "size": 65553,
+        "sha256": "ecae9f702457a71bf9de84b272bdbe4d93e9f8e18e51afe65d8bd04c3c4eebc6",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-clean-20261027/originals/victim-0.sparse",
+        "fingerprints": [
+          "ba037aaccde2246a2585861b9ada847a99e2f3c53dae9621b5957a4b38b29fbe",
+          "ebc2e30effe15adf2c66c3ec30e6dd13d7cd9c1c17eb5f1e7e88a4378aa5fa1f"
+        ],
+        "post_damage_inode": "core.gen = 532961363"
+      },
+      {
+        "name": "victim-1.text",
+        "kind": "text",
+        "ino": 2097285,
+        "size": 65536,
+        "sha256": "cb33e398272095d0ed3ae390d2232a91f5a7d4de22fa4295613a800b944a720d",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-clean-20261027/originals/victim-1.text",
+        "fingerprints": [
+          "6535333030383730396238663064306533383630643330306233633136643762",
+          "6338323739336265646264363630393263646536613464613830333536633834",
+          "3965386564333637663239393335393363376134656139643236633033353639",
+          "6139396130396235383365613964653262383730393361383562646264346566",
+          "3138396439336130356263643866326439366564313238303635333033636434"
+        ],
+        "post_damage_inode": "core.gen = 2654491687"
+      },
+      {
+        "name": "victim-1.random",
+        "kind": "random",
+        "ino": 138,
+        "size": 65536,
+        "sha256": "9ff63e8fdd37fcc43f7b8c72919b251aa490d1a9adf423c319a4d006565be990",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-clean-20261027/originals/victim-1.random",
+        "fingerprints": [
+          "b66459fc5505fa6b25706d1f954151619af3d84e3815e0a24973f99cd4e419d6",
+          "b2c9e13f505177e83598fa22654b0ad6045218352e64344ddc04b3f8c07cd54b",
+          "e082e24e3314e47d25467dcf7d90198b3a73d6eb9239fa995f28ae5528aca2f1",
+          "0085a63cb71815e4ea970593a4d90a21fb7c6d1a8840d493e8b4ffb7bd90c8e2",
+          "7519eeae3ffeddb92e72fd40fb1981e18a84092b676a2595ef2c60de82631fb3"
+        ],
+        "post_damage_inode": "core.gen = 1707473150"
+      },
+      {
+        "name": "victim-1.zip",
+        "kind": "zip",
+        "ino": 1179783,
+        "size": 65656,
+        "sha256": "d37455bf6671c617b73cbb4937d57203ad30ca355341113902a0a593de85c909",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-clean-20261027/originals/victim-1.zip",
+        "fingerprints": [
+          "0b31258644c946d601086cabb249d99f44ec803e4a014c78d8d4c639b57e0595",
+          "4333b1a0150ad6005801872efd07b9c329c78ca20a404e25976c8eac1fff7b3e",
+          "d2b74cf998362ec0dce3bb1ddf403020a2a5d77ede961a0e27aa2e48581944ca",
+          "05e55df7acc10084faa297faba24424f11f2d98ccb53d4028a690a39c5b50aa2",
+          "50a8c0884000000100000001000b000000000000000000000080010000000070"
+        ],
+        "post_damage_inode": "core.gen = 96619765"
+      },
+      {
+        "name": "victim-1.gzip",
+        "kind": "gzip",
+        "ino": 2097287,
+        "size": 65574,
+        "sha256": "bcd761d3eabde430d6df8e48998e4dee28a07e0c9f5458c1aca5638467f3f675",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-clean-20261027/originals/victim-1.gzip",
+        "fingerprints": [
+          "fea61f0e752b04dd3812ad03c597d5460b563efe543256caad67fbba534f8445",
+          "79cf287bc21a24668b7531000540fabfba0e57d811cc33f6a0af23484b2b1f34",
+          "7a0f7de1896cb7086d7c4e000940f6bf2aac0d5156b009b96be260e89c7c1213",
+          "bc3a03427fc944fa9f7ae4eb6cfa5c7201ed3f12c0ae6c6d349cef9cf2cfa5e8",
+          "4fdf09ede70c8328968ad79ba96f2667a9e9174ed61e3601fedf20738a990fa0"
+        ],
+        "post_damage_inode": "core.gen = 2449197208"
+      },
+      {
+        "name": "victim-1.png",
+        "kind": "png",
+        "ino": 140,
+        "size": 49363,
+        "sha256": "d9aceb82f569f78230790c2346ae98b38ce013a79e92975de6176d8508ef83eb",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-clean-20261027/originals/victim-1.png",
+        "fingerprints": [
+          "a070a9ef258d7e4aab7600db0fb28c8ea0202bc4f3d8d70217ccdca0c96e08a6",
+          "5cc099f7f0b10e71f2ee1a4c482ab7853ae3f1acc779f4969d72b3d7000207d1",
+          "5fb3a08ff3a8f8aab3d43c4500c19589bae3c96d7a05ba17ce054f4c46f4a0b1",
+          "db9e6a60f71c6b4e00fbe58049eecffcf1efeb35c87ae07565e85c9ced461171",
+          "97368143882762da1ceec0f65770c685242a04df9cc81fdbb9ce3401a0eb453d"
+        ],
+        "post_damage_inode": "core.gen = 3950069916"
+      },
+      {
+        "name": "victim-1.pdf",
+        "kind": "pdf",
+        "ino": 1179785,
+        "size": 133433,
+        "sha256": "e35cc154834d325cc25008e414ad2a0e2471124dc7c66b59559db3b018bddcea",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-clean-20261027/originals/victim-1.pdf",
+        "fingerprints": [
+          "3534333432326235373937386265633766636565646661316462633731383337",
+          "3431343536656239303836613233316261396462623435356565633235356637",
+          "3361613534376161396338643636633530376137656334343734343062646235",
+          "3535323163353138616165666633343833396539306539316236626364343338",
+          "203030303030206e200a747261696c65720a3c3c2f53697a6520342f526f6f74"
+        ],
+        "post_damage_inode": "core.gen = 4195812617"
+      },
+      {
+        "name": "victim-1.sqlite",
+        "kind": "sqlite",
+        "ino": 2097289,
+        "size": 73728,
+        "sha256": "8be860cbcb214569b23f4aa25dbe9d902b75cf4e3163360f26da1c58679546ff",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-clean-20261027/originals/victim-1.sqlite",
+        "fingerprints": [
+          "6055d37b2e1f5da5a84c94b9953b430cd9602246226022b1123ae0a26ccf7a80",
+          "0000000b2ddb7093fd69b07e92bb6061a10d2fbb5fd35e5fccd2fe260fe6aad9",
+          "265894a9777a03db1e8634dce8b5f5ae66ee4a274d831687ff50a6dd40c7b44b"
+        ],
+        "post_damage_inode": "core.gen = 730626967"
+      },
+      {
+        "name": "victim-1.sparse",
+        "kind": "sparse",
+        "ino": 142,
+        "size": 1048593,
+        "sha256": "1014426a4f794b0414ec4d81d2cc917a6750f29838bb715db562aa650fef01fc",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-clean-20261027/originals/victim-1.sparse",
+        "fingerprints": [
+          "24752bfafd69ace8303aaea4c6361e03560fdc1c7ff03034da68df6f188b04cf",
+          "ba95e32e6537a75e098692a069512ad7f8852772cab6b07d6ef3a58c2fec3ce6"
+        ],
+        "post_damage_inode": "core.gen = 2696078370"
+      },
+      {
+        "name": "victim-2.text",
+        "kind": "text",
+        "ino": 1179787,
+        "size": 2097152,
+        "sha256": "d3c569c5521212d1e599465724130006e0302227b6559830d7159f0896532e73",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-clean-20261027/originals/victim-2.text",
+        "fingerprints": [
+          "3137366535633864623463373165636263383264666464633262613761396431",
+          "3139383237383164376530353863386263313533393663333064303165336263",
+          "3264393437353434396164663961653961613036363464613665616136383934",
+          "3137376666623339646135623561306561666239373762326130323761356437",
+          "3537646264333766656637623865326531303038393963336561303163396535"
+        ],
+        "post_damage_inode": "core.gen = 4213238492"
+      },
+      {
+        "name": "victim-2.random",
+        "kind": "random",
+        "ino": 2097291,
+        "size": 2097152,
+        "sha256": "8e7925e903e0cd7568fc0ec0c6a49281a962d70efc4b26bc8c5650ca22ebdee9",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-clean-20261027/originals/victim-2.random",
+        "fingerprints": [
+          "340d55de4b2a6d51fe3b64a9e55472ef6d2f1e7f71ecdbd1af9e21d8dca5db11",
+          "c65c8603d1c41c624cd806263d0e21817dffe062508dce3b4043769b0cfb43fc",
+          "ce374e0938078a37726cb683b41bfaa681068de3b2dd595bafb7b8164a5ada11",
+          "513b6a33601d4813c9e833d78590312bd6bcc013fc17f9774a0bd6073dda31b6",
+          "e620db4182d70c6d69a35bd27ea3c22c2c5f249348f4353a4416077554a0e696"
+        ],
+        "post_damage_inode": "core.gen = 2863419266"
+      },
+      {
+        "name": "victim-2.zip",
+        "kind": "zip",
+        "ino": 144,
+        "size": 2097272,
+        "sha256": "7ace8f02ef2d08c3ea22cfb17cbd1eacd2cb62d347688100be52355710a857c3",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-clean-20261027/originals/victim-2.zip",
+        "fingerprints": [
+          "741eca578ab489b9c0bd55f8f7efc752c3fba01f9739e92e0a8fcab35337ec0f",
+          "c41f7a38177b4a2b7c568cbc13d8edff71dabcb0a1f8f3e8686b1c652d709872",
+          "681b163393ed3963c557659c5c12d10ec38c46d6b5a7b5d7e1a5b926e68a15d8",
+          "261fb06876b7f9013dcbcd378c16a54b4748ae4b8986553c4dfa9e6b7024b584",
+          "508405e43c00002000000020000b000000000000000000000080010000000070"
+        ],
+        "post_damage_inode": "core.gen = 3424037494"
+      },
+      {
+        "name": "victim-2.gzip",
+        "kind": "gzip",
+        "ino": 1179789,
+        "size": 2097810,
+        "sha256": "73d336ab43510789a15505b9d1ac443a01b3fc57eecd2858a237b56d39426ebf",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-clean-20261027/originals/victim-2.gzip",
+        "fingerprints": [
+          "c0226ba0129c92d8b91564ada0db180be14eee5ec62af94ada8e573f70976d33",
+          "96fb4fde612092fcc993069f4c53bb7eafcd50eac29c331f795ee9fe0625113a",
+          "6e8a58826139ecb8488cf4e22a01cba49bbd94d842c52153f1c3ff86f279d0b0",
+          "5dd192fe61519af1075aaefa78af4ce9cbf5ac9dc65bdc7a36990fa4e74bd6bd",
+          "0fcce83ebb73f2a0f43a10409c224cf4ff2e3880d13edd025993b4b822c17fd4"
+        ],
+        "post_damage_inode": "core.gen = 3471644456"
+      },
+      {
+        "name": "victim-2.png",
+        "kind": "png",
+        "ino": 2097293,
+        "size": 787252,
+        "sha256": "30c57a05d6aff31bfb085fe48cbcc4226fec4e37d821f41a2d16676fcdbd77ed",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-clean-20261027/originals/victim-2.png",
+        "fingerprints": [
+          "da3ef24138ea170214a5007bde1b25d2d0b88c7996183c88d259c56176246810",
+          "fb31a67699c843c6282cefd09641af8d58be44519c827ead7b2f4d90c309e800",
+          "dc0556c6a8645fbb85d7306db9a1006e83160b1c03e6cce76b28b845d3d48985",
+          "a7f0b1b6227c75cb2afdcac064aa55279e1772865f1aad225d3a549af9f4ef1e",
+          "e3910efb33497634048e9cf1c8eccc62aff288d3e2a0ab8a3e665a57a5df6798"
+        ],
+        "post_damage_inode": "core.gen = 1970892485"
+      },
+      {
+        "name": "victim-2.pdf",
+        "kind": "pdf",
+        "ino": 146,
+        "size": 4260154,
+        "sha256": "cd3e7c0b3621c3c00e6a7dc1e3639b26487cb54bc37f0501ef246df4c15e806d",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-clean-20261027/originals/victim-2.pdf",
+        "fingerprints": [
+          "6633343338383831376663373531356261343364626439643638343837313833",
+          "6532363030386332663538616465363935333335333438333037383932333064",
+          "3839646561386436313734333031366464346330383862366361303631303561",
+          "3939663562323533373661333866346337353535336564623338333633386463",
+          "3030303030206e200a747261696c65720a3c3c2f53697a6520342f526f6f7420"
+        ],
+        "post_damage_inode": "core.gen = 3285302714"
+      },
+      {
+        "name": "victim-2.sqlite",
+        "kind": "sqlite",
+        "ino": 1179791,
+        "size": 2105344,
+        "sha256": "35f3d046d2f3209c709aadd6a9e93cf040a7f38224b6526ad3d2f2dbacd4ee87",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-clean-20261027/originals/victim-2.sqlite",
+        "fingerprints": [
+          "65cab69392c3a0fd6727f6b15844172077650ec7cdc57243f0c44c8dd744f57d",
+          "000001030288f0a6478cbb9387ac7eb84f1bd6a978a7f3d6305d03dd2e2f2886",
+          "7bac20affe0d6c89747f63a95faa907b27fe9f8168d33cc2796daf8c81930419",
+          "bee2dc9ea3233dd35945bef7d1ea367f42b82473f1e457ac5b99a13a0355b5c7"
+        ],
+        "post_damage_inode": "core.gen = 1190495350"
+      },
+      {
+        "name": "victim-2.sparse",
+        "kind": "sparse",
+        "ino": 2097295,
+        "size": 4194321,
+        "sha256": "49cf27041693f1f1b4ac5be77133caceb1374987cb347e63f1120bea406c978b",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-clean-20261027/originals/victim-2.sparse",
+        "fingerprints": [
+          "363b66e042b1863ef0fc177a4ab72e3d1ad0a1f040b57a5c3b736c02ce4a75a5",
+          "9e216501a8bc5b7ee006388e337da51f131c6934efaa619b4fe05b565eb33dbe"
+        ],
+        "post_damage_inode": "core.gen = 2203915996"
+      }
+    ],
+    "image": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-clean-20261027/golden.img",
+    "image_sha256": "a4b018cf0e9acca465a6bbc147bef15e353918840d4069d8c689901e469a7ae8"
+  },
+  {
+    "scenario": "rm-clean",
+    "seed": 20261028,
+    "geometry": {
+      "agblocks": 68267,
+      "agblklog": 17,
+      "inopblog": 3,
+      "blocksize": 4096,
+      "inodesize": 512,
+      "features_incompat": 43
+    },
+    "flags": [
+      "-q",
+      "-r",
+      "-s",
+      "-M",
+      "4096"
+    ],
+    "records": [
+      {
+        "name": "victim-0.text",
+        "kind": "text",
+        "ino": 132,
+        "size": 1024,
+        "sha256": "601681bf786ce1bc556bea77de69f8c9ac92c2cc1dda831315a7275953acc6f8",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-clean-20261028/originals/victim-0.text",
+        "fingerprints": [
+          "3935343933326639656665633635613130623637663530373934393038643035",
+          "6562666461383830303831363665633739353635386436646439623935613536",
+          "3237323463326461323739393735303463313430343433613234383236656432",
+          "3131343664636135653534386335353437653737656366376536633962323534",
+          "6461613766613137316364373532383534326366303137633637323934616130"
+        ],
+        "post_damage_inode": "core.gen = 1211957475"
+      },
+      {
+        "name": "victim-0.random",
+        "kind": "random",
+        "ino": 1179777,
+        "size": 1024,
+        "sha256": "a807bf3d8db9c8758ba7da32453aabf3d5260707cb80c172d19e4231c2c95e90",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-clean-20261028/originals/victim-0.random",
+        "fingerprints": [
+          "dcea642dc2ca19bde18b1772498d2d2e377d24760df15bc1eefd52ae928bcce4",
+          "a444c13045a88c182bdb91202cbc5c12b9bbd7dffa8da5639f895c6472e69563",
+          "7798a456f447c70a091c716a8104a64b44ce3b428e63464505b6f595665941bd",
+          "146a1c9d3116b8ab5218a6d000669ed868980bcb819d14fd5fe204726c6f661c",
+          "e77b591f6577d969b47268d5f35932e6d5aa4e95ffd13f7c84c4962c392a41e6"
+        ],
+        "post_damage_inode": "core.gen = 1588696583"
+      },
+      {
+        "name": "victim-0.zip",
+        "kind": "zip",
+        "ino": 2097281,
+        "size": 1144,
+        "sha256": "6bb25a020112ff68b78c957cf323bfd01829603cecf3c7332657807829b505ae",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-clean-20261028/originals/victim-0.zip",
+        "fingerprints": [
+          "b6474a3a2079c68d3635cccf4636bac85751b0264ab808743bdb9e59c5e23956",
+          "b753e94bdc5c30c24cb5d7ad2c157f4e097fb661a22655b5315b09bffe3b075a",
+          "f66defb85d0abe86b5b2c83a51feeb5acb2944ce272dc2c33be5f2ea8dec8354",
+          "810653872ac19b4acd2bf418154c3586e964bf5a162cac7f1e8316b446f29228",
+          "5071c8453f00040000000400000b000000000000000000000080010000000070"
+        ],
+        "post_damage_inode": "core.gen = 2736343967"
+      },
+      {
+        "name": "victim-0.gzip",
+        "kind": "gzip",
+        "ino": 134,
+        "size": 1047,
+        "sha256": "2dc748a3c170c2d756bac4c4b2e4b78b3929823d417ccddb7b012fc96326720c",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-clean-20261028/originals/victim-0.gzip",
+        "fingerprints": [
+          "531625ddec97f7085a4feffcbfff7445dd33fab2cb121acd4df9b21d334fc821",
+          "bf6e76a1fa800b38342c990ab180a99c75ff0015eb763626431d86d9c7b54487",
+          "b432576813049987207a870ff530522c47732459ca6c282877609972ce6f2f55",
+          "c9f60fab2fff59dbe711037023a0c7df582c6e86a26331286304175c01d5a4c0",
+          "9c96ac9dd728ec536410d392aa2fb038577a2d62f8dc8cbbc4a15870ce07ede7"
+        ],
+        "post_damage_inode": "core.gen = 483071656"
+      },
+      {
+        "name": "victim-0.png",
+        "kind": "png",
+        "ino": 1179779,
+        "size": 852,
+        "sha256": "95ed8b40f4d2792dd30f1debd2a4842266f6dc58553717d211597baf0021a91c",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-clean-20261028/originals/victim-0.png",
+        "fingerprints": [
+          "274d526dc48827e5c9e5f9a7a56e5d8168ef486dace3e12b2b1cb58620f46321",
+          "3368932f89e27deb7cdf2a4f1a0b92a90a34321eea2c9fa4f84111ee55c14300",
+          "3f4e6b1572dfa85c40cc6b83ca6b005fa81f4d77d3fbfa18e832d0e437079e9e",
+          "a802b3abc2f2b66e4c22f9d261f1358ab94d44808a9c3c0d1b8eb218cf2acdcb",
+          "b5c2e9412dbe2effe185bd824b0eb608505445752314b8f6ea360b0e43ba3649"
+        ],
+        "post_damage_inode": "core.gen = 3333658115"
+      },
+      {
+        "name": "victim-0.pdf",
+        "kind": "pdf",
+        "ino": 2097283,
+        "size": 2391,
+        "sha256": "3dcc9972c55053c821da0681e0712f49eb106e29f3513275048779891ab1c1a8",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-clean-20261028/originals/victim-0.pdf",
+        "fingerprints": [
+          "3364646234643865393063323237346464633665616566633231316338323631",
+          "6634653861303237343034626437373333366663306236663439636439643834",
+          "3465666437386661656266383239366334653565306339356534326332353562",
+          "6533313131656635393232316330326463396464383231386535643963353265",
+          "3835203030303030206e200a747261696c65720a3c3c2f53697a6520342f526f"
+        ],
+        "post_damage_inode": "core.gen = 932596484"
+      },
+      {
+        "name": "victim-0.sqlite",
+        "kind": "sqlite",
+        "ino": 136,
+        "size": 8192,
+        "sha256": "0412236c135221ac9f367d9975ba538a5f99a0302b38f342794851988b45e424",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-clean-20261028/originals/victim-0.sqlite",
+        "fingerprints": [
+          "39bdbc720a4ddb272ba8433b675af8b1e3b7be9582566d4324b93548e2f0c096"
+        ],
+        "post_damage_inode": "core.gen = 1630023047"
+      },
+      {
+        "name": "victim-0.sparse",
+        "kind": "sparse",
+        "ino": 1179781,
+        "size": 65553,
+        "sha256": "c4b34f4ac5c223253c7ce606544d31aaad5185fbf82e99e72287eefbb354cd25",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-clean-20261028/originals/victim-0.sparse",
+        "fingerprints": [
+          "5566020244bfbc625780ef11a96a190ea5ea4334433fde7b47488b6809beaf57",
+          "897fc80e9b2a596900e7bdd499a8594081a49ecacd784b2ea8ddc98e70d49995"
+        ],
+        "post_damage_inode": "core.gen = 1724194906"
+      },
+      {
+        "name": "victim-1.text",
+        "kind": "text",
+        "ino": 2097285,
+        "size": 65536,
+        "sha256": "013e2549af4cd7ed52617891157350aa73bb609e49dd27a84d7b902a2bfe3d26",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-clean-20261028/originals/victim-1.text",
+        "fingerprints": [
+          "3236323161623366623033323236623037626339353433666133313739333361",
+          "6131363861633866376164613531613539393130386531393963323561323064",
+          "3461626131653061363161333065393537376663373139373131353439616662",
+          "3163653266386132313362623832356466313266313464613962336337646432",
+          "3964663937616163346461646461326434343763326132363061303134326330"
+        ],
+        "post_damage_inode": "core.gen = 3126439205"
+      },
+      {
+        "name": "victim-1.random",
+        "kind": "random",
+        "ino": 138,
+        "size": 65536,
+        "sha256": "7c5c4a3320f549444fbcd78574e1b8debdbf3978eb3e0c64f96082e9f337c5d4",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-clean-20261028/originals/victim-1.random",
+        "fingerprints": [
+          "69fc28dffba01df78cdb0b2dec60d0a8c54c31ad8a082d23d0a0502af6fc25ba",
+          "d6ee1c7b8621eb3d2966e8ddae934dffe7a7397ed09bbb64be9f4c7f238d8a36",
+          "62bb423d40ead080ad4234e09f85c97fcc1857f0f142e57ccfc02dfc73b2e8cb",
+          "3fcaaf082c17641879c38593f87e2c37ea233eb6580de9f93e7cf454dd2b91be",
+          "e49b05be6bf218762d92175483b8652bb74aedf486cb6aa7aa0b79bad384b864"
+        ],
+        "post_damage_inode": "core.gen = 2910354987"
+      },
+      {
+        "name": "victim-1.zip",
+        "kind": "zip",
+        "ino": 1179783,
+        "size": 65656,
+        "sha256": "7be29f617f312868eb95d4ffa9012fd23dc40e478fe1d2239b9438d7129d729b",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-clean-20261028/originals/victim-1.zip",
+        "fingerprints": [
+          "0e2340dcc4847503fa0acf160e6d050655054d7e9e286ae5bbb557fe151bca09",
+          "514d7722ba6cd049f3724cc795c51ae844307197bd6128d93d8060ecf9a22bf0",
+          "db8358b36596ba4e40cc48c7fd30cde17dd6e194ba1315669d443626883e9cf4",
+          "47f190a892803c041f2e9cbaac1c161166f27ac5e134e64334ebea0e44605f9f",
+          "5042d144c500000100000001000b000000000000000000000080010000000070"
+        ],
+        "post_damage_inode": "core.gen = 684135227"
+      },
+      {
+        "name": "victim-1.gzip",
+        "kind": "gzip",
+        "ino": 2097287,
+        "size": 65574,
+        "sha256": "b1f6910ff91c02a1fb694e3a9d647f1640a4241fbe4016735c542944abcfff1f",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-clean-20261028/originals/victim-1.gzip",
+        "fingerprints": [
+          "ff9f88a2bd529bb7a9e7790f0556315ddaa6074e2e47c74072dc616412e861bf",
+          "5c33b673a6ff43dc66b3ce00ff3f00c0220dbeeea8664689091bf4a207d85920",
+          "f0e2a65117000d40f2bf3e866bc6e85a839180dba89276c703d724c2a7424f13",
+          "ea3574613b89dd326cf0abea341701ef3f10c08d1e4d969fcfaaf9a469f8765b",
+          "4925779723af0f1255ad72bf06cde5530a0062b87a14b1ec06d9e8da85441dc6"
+        ],
+        "post_damage_inode": "core.gen = 136722356"
+      },
+      {
+        "name": "victim-1.png",
+        "kind": "png",
+        "ino": 140,
+        "size": 49363,
+        "sha256": "36967ddfb7811db97d7d50265c8a0eb099a92b9e79de2571217ffd6c07c07b77",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-clean-20261028/originals/victim-1.png",
+        "fingerprints": [
+          "bfa81292bc55b51b80255a54ff61963ccc45fdff74d7593f06bef15e740ee2ab",
+          "abca87ebc4082f09dfbce4d293d9cbec4738df31cd6571a54dcd85f70050d301",
+          "68c931d47b07e59e9a3fffac00ef25aa1483c867a700dfb75774840e148a57b0",
+          "5586c7c566529a636fc37056429fac29bbe3fa85eead9bd98be672328b21216e",
+          "a7a8ad594c0f6652c913bd6140d997d2b4cd04d1e1ee90dd16445762a23f24c1"
+        ],
+        "post_damage_inode": "core.gen = 50366545"
+      },
+      {
+        "name": "victim-1.pdf",
+        "kind": "pdf",
+        "ino": 1179785,
+        "size": 133433,
+        "sha256": "4ce472cb9d9fd529eb20b2ab5ad8ae4c9680fd9c15a2c0078a9c2bd900d70558",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-clean-20261028/originals/victim-1.pdf",
+        "fingerprints": [
+          "3931333031633330373038333264313661363039343735646463366161363766",
+          "6263326230626439383730343962366538663730306231306638303963366438",
+          "3032366362656461373233643961666330613964356463303862306638613339",
+          "3933383464656134643461366365306234613530336363636631343530313239",
+          "203030303030206e200a747261696c65720a3c3c2f53697a6520342f526f6f74"
+        ],
+        "post_damage_inode": "core.gen = 144214698"
+      },
+      {
+        "name": "victim-1.sqlite",
+        "kind": "sqlite",
+        "ino": 2097289,
+        "size": 73728,
+        "sha256": "733844abe6f0bf3af37da7bac734b84a5e5c62c3a70727f4bd2363581239cd72",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-clean-20261028/originals/victim-1.sqlite",
+        "fingerprints": [
+          "b54d26a743248871bb93795eb21418807764e8ef3503936c1e2965c9b5b8aa6e",
+          "0000000b7693d23abec4f18dc042c2fc2268465ede2f39b7357d8e22de00177b",
+          "61feac41838c69479e8bf6d5d1f6c43d1d1f313cdf9b665ce4618bbdab821e18"
+        ],
+        "post_damage_inode": "core.gen = 1151269059"
+      },
+      {
+        "name": "victim-1.sparse",
+        "kind": "sparse",
+        "ino": 142,
+        "size": 1048593,
+        "sha256": "56f44b5764fea8f1b642bd88daa112e81f4e31662381560f815a7d46807b6f74",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-clean-20261028/originals/victim-1.sparse",
+        "fingerprints": [
+          "132586525390759ebef17c37f1c402e0369cf3f3630ad87146f2ed175344f2da",
+          "124b96572538b6d4a3fcacf2fa024f6f7fa14c2facc574e981dee9224d7f137b"
+        ],
+        "post_damage_inode": "core.gen = 2423915768"
+      },
+      {
+        "name": "victim-2.text",
+        "kind": "text",
+        "ino": 1179787,
+        "size": 2097152,
+        "sha256": "794e38ac6f82890860ef6896c310580aa550eca5dd8139f7b73b330fcb16b77b",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-clean-20261028/originals/victim-2.text",
+        "fingerprints": [
+          "6561613164336532353361366636346130333066353863623566376562663339",
+          "3636613161636433663630373431323636393332623633616435613735353163",
+          "6533636233636435613437646462366636333665376465303365613966323035",
+          "3064393865386564663361356230376437633736366139623736313264326563",
+          "3364323034613133626162306666663839663936613236373333353239663238"
+        ],
+        "post_damage_inode": "core.gen = 3612124649"
+      },
+      {
+        "name": "victim-2.random",
+        "kind": "random",
+        "ino": 2097291,
+        "size": 2097152,
+        "sha256": "311c6ea07f983a4744c1a6934879800e0177266d2c4cbe901b7273970b3d96d1",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-clean-20261028/originals/victim-2.random",
+        "fingerprints": [
+          "c5b73ccc8e29d6e473221e6cda6721bc5abd74b8f5d20e47049e36b8f4ac8f7b",
+          "304c6a17126619f2adc68e237f028ac5a6f33d11e1ad63206c3f5c4c2a762238",
+          "df957c68560ed5a8ded7e38ebe04d74806f33a6c46ab2819d595554f765d03af",
+          "a5de2e011f150258822a1a5ba26cbf7137e2cfaace1d0a551f2c5ba1a74d64a9",
+          "a61e6697c0aeac7e9302a514c6d26ee40de9fdaf6af6a0f54d01d33e642af766"
+        ],
+        "post_damage_inode": "core.gen = 3361792645"
+      },
+      {
+        "name": "victim-2.zip",
+        "kind": "zip",
+        "ino": 144,
+        "size": 2097272,
+        "sha256": "c2db3e56bef5c289047450f5397239f25a238589288c251ed9552f6cd649ead6",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-clean-20261028/originals/victim-2.zip",
+        "fingerprints": [
+          "4cb955f8278fd3522af4226152c475ae29ced1031afaa987b5a368b9eae9c668",
+          "8fec401e39c14818318d570279ab2c7837bc52a747ecbe0756164ad98c69bbe2",
+          "2fb785276ff6cdaca3506341783ac66bcd0fed53aed807598e82769c18d6d6f8",
+          "1b90d79acd60a0a387658a6dcd64153a8e10e7123577c462b756dbaaf9cf1b48",
+          "5033f3100500002000000020000b000000000000000000000080010000000070"
+        ],
+        "post_damage_inode": "core.gen = 740757295"
+      },
+      {
+        "name": "victim-2.gzip",
+        "kind": "gzip",
+        "ino": 1179789,
+        "size": 2097810,
+        "sha256": "647818d7d44b6182f296bc0418278aec9acc20270564a1c14cef13a8550dfae9",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-clean-20261028/originals/victim-2.gzip",
+        "fingerprints": [
+          "184a826e2c896a2c3f166cb6542ead78af4a4d0f837d114dab33d8ddadf70873",
+          "d3f9df81e8b923e315cee87f35e9cac37a0b4aa2a98dd117c91d58a103da8926",
+          "f50a875291c6dc1f82d776e2d9b8acaf49f7fbd867e0da74d0d61d14bd20f6a4",
+          "fc02f2a8b4b088cd2ab946ebb0aa4a0be897ab886162c31c37bcc72950b1013a",
+          "cf8538741a2fc0575a794b1eb074e959d2eafca9c78fc3a40c769e22999a3e44"
+        ],
+        "post_damage_inode": "core.gen = 3543555803"
+      },
+      {
+        "name": "victim-2.png",
+        "kind": "png",
+        "ino": 2097293,
+        "size": 787252,
+        "sha256": "cbca3210e526adc176027ded964e6e9512de9980f84225680435ebe50c4dfdfd",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-clean-20261028/originals/victim-2.png",
+        "fingerprints": [
+          "446f7801f7447238a141c86c56a56d21c28c26682efe7ee42194ba519862fad3",
+          "5f4b65e53bd98283a9e09019edda45625d67a4326935cb43c807113ccf2cad00",
+          "56ce171e69ec99cdd15539ae69c900f96c95a463418d52ea899d1040e55ae173",
+          "c9c8dabe1999ce273ea47819f9abcc35621958d4956798136f4377d0a0687e37",
+          "fd7cc5ee1285418f29b8ccb3891487b5010bcab896fb10b95f995e48afb146cc"
+        ],
+        "post_damage_inode": "core.gen = 146004858"
+      },
+      {
+        "name": "victim-2.pdf",
+        "kind": "pdf",
+        "ino": 146,
+        "size": 4260154,
+        "sha256": "27923e5c8a307720ea817bba4c4e1c0ca8b28caefe342936fa5dc1128199ded1",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-clean-20261028/originals/victim-2.pdf",
+        "fingerprints": [
+          "6539666565653735633736633564316136383766336263303133363138333661",
+          "3736653936323765383165363437393364613335643161613366353766393832",
+          "3062356333656534363764643533383964613038336539333132623862346133",
+          "3930396233613566383438613062396639353537316465353237653839613563",
+          "3030303030206e200a747261696c65720a3c3c2f53697a6520342f526f6f7420"
+        ],
+        "post_damage_inode": "core.gen = 1109555852"
+      },
+      {
+        "name": "victim-2.sqlite",
+        "kind": "sqlite",
+        "ino": 1179791,
+        "size": 2105344,
+        "sha256": "71522847cbfc3c9ae267af998cdba49329ca57af7147ef6c34c209d1a56e3ec0",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-clean-20261028/originals/victim-2.sqlite",
+        "fingerprints": [
+          "3735aed4f9e65ee00df33c87e5e6dc65daab35604b1702fbe45f573fd2f38c57",
+          "000001034fd58c7c6e56000d022635ef97c2090856ac148b5490d07509951bf2",
+          "ccec5377dec6cfb41c5872b80b66ec4643c4d7a9e4bec133a8410638f7135ca6",
+          "707bae8f05649383ac532d575f7784221e9bcec325ccf6bd4431e442c591196d"
+        ],
+        "post_damage_inode": "core.gen = 3960041736"
+      },
+      {
+        "name": "victim-2.sparse",
+        "kind": "sparse",
+        "ino": 2097295,
+        "size": 4194321,
+        "sha256": "6f1d33724c99fb4aeb78016986efb39fc75647774be36e11cdcd29194680583c",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-clean-20261028/originals/victim-2.sparse",
+        "fingerprints": [
+          "d7f329952746dcad8024f7983b3e5904a91bd7539c36771abc787a2c1b68564f",
+          "46e69912a5d992ada56f9c0db337cf270da5dc62ca2928526a06215c459a9a70"
+        ],
+        "post_damage_inode": "core.gen = 2215666340"
+      }
+    ],
+    "image": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-clean-20261028/golden.img",
+    "image_sha256": "b8ac5eb3c299829e051f24952b813cf22c99a82ed75f9dc781241785eca5c110"
+  },
+  {
+    "scenario": "rm-overwrite",
+    "seed": 20261027,
+    "geometry": {
+      "agblocks": 68267,
+      "agblklog": 17,
+      "inopblog": 3,
+      "blocksize": 4096,
+      "inodesize": 512,
+      "features_incompat": 43
+    },
+    "flags": [
+      "-q",
+      "-r",
+      "-s",
+      "-M",
+      "4096"
+    ],
+    "records": [
+      {
+        "name": "victim-0.text",
+        "kind": "text",
+        "ino": 132,
+        "size": 1024,
+        "sha256": "e938372691b3fc3638754bf5df1a797edb90776ebe25189787e72ca83869bb2c",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-overwrite-20261027/originals/victim-0.text",
+        "fingerprints": [
+          "3939303661373035333031656339383936386266656365333139646361613331",
+          "3335666265373761343136303434373336323336313430666430336132613434",
+          "3330623336333131343564366662363231353638323866363464306239343431",
+          "3961366661353331653932356261616432343534366439303039333863613630",
+          "3739633462393062663538663564396232313532626637636364633831623165"
+        ],
+        "post_damage_inode": "core.gen = 501681514"
+      },
+      {
+        "name": "victim-0.random",
+        "kind": "random",
+        "ino": 1179777,
+        "size": 1024,
+        "sha256": "95005122e9b1ad5770e0555701ba3586515333634b8b52bb36d66e73d6a72736",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-overwrite-20261027/originals/victim-0.random",
+        "fingerprints": [
+          "a03d418fafaef7ac775416e3d3d0212d330d1f7ccfa83b2d36b4b52723e8e960",
+          "f27f2a527832424b965313e188a6c8c5325eca19881c4073f730637876a89ea2",
+          "b4967e8494a7fd4f948c9ef982f4636fac5814e11c297abef5c3ffeaf3f2aa72",
+          "777afdc4eaa719510399ec0c41bcb340f3965c067640d8b528900f4b0460b88c",
+          "1048f8fa54f41c49fbb98bc95027aefd77dd1ff7ebea1d3c76b194213c3963ff"
+        ],
+        "post_damage_inode": "core.gen = 3717033844"
+      },
+      {
+        "name": "victim-0.zip",
+        "kind": "zip",
+        "ino": 2097281,
+        "size": 1144,
+        "sha256": "c86faea9bccfb06844f316a41585bc8f985526060cd43f83741c363d0f0a9e39",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-overwrite-20261027/originals/victim-0.zip",
+        "fingerprints": [
+          "ce120bdd317630e7b675ff05e9a7cf1fe320c131196212bcde0c9cfa842ae876",
+          "1a8e17fb54fc1ed3ff931a2092c672902d7bc45cf42672ff615b849bfbe1425e",
+          "fda02d86b6e52b2405c516dfc98746271bba0f9bdfa12c60b9de0494c4ce9c21",
+          "5f5dab43424141ddeadd3870f97c7462123ba9d260c3294edb7cf5dc6b0a6f40",
+          "506040901400040000000400000b000000000000000000000080010000000070"
+        ],
+        "post_damage_inode": "core.gen = 3914181480"
+      },
+      {
+        "name": "victim-0.gzip",
+        "kind": "gzip",
+        "ino": 134,
+        "size": 1047,
+        "sha256": "9bd743a132fd036bf1c3ceb3c879485bab36435b04e62229f469433cc48f1f90",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-overwrite-20261027/originals/victim-0.gzip",
+        "fingerprints": [
+          "5704fef9a2b9080bcbaa9a29a6444dc5adce0343743d998cc374f8e98cda69f0",
+          "091f5b3c24647144c181e213c6096d8aa8a3fb2939309c14b1b50f71f4eb9866",
+          "eb403bc369bca51ebb28054d11bc62130c48b0b48076589e9fa4cf3e2b6c44c8",
+          "84a40b9b3f40bf5c6235574d0deebef463172628f09b40712289c97013155c5a",
+          "57300b985d887c35f371f800886af1ecf9f429848cb36631dc6b522c1bd6a4fe"
+        ],
+        "post_damage_inode": "core.gen = 469400838"
+      },
+      {
+        "name": "victim-0.png",
+        "kind": "png",
+        "ino": 1179779,
+        "size": 852,
+        "sha256": "99783d100a3b1600ad0ab1977e02d5c2b516e20b030e9c78469bbfd9e02e4ca2",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-overwrite-20261027/originals/victim-0.png",
+        "fingerprints": [
+          "50e4bee3096043cba9db793a80f208397a4351ab2555dc232749ad642106d599",
+          "283fc14df20fea277d54fcd3971c3267967d2db39f9dd857a215ba9735bf0a00",
+          "09db1f5dd48489b3c630476f1989000cb40033fb1fbf6315bab36d33202d217e",
+          "00772f95cb63808217f8a811194dfdd02361f6e9373858357505fd56fd84ab49",
+          "1b54e3c5cf45565feb4838d4c1553362ab7347e1d73fcd144bad51b9a516d16d"
+        ],
+        "post_damage_inode": "core.gen = 4272619164"
+      },
+      {
+        "name": "victim-0.pdf",
+        "kind": "pdf",
+        "ino": 2097283,
+        "size": 2391,
+        "sha256": "7a1295c59391b72612bb3835e81b7974c4a1f6e4f82d3f6f038b40a8746403c6",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-overwrite-20261027/originals/victim-0.pdf",
+        "fingerprints": [
+          "3737663236353736303230383161383535366433303963393365323361353137",
+          "3463353465636165666632373432633430343464333531376536626539663062",
+          "3832623937636264666430633962653765633138633838333634323361323530",
+          "6636616165396636393466323265653238353465663731626433623333613961",
+          "3835203030303030206e200a747261696c65720a3c3c2f53697a6520342f526f"
+        ],
+        "post_damage_inode": "core.gen = 1459088777"
+      },
+      {
+        "name": "victim-0.sqlite",
+        "kind": "sqlite",
+        "ino": 136,
+        "size": 8192,
+        "sha256": "f057f055fc319f0763dc46253292caaf4bc81a9f7e6548478813ff00f9942a49",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-overwrite-20261027/originals/victim-0.sqlite",
+        "fingerprints": [
+          "0d750a1dfc9da8bb1c242c6885ae8e7a6a32e0d7c67517819722908a665af7d0"
+        ],
+        "post_damage_inode": "core.gen = 1185388439"
+      },
+      {
+        "name": "victim-0.sparse",
+        "kind": "sparse",
+        "ino": 1179781,
+        "size": 65553,
+        "sha256": "ecae9f702457a71bf9de84b272bdbe4d93e9f8e18e51afe65d8bd04c3c4eebc6",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-overwrite-20261027/originals/victim-0.sparse",
+        "fingerprints": [
+          "ba037aaccde2246a2585861b9ada847a99e2f3c53dae9621b5957a4b38b29fbe",
+          "ebc2e30effe15adf2c66c3ec30e6dd13d7cd9c1c17eb5f1e7e88a4378aa5fa1f"
+        ],
+        "post_damage_inode": "core.gen = 3281404491"
+      },
+      {
+        "name": "victim-1.text",
+        "kind": "text",
+        "ino": 2097285,
+        "size": 65536,
+        "sha256": "cb33e398272095d0ed3ae390d2232a91f5a7d4de22fa4295613a800b944a720d",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-overwrite-20261027/originals/victim-1.text",
+        "fingerprints": [
+          "6535333030383730396238663064306533383630643330306233633136643762",
+          "6338323739336265646264363630393263646536613464613830333536633834",
+          "3965386564333637663239393335393363376134656139643236633033353639",
+          "6139396130396235383365613964653262383730393361383562646264346566",
+          "3138396439336130356263643866326439366564313238303635333033636434"
+        ],
+        "post_damage_inode": "core.gen = 4005425119"
+      },
+      {
+        "name": "victim-1.random",
+        "kind": "random",
+        "ino": 138,
+        "size": 65536,
+        "sha256": "9ff63e8fdd37fcc43f7b8c72919b251aa490d1a9adf423c319a4d006565be990",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-overwrite-20261027/originals/victim-1.random",
+        "fingerprints": [
+          "b66459fc5505fa6b25706d1f954151619af3d84e3815e0a24973f99cd4e419d6",
+          "b2c9e13f505177e83598fa22654b0ad6045218352e64344ddc04b3f8c07cd54b",
+          "e082e24e3314e47d25467dcf7d90198b3a73d6eb9239fa995f28ae5528aca2f1",
+          "0085a63cb71815e4ea970593a4d90a21fb7c6d1a8840d493e8b4ffb7bd90c8e2",
+          "7519eeae3ffeddb92e72fd40fb1981e18a84092b676a2595ef2c60de82631fb3"
+        ],
+        "post_damage_inode": "core.gen = 2874911358"
+      },
+      {
+        "name": "victim-1.zip",
+        "kind": "zip",
+        "ino": 1179783,
+        "size": 65656,
+        "sha256": "d37455bf6671c617b73cbb4937d57203ad30ca355341113902a0a593de85c909",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-overwrite-20261027/originals/victim-1.zip",
+        "fingerprints": [
+          "0b31258644c946d601086cabb249d99f44ec803e4a014c78d8d4c639b57e0595",
+          "4333b1a0150ad6005801872efd07b9c329c78ca20a404e25976c8eac1fff7b3e",
+          "d2b74cf998362ec0dce3bb1ddf403020a2a5d77ede961a0e27aa2e48581944ca",
+          "05e55df7acc10084faa297faba24424f11f2d98ccb53d4028a690a39c5b50aa2",
+          "50a8c0884000000100000001000b000000000000000000000080010000000070"
+        ],
+        "post_damage_inode": "core.gen = 2023946536"
+      },
+      {
+        "name": "victim-1.gzip",
+        "kind": "gzip",
+        "ino": 2097287,
+        "size": 65574,
+        "sha256": "bcd761d3eabde430d6df8e48998e4dee28a07e0c9f5458c1aca5638467f3f675",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-overwrite-20261027/originals/victim-1.gzip",
+        "fingerprints": [
+          "fea61f0e752b04dd3812ad03c597d5460b563efe543256caad67fbba534f8445",
+          "79cf287bc21a24668b7531000540fabfba0e57d811cc33f6a0af23484b2b1f34",
+          "7a0f7de1896cb7086d7c4e000940f6bf2aac0d5156b009b96be260e89c7c1213",
+          "bc3a03427fc944fa9f7ae4eb6cfa5c7201ed3f12c0ae6c6d349cef9cf2cfa5e8",
+          "4fdf09ede70c8328968ad79ba96f2667a9e9174ed61e3601fedf20738a990fa0"
+        ],
+        "post_damage_inode": "core.gen = 4250184748"
+      },
+      {
+        "name": "victim-1.png",
+        "kind": "png",
+        "ino": 140,
+        "size": 49363,
+        "sha256": "d9aceb82f569f78230790c2346ae98b38ce013a79e92975de6176d8508ef83eb",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-overwrite-20261027/originals/victim-1.png",
+        "fingerprints": [
+          "a070a9ef258d7e4aab7600db0fb28c8ea0202bc4f3d8d70217ccdca0c96e08a6",
+          "5cc099f7f0b10e71f2ee1a4c482ab7853ae3f1acc779f4969d72b3d7000207d1",
+          "5fb3a08ff3a8f8aab3d43c4500c19589bae3c96d7a05ba17ce054f4c46f4a0b1",
+          "db9e6a60f71c6b4e00fbe58049eecffcf1efeb35c87ae07565e85c9ced461171",
+          "97368143882762da1ceec0f65770c685242a04df9cc81fdbb9ce3401a0eb453d"
+        ],
+        "post_damage_inode": "core.gen = 3896858684"
+      },
+      {
+        "name": "victim-1.pdf",
+        "kind": "pdf",
+        "ino": 1179785,
+        "size": 133433,
+        "sha256": "e35cc154834d325cc25008e414ad2a0e2471124dc7c66b59559db3b018bddcea",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-overwrite-20261027/originals/victim-1.pdf",
+        "fingerprints": [
+          "3534333432326235373937386265633766636565646661316462633731383337",
+          "3431343536656239303836613233316261396462623435356565633235356637",
+          "3361613534376161396338643636633530376137656334343734343062646235",
+          "3535323163353138616165666633343833396539306539316236626364343338",
+          "203030303030206e200a747261696c65720a3c3c2f53697a6520342f526f6f74"
+        ],
+        "post_damage_inode": "core.gen = 83380419"
+      },
+      {
+        "name": "victim-1.sqlite",
+        "kind": "sqlite",
+        "ino": 2097289,
+        "size": 73728,
+        "sha256": "8be860cbcb214569b23f4aa25dbe9d902b75cf4e3163360f26da1c58679546ff",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-overwrite-20261027/originals/victim-1.sqlite",
+        "fingerprints": [
+          "6055d37b2e1f5da5a84c94b9953b430cd9602246226022b1123ae0a26ccf7a80",
+          "0000000b2ddb7093fd69b07e92bb6061a10d2fbb5fd35e5fccd2fe260fe6aad9",
+          "265894a9777a03db1e8634dce8b5f5ae66ee4a274d831687ff50a6dd40c7b44b"
+        ],
+        "post_damage_inode": "core.gen = 3891476008"
+      },
+      {
+        "name": "victim-1.sparse",
+        "kind": "sparse",
+        "ino": 142,
+        "size": 1048593,
+        "sha256": "1014426a4f794b0414ec4d81d2cc917a6750f29838bb715db562aa650fef01fc",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-overwrite-20261027/originals/victim-1.sparse",
+        "fingerprints": [
+          "24752bfafd69ace8303aaea4c6361e03560fdc1c7ff03034da68df6f188b04cf",
+          "ba95e32e6537a75e098692a069512ad7f8852772cab6b07d6ef3a58c2fec3ce6"
+        ],
+        "post_damage_inode": "core.gen = 2039565200"
+      },
+      {
+        "name": "victim-2.text",
+        "kind": "text",
+        "ino": 1179787,
+        "size": 2097152,
+        "sha256": "d3c569c5521212d1e599465724130006e0302227b6559830d7159f0896532e73",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-overwrite-20261027/originals/victim-2.text",
+        "fingerprints": [
+          "3137366535633864623463373165636263383264666464633262613761396431",
+          "3139383237383164376530353863386263313533393663333064303165336263",
+          "3264393437353434396164663961653961613036363464613665616136383934",
+          "3137376666623339646135623561306561666239373762326130323761356437",
+          "3537646264333766656637623865326531303038393963336561303163396535"
+        ],
+        "post_damage_inode": "core.gen = 3293390820"
+      },
+      {
+        "name": "victim-2.random",
+        "kind": "random",
+        "ino": 2097291,
+        "size": 2097152,
+        "sha256": "8e7925e903e0cd7568fc0ec0c6a49281a962d70efc4b26bc8c5650ca22ebdee9",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-overwrite-20261027/originals/victim-2.random",
+        "fingerprints": [
+          "340d55de4b2a6d51fe3b64a9e55472ef6d2f1e7f71ecdbd1af9e21d8dca5db11",
+          "c65c8603d1c41c624cd806263d0e21817dffe062508dce3b4043769b0cfb43fc",
+          "ce374e0938078a37726cb683b41bfaa681068de3b2dd595bafb7b8164a5ada11",
+          "513b6a33601d4813c9e833d78590312bd6bcc013fc17f9774a0bd6073dda31b6",
+          "e620db4182d70c6d69a35bd27ea3c22c2c5f249348f4353a4416077554a0e696"
+        ],
+        "post_damage_inode": "core.gen = 3868537414"
+      },
+      {
+        "name": "victim-2.zip",
+        "kind": "zip",
+        "ino": 144,
+        "size": 2097272,
+        "sha256": "7ace8f02ef2d08c3ea22cfb17cbd1eacd2cb62d347688100be52355710a857c3",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-overwrite-20261027/originals/victim-2.zip",
+        "fingerprints": [
+          "741eca578ab489b9c0bd55f8f7efc752c3fba01f9739e92e0a8fcab35337ec0f",
+          "c41f7a38177b4a2b7c568cbc13d8edff71dabcb0a1f8f3e8686b1c652d709872",
+          "681b163393ed3963c557659c5c12d10ec38c46d6b5a7b5d7e1a5b926e68a15d8",
+          "261fb06876b7f9013dcbcd378c16a54b4748ae4b8986553c4dfa9e6b7024b584",
+          "508405e43c00002000000020000b000000000000000000000080010000000070"
+        ],
+        "post_damage_inode": "core.gen = 708407957"
+      },
+      {
+        "name": "victim-2.gzip",
+        "kind": "gzip",
+        "ino": 1179789,
+        "size": 2097810,
+        "sha256": "73d336ab43510789a15505b9d1ac443a01b3fc57eecd2858a237b56d39426ebf",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-overwrite-20261027/originals/victim-2.gzip",
+        "fingerprints": [
+          "c0226ba0129c92d8b91564ada0db180be14eee5ec62af94ada8e573f70976d33",
+          "96fb4fde612092fcc993069f4c53bb7eafcd50eac29c331f795ee9fe0625113a",
+          "6e8a58826139ecb8488cf4e22a01cba49bbd94d842c52153f1c3ff86f279d0b0",
+          "5dd192fe61519af1075aaefa78af4ce9cbf5ac9dc65bdc7a36990fa4e74bd6bd",
+          "0fcce83ebb73f2a0f43a10409c224cf4ff2e3880d13edd025993b4b822c17fd4"
+        ],
+        "post_damage_inode": "core.gen = 1652955046"
+      },
+      {
+        "name": "victim-2.png",
+        "kind": "png",
+        "ino": 2097293,
+        "size": 787252,
+        "sha256": "30c57a05d6aff31bfb085fe48cbcc4226fec4e37d821f41a2d16676fcdbd77ed",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-overwrite-20261027/originals/victim-2.png",
+        "fingerprints": [
+          "da3ef24138ea170214a5007bde1b25d2d0b88c7996183c88d259c56176246810",
+          "fb31a67699c843c6282cefd09641af8d58be44519c827ead7b2f4d90c309e800",
+          "dc0556c6a8645fbb85d7306db9a1006e83160b1c03e6cce76b28b845d3d48985",
+          "a7f0b1b6227c75cb2afdcac064aa55279e1772865f1aad225d3a549af9f4ef1e",
+          "e3910efb33497634048e9cf1c8eccc62aff288d3e2a0ab8a3e665a57a5df6798"
+        ],
+        "post_damage_inode": "core.gen = 1056488280"
+      },
+      {
+        "name": "victim-2.pdf",
+        "kind": "pdf",
+        "ino": 146,
+        "size": 4260154,
+        "sha256": "cd3e7c0b3621c3c00e6a7dc1e3639b26487cb54bc37f0501ef246df4c15e806d",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-overwrite-20261027/originals/victim-2.pdf",
+        "fingerprints": [
+          "6633343338383831376663373531356261343364626439643638343837313833",
+          "6532363030386332663538616465363935333335333438333037383932333064",
+          "3839646561386436313734333031366464346330383862366361303631303561",
+          "3939663562323533373661333866346337353535336564623338333633386463",
+          "3030303030206e200a747261696c65720a3c3c2f53697a6520342f526f6f7420"
+        ],
+        "post_damage_inode": "core.gen = 528154852"
+      },
+      {
+        "name": "victim-2.sqlite",
+        "kind": "sqlite",
+        "ino": 1179791,
+        "size": 2105344,
+        "sha256": "35f3d046d2f3209c709aadd6a9e93cf040a7f38224b6526ad3d2f2dbacd4ee87",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-overwrite-20261027/originals/victim-2.sqlite",
+        "fingerprints": [
+          "65cab69392c3a0fd6727f6b15844172077650ec7cdc57243f0c44c8dd744f57d",
+          "000001030288f0a6478cbb9387ac7eb84f1bd6a978a7f3d6305d03dd2e2f2886",
+          "7bac20affe0d6c89747f63a95faa907b27fe9f8168d33cc2796daf8c81930419",
+          "bee2dc9ea3233dd35945bef7d1ea367f42b82473f1e457ac5b99a13a0355b5c7"
+        ],
+        "post_damage_inode": "core.gen = 4075075171"
+      },
+      {
+        "name": "victim-2.sparse",
+        "kind": "sparse",
+        "ino": 2097295,
+        "size": 4194321,
+        "sha256": "49cf27041693f1f1b4ac5be77133caceb1374987cb347e63f1120bea406c978b",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-overwrite-20261027/originals/victim-2.sparse",
+        "fingerprints": [
+          "363b66e042b1863ef0fc177a4ab72e3d1ad0a1f040b57a5c3b736c02ce4a75a5",
+          "9e216501a8bc5b7ee006388e337da51f131c6934efaa619b4fe05b565eb33dbe"
+        ],
+        "post_damage_inode": "core.gen = 4077308976"
+      }
+    ],
+    "image": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-overwrite-20261027/golden.img",
+    "image_sha256": "055f785c9251f61ae361ca3f544f8965fa16972a37770daf6eaf75affe1c3b1a"
+  },
+  {
+    "scenario": "rm-overwrite",
+    "seed": 20261028,
+    "geometry": {
+      "agblocks": 68267,
+      "agblklog": 17,
+      "inopblog": 3,
+      "blocksize": 4096,
+      "inodesize": 512,
+      "features_incompat": 43
+    },
+    "flags": [
+      "-q",
+      "-r",
+      "-s",
+      "-M",
+      "4096"
+    ],
+    "records": [
+      {
+        "name": "victim-0.text",
+        "kind": "text",
+        "ino": 132,
+        "size": 1024,
+        "sha256": "601681bf786ce1bc556bea77de69f8c9ac92c2cc1dda831315a7275953acc6f8",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-overwrite-20261028/originals/victim-0.text",
+        "fingerprints": [
+          "3935343933326639656665633635613130623637663530373934393038643035",
+          "6562666461383830303831363665633739353635386436646439623935613536",
+          "3237323463326461323739393735303463313430343433613234383236656432",
+          "3131343664636135653534386335353437653737656366376536633962323534",
+          "6461613766613137316364373532383534326366303137633637323934616130"
+        ],
+        "post_damage_inode": "core.gen = 1316932831"
+      },
+      {
+        "name": "victim-0.random",
+        "kind": "random",
+        "ino": 1179777,
+        "size": 1024,
+        "sha256": "a807bf3d8db9c8758ba7da32453aabf3d5260707cb80c172d19e4231c2c95e90",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-overwrite-20261028/originals/victim-0.random",
+        "fingerprints": [
+          "dcea642dc2ca19bde18b1772498d2d2e377d24760df15bc1eefd52ae928bcce4",
+          "a444c13045a88c182bdb91202cbc5c12b9bbd7dffa8da5639f895c6472e69563",
+          "7798a456f447c70a091c716a8104a64b44ce3b428e63464505b6f595665941bd",
+          "146a1c9d3116b8ab5218a6d000669ed868980bcb819d14fd5fe204726c6f661c",
+          "e77b591f6577d969b47268d5f35932e6d5aa4e95ffd13f7c84c4962c392a41e6"
+        ],
+        "post_damage_inode": "core.gen = 3470514120"
+      },
+      {
+        "name": "victim-0.zip",
+        "kind": "zip",
+        "ino": 2097281,
+        "size": 1144,
+        "sha256": "6bb25a020112ff68b78c957cf323bfd01829603cecf3c7332657807829b505ae",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-overwrite-20261028/originals/victim-0.zip",
+        "fingerprints": [
+          "b6474a3a2079c68d3635cccf4636bac85751b0264ab808743bdb9e59c5e23956",
+          "b753e94bdc5c30c24cb5d7ad2c157f4e097fb661a22655b5315b09bffe3b075a",
+          "f66defb85d0abe86b5b2c83a51feeb5acb2944ce272dc2c33be5f2ea8dec8354",
+          "810653872ac19b4acd2bf418154c3586e964bf5a162cac7f1e8316b446f29228",
+          "5071c8453f00040000000400000b000000000000000000000080010000000070"
+        ],
+        "post_damage_inode": "core.gen = 3266330763"
+      },
+      {
+        "name": "victim-0.gzip",
+        "kind": "gzip",
+        "ino": 134,
+        "size": 1047,
+        "sha256": "2dc748a3c170c2d756bac4c4b2e4b78b3929823d417ccddb7b012fc96326720c",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-overwrite-20261028/originals/victim-0.gzip",
+        "fingerprints": [
+          "531625ddec97f7085a4feffcbfff7445dd33fab2cb121acd4df9b21d334fc821",
+          "bf6e76a1fa800b38342c990ab180a99c75ff0015eb763626431d86d9c7b54487",
+          "b432576813049987207a870ff530522c47732459ca6c282877609972ce6f2f55",
+          "c9f60fab2fff59dbe711037023a0c7df582c6e86a26331286304175c01d5a4c0",
+          "9c96ac9dd728ec536410d392aa2fb038577a2d62f8dc8cbbc4a15870ce07ede7"
+        ],
+        "post_damage_inode": "core.gen = 4054853572"
+      },
+      {
+        "name": "victim-0.png",
+        "kind": "png",
+        "ino": 1179779,
+        "size": 852,
+        "sha256": "95ed8b40f4d2792dd30f1debd2a4842266f6dc58553717d211597baf0021a91c",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-overwrite-20261028/originals/victim-0.png",
+        "fingerprints": [
+          "274d526dc48827e5c9e5f9a7a56e5d8168ef486dace3e12b2b1cb58620f46321",
+          "3368932f89e27deb7cdf2a4f1a0b92a90a34321eea2c9fa4f84111ee55c14300",
+          "3f4e6b1572dfa85c40cc6b83ca6b005fa81f4d77d3fbfa18e832d0e437079e9e",
+          "a802b3abc2f2b66e4c22f9d261f1358ab94d44808a9c3c0d1b8eb218cf2acdcb",
+          "b5c2e9412dbe2effe185bd824b0eb608505445752314b8f6ea360b0e43ba3649"
+        ],
+        "post_damage_inode": "core.gen = 3121933847"
+      },
+      {
+        "name": "victim-0.pdf",
+        "kind": "pdf",
+        "ino": 2097283,
+        "size": 2391,
+        "sha256": "3dcc9972c55053c821da0681e0712f49eb106e29f3513275048779891ab1c1a8",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-overwrite-20261028/originals/victim-0.pdf",
+        "fingerprints": [
+          "3364646234643865393063323237346464633665616566633231316338323631",
+          "6634653861303237343034626437373333366663306236663439636439643834",
+          "3465666437386661656266383239366334653565306339356534326332353562",
+          "6533313131656635393232316330326463396464383231386535643963353265",
+          "3835203030303030206e200a747261696c65720a3c3c2f53697a6520342f526f"
+        ],
+        "post_damage_inode": "core.gen = 618145814"
+      },
+      {
+        "name": "victim-0.sqlite",
+        "kind": "sqlite",
+        "ino": 136,
+        "size": 8192,
+        "sha256": "0412236c135221ac9f367d9975ba538a5f99a0302b38f342794851988b45e424",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-overwrite-20261028/originals/victim-0.sqlite",
+        "fingerprints": [
+          "39bdbc720a4ddb272ba8433b675af8b1e3b7be9582566d4324b93548e2f0c096"
+        ],
+        "post_damage_inode": "core.gen = 2529136340"
+      },
+      {
+        "name": "victim-0.sparse",
+        "kind": "sparse",
+        "ino": 1179781,
+        "size": 65553,
+        "sha256": "c4b34f4ac5c223253c7ce606544d31aaad5185fbf82e99e72287eefbb354cd25",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-overwrite-20261028/originals/victim-0.sparse",
+        "fingerprints": [
+          "5566020244bfbc625780ef11a96a190ea5ea4334433fde7b47488b6809beaf57",
+          "897fc80e9b2a596900e7bdd499a8594081a49ecacd784b2ea8ddc98e70d49995"
+        ],
+        "post_damage_inode": "core.gen = 594998820"
+      },
+      {
+        "name": "victim-1.text",
+        "kind": "text",
+        "ino": 2097285,
+        "size": 65536,
+        "sha256": "013e2549af4cd7ed52617891157350aa73bb609e49dd27a84d7b902a2bfe3d26",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-overwrite-20261028/originals/victim-1.text",
+        "fingerprints": [
+          "3236323161623366623033323236623037626339353433666133313739333361",
+          "6131363861633866376164613531613539393130386531393963323561323064",
+          "3461626131653061363161333065393537376663373139373131353439616662",
+          "3163653266386132313362623832356466313266313464613962336337646432",
+          "3964663937616163346461646461326434343763326132363061303134326330"
+        ],
+        "post_damage_inode": "core.gen = 937740325"
+      },
+      {
+        "name": "victim-1.random",
+        "kind": "random",
+        "ino": 138,
+        "size": 65536,
+        "sha256": "7c5c4a3320f549444fbcd78574e1b8debdbf3978eb3e0c64f96082e9f337c5d4",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-overwrite-20261028/originals/victim-1.random",
+        "fingerprints": [
+          "69fc28dffba01df78cdb0b2dec60d0a8c54c31ad8a082d23d0a0502af6fc25ba",
+          "d6ee1c7b8621eb3d2966e8ddae934dffe7a7397ed09bbb64be9f4c7f238d8a36",
+          "62bb423d40ead080ad4234e09f85c97fcc1857f0f142e57ccfc02dfc73b2e8cb",
+          "3fcaaf082c17641879c38593f87e2c37ea233eb6580de9f93e7cf454dd2b91be",
+          "e49b05be6bf218762d92175483b8652bb74aedf486cb6aa7aa0b79bad384b864"
+        ],
+        "post_damage_inode": "core.gen = 133661021"
+      },
+      {
+        "name": "victim-1.zip",
+        "kind": "zip",
+        "ino": 1179783,
+        "size": 65656,
+        "sha256": "7be29f617f312868eb95d4ffa9012fd23dc40e478fe1d2239b9438d7129d729b",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-overwrite-20261028/originals/victim-1.zip",
+        "fingerprints": [
+          "0e2340dcc4847503fa0acf160e6d050655054d7e9e286ae5bbb557fe151bca09",
+          "514d7722ba6cd049f3724cc795c51ae844307197bd6128d93d8060ecf9a22bf0",
+          "db8358b36596ba4e40cc48c7fd30cde17dd6e194ba1315669d443626883e9cf4",
+          "47f190a892803c041f2e9cbaac1c161166f27ac5e134e64334ebea0e44605f9f",
+          "5042d144c500000100000001000b000000000000000000000080010000000070"
+        ],
+        "post_damage_inode": "core.gen = 1503109867"
+      },
+      {
+        "name": "victim-1.gzip",
+        "kind": "gzip",
+        "ino": 2097287,
+        "size": 65574,
+        "sha256": "b1f6910ff91c02a1fb694e3a9d647f1640a4241fbe4016735c542944abcfff1f",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-overwrite-20261028/originals/victim-1.gzip",
+        "fingerprints": [
+          "ff9f88a2bd529bb7a9e7790f0556315ddaa6074e2e47c74072dc616412e861bf",
+          "5c33b673a6ff43dc66b3ce00ff3f00c0220dbeeea8664689091bf4a207d85920",
+          "f0e2a65117000d40f2bf3e866bc6e85a839180dba89276c703d724c2a7424f13",
+          "ea3574613b89dd326cf0abea341701ef3f10c08d1e4d969fcfaaf9a469f8765b",
+          "4925779723af0f1255ad72bf06cde5530a0062b87a14b1ec06d9e8da85441dc6"
+        ],
+        "post_damage_inode": "core.gen = 2650340359"
+      },
+      {
+        "name": "victim-1.png",
+        "kind": "png",
+        "ino": 140,
+        "size": 49363,
+        "sha256": "36967ddfb7811db97d7d50265c8a0eb099a92b9e79de2571217ffd6c07c07b77",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-overwrite-20261028/originals/victim-1.png",
+        "fingerprints": [
+          "bfa81292bc55b51b80255a54ff61963ccc45fdff74d7593f06bef15e740ee2ab",
+          "abca87ebc4082f09dfbce4d293d9cbec4738df31cd6571a54dcd85f70050d301",
+          "68c931d47b07e59e9a3fffac00ef25aa1483c867a700dfb75774840e148a57b0",
+          "5586c7c566529a636fc37056429fac29bbe3fa85eead9bd98be672328b21216e",
+          "a7a8ad594c0f6652c913bd6140d997d2b4cd04d1e1ee90dd16445762a23f24c1"
+        ],
+        "post_damage_inode": "core.gen = 3653419635"
+      },
+      {
+        "name": "victim-1.pdf",
+        "kind": "pdf",
+        "ino": 1179785,
+        "size": 133433,
+        "sha256": "4ce472cb9d9fd529eb20b2ab5ad8ae4c9680fd9c15a2c0078a9c2bd900d70558",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-overwrite-20261028/originals/victim-1.pdf",
+        "fingerprints": [
+          "3931333031633330373038333264313661363039343735646463366161363766",
+          "6263326230626439383730343962366538663730306231306638303963366438",
+          "3032366362656461373233643961666330613964356463303862306638613339",
+          "3933383464656134643461366365306234613530336363636631343530313239",
+          "203030303030206e200a747261696c65720a3c3c2f53697a6520342f526f6f74"
+        ],
+        "post_damage_inode": "core.gen = 1406102910"
+      },
+      {
+        "name": "victim-1.sqlite",
+        "kind": "sqlite",
+        "ino": 2097289,
+        "size": 73728,
+        "sha256": "733844abe6f0bf3af37da7bac734b84a5e5c62c3a70727f4bd2363581239cd72",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-overwrite-20261028/originals/victim-1.sqlite",
+        "fingerprints": [
+          "b54d26a743248871bb93795eb21418807764e8ef3503936c1e2965c9b5b8aa6e",
+          "0000000b7693d23abec4f18dc042c2fc2268465ede2f39b7357d8e22de00177b",
+          "61feac41838c69479e8bf6d5d1f6c43d1d1f313cdf9b665ce4618bbdab821e18"
+        ],
+        "post_damage_inode": "core.gen = 404245150"
+      },
+      {
+        "name": "victim-1.sparse",
+        "kind": "sparse",
+        "ino": 142,
+        "size": 1048593,
+        "sha256": "56f44b5764fea8f1b642bd88daa112e81f4e31662381560f815a7d46807b6f74",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-overwrite-20261028/originals/victim-1.sparse",
+        "fingerprints": [
+          "132586525390759ebef17c37f1c402e0369cf3f3630ad87146f2ed175344f2da",
+          "124b96572538b6d4a3fcacf2fa024f6f7fa14c2facc574e981dee9224d7f137b"
+        ],
+        "post_damage_inode": "core.gen = 1748498155"
+      },
+      {
+        "name": "victim-2.text",
+        "kind": "text",
+        "ino": 1179787,
+        "size": 2097152,
+        "sha256": "794e38ac6f82890860ef6896c310580aa550eca5dd8139f7b73b330fcb16b77b",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-overwrite-20261028/originals/victim-2.text",
+        "fingerprints": [
+          "6561613164336532353361366636346130333066353863623566376562663339",
+          "3636613161636433663630373431323636393332623633616435613735353163",
+          "6533636233636435613437646462366636333665376465303365613966323035",
+          "3064393865386564663361356230376437633736366139623736313264326563",
+          "3364323034613133626162306666663839663936613236373333353239663238"
+        ],
+        "post_damage_inode": "core.gen = 4287836045"
+      },
+      {
+        "name": "victim-2.random",
+        "kind": "random",
+        "ino": 2097291,
+        "size": 2097152,
+        "sha256": "311c6ea07f983a4744c1a6934879800e0177266d2c4cbe901b7273970b3d96d1",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-overwrite-20261028/originals/victim-2.random",
+        "fingerprints": [
+          "c5b73ccc8e29d6e473221e6cda6721bc5abd74b8f5d20e47049e36b8f4ac8f7b",
+          "304c6a17126619f2adc68e237f028ac5a6f33d11e1ad63206c3f5c4c2a762238",
+          "df957c68560ed5a8ded7e38ebe04d74806f33a6c46ab2819d595554f765d03af",
+          "a5de2e011f150258822a1a5ba26cbf7137e2cfaace1d0a551f2c5ba1a74d64a9",
+          "a61e6697c0aeac7e9302a514c6d26ee40de9fdaf6af6a0f54d01d33e642af766"
+        ],
+        "post_damage_inode": "core.gen = 1177225201"
+      },
+      {
+        "name": "victim-2.zip",
+        "kind": "zip",
+        "ino": 144,
+        "size": 2097272,
+        "sha256": "c2db3e56bef5c289047450f5397239f25a238589288c251ed9552f6cd649ead6",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-overwrite-20261028/originals/victim-2.zip",
+        "fingerprints": [
+          "4cb955f8278fd3522af4226152c475ae29ced1031afaa987b5a368b9eae9c668",
+          "8fec401e39c14818318d570279ab2c7837bc52a747ecbe0756164ad98c69bbe2",
+          "2fb785276ff6cdaca3506341783ac66bcd0fed53aed807598e82769c18d6d6f8",
+          "1b90d79acd60a0a387658a6dcd64153a8e10e7123577c462b756dbaaf9cf1b48",
+          "5033f3100500002000000020000b000000000000000000000080010000000070"
+        ],
+        "post_damage_inode": "core.gen = 779912746"
+      },
+      {
+        "name": "victim-2.gzip",
+        "kind": "gzip",
+        "ino": 1179789,
+        "size": 2097810,
+        "sha256": "647818d7d44b6182f296bc0418278aec9acc20270564a1c14cef13a8550dfae9",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-overwrite-20261028/originals/victim-2.gzip",
+        "fingerprints": [
+          "184a826e2c896a2c3f166cb6542ead78af4a4d0f837d114dab33d8ddadf70873",
+          "d3f9df81e8b923e315cee87f35e9cac37a0b4aa2a98dd117c91d58a103da8926",
+          "f50a875291c6dc1f82d776e2d9b8acaf49f7fbd867e0da74d0d61d14bd20f6a4",
+          "fc02f2a8b4b088cd2ab946ebb0aa4a0be897ab886162c31c37bcc72950b1013a",
+          "cf8538741a2fc0575a794b1eb074e959d2eafca9c78fc3a40c769e22999a3e44"
+        ],
+        "post_damage_inode": "core.gen = 3784909131"
+      },
+      {
+        "name": "victim-2.png",
+        "kind": "png",
+        "ino": 2097293,
+        "size": 787252,
+        "sha256": "cbca3210e526adc176027ded964e6e9512de9980f84225680435ebe50c4dfdfd",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-overwrite-20261028/originals/victim-2.png",
+        "fingerprints": [
+          "446f7801f7447238a141c86c56a56d21c28c26682efe7ee42194ba519862fad3",
+          "5f4b65e53bd98283a9e09019edda45625d67a4326935cb43c807113ccf2cad00",
+          "56ce171e69ec99cdd15539ae69c900f96c95a463418d52ea899d1040e55ae173",
+          "c9c8dabe1999ce273ea47819f9abcc35621958d4956798136f4377d0a0687e37",
+          "fd7cc5ee1285418f29b8ccb3891487b5010bcab896fb10b95f995e48afb146cc"
+        ],
+        "post_damage_inode": "core.gen = 214222395"
+      },
+      {
+        "name": "victim-2.pdf",
+        "kind": "pdf",
+        "ino": 146,
+        "size": 4260154,
+        "sha256": "27923e5c8a307720ea817bba4c4e1c0ca8b28caefe342936fa5dc1128199ded1",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-overwrite-20261028/originals/victim-2.pdf",
+        "fingerprints": [
+          "6539666565653735633736633564316136383766336263303133363138333661",
+          "3736653936323765383165363437393364613335643161613366353766393832",
+          "3062356333656534363764643533383964613038336539333132623862346133",
+          "3930396233613566383438613062396639353537316465353237653839613563",
+          "3030303030206e200a747261696c65720a3c3c2f53697a6520342f526f6f7420"
+        ],
+        "post_damage_inode": "core.gen = 3632880104"
+      },
+      {
+        "name": "victim-2.sqlite",
+        "kind": "sqlite",
+        "ino": 1179791,
+        "size": 2105344,
+        "sha256": "71522847cbfc3c9ae267af998cdba49329ca57af7147ef6c34c209d1a56e3ec0",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-overwrite-20261028/originals/victim-2.sqlite",
+        "fingerprints": [
+          "3735aed4f9e65ee00df33c87e5e6dc65daab35604b1702fbe45f573fd2f38c57",
+          "000001034fd58c7c6e56000d022635ef97c2090856ac148b5490d07509951bf2",
+          "ccec5377dec6cfb41c5872b80b66ec4643c4d7a9e4bec133a8410638f7135ca6",
+          "707bae8f05649383ac532d575f7784221e9bcec325ccf6bd4431e442c591196d"
+        ],
+        "post_damage_inode": "core.gen = 197006252"
+      },
+      {
+        "name": "victim-2.sparse",
+        "kind": "sparse",
+        "ino": 2097295,
+        "size": 4194321,
+        "sha256": "6f1d33724c99fb4aeb78016986efb39fc75647774be36e11cdcd29194680583c",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-overwrite-20261028/originals/victim-2.sparse",
+        "fingerprints": [
+          "d7f329952746dcad8024f7983b3e5904a91bd7539c36771abc787a2c1b68564f",
+          "46e69912a5d992ada56f9c0db337cf270da5dc62ca2928526a06215c459a9a70"
+        ],
+        "post_damage_inode": "core.gen = 827754453"
+      }
+    ],
+    "image": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-overwrite-20261028/golden.img",
+    "image_sha256": "51b59ba7cc84d65218b5fb11ccaa98e5bc03af718b78e65928ddfded67151f62"
+  },
+  {
+    "scenario": "rm-shutdown",
+    "seed": 20261027,
+    "geometry": {
+      "agblocks": 68267,
+      "agblklog": 17,
+      "inopblog": 3,
+      "blocksize": 4096,
+      "inodesize": 512,
+      "features_incompat": 43
+    },
+    "shutdown_output": "",
+    "flags": [
+      "-q",
+      "-r",
+      "-s",
+      "-M",
+      "4096"
+    ],
+    "records": [
+      {
+        "name": "victim-0.text",
+        "kind": "text",
+        "ino": 132,
+        "size": 1024,
+        "sha256": "e938372691b3fc3638754bf5df1a797edb90776ebe25189787e72ca83869bb2c",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-shutdown-20261027/originals/victim-0.text",
+        "fingerprints": [
+          "3939303661373035333031656339383936386266656365333139646361613331",
+          "3335666265373761343136303434373336323336313430666430336132613434",
+          "3330623336333131343564366662363231353638323866363464306239343431",
+          "3961366661353331653932356261616432343534366439303039333863613630",
+          "3739633462393062663538663564396232313532626637636364633831623165"
+        ],
+        "post_damage_inode": "core.gen = 1598668925"
+      },
+      {
+        "name": "victim-0.random",
+        "kind": "random",
+        "ino": 1179777,
+        "size": 1024,
+        "sha256": "95005122e9b1ad5770e0555701ba3586515333634b8b52bb36d66e73d6a72736",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-shutdown-20261027/originals/victim-0.random",
+        "fingerprints": [
+          "a03d418fafaef7ac775416e3d3d0212d330d1f7ccfa83b2d36b4b52723e8e960",
+          "f27f2a527832424b965313e188a6c8c5325eca19881c4073f730637876a89ea2",
+          "b4967e8494a7fd4f948c9ef982f4636fac5814e11c297abef5c3ffeaf3f2aa72",
+          "777afdc4eaa719510399ec0c41bcb340f3965c067640d8b528900f4b0460b88c",
+          "1048f8fa54f41c49fbb98bc95027aefd77dd1ff7ebea1d3c76b194213c3963ff"
+        ],
+        "post_damage_inode": "Metadata corruption detected at 0x5fa8cb71def3, xfs_inode block 0xa55d8/0x4000\nMetadata CRC error detected for ino 1179777\ncore.gen = 0"
+      },
+      {
+        "name": "victim-0.zip",
+        "kind": "zip",
+        "ino": 2097281,
+        "size": 1144,
+        "sha256": "c86faea9bccfb06844f316a41585bc8f985526060cd43f83741c363d0f0a9e39",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-shutdown-20261027/originals/victim-0.zip",
+        "fingerprints": [
+          "ce120bdd317630e7b675ff05e9a7cf1fe320c131196212bcde0c9cfa842ae876",
+          "1a8e17fb54fc1ed3ff931a2092c672902d7bc45cf42672ff615b849bfbe1425e",
+          "fda02d86b6e52b2405c516dfc98746271bba0f9bdfa12c60b9de0494c4ce9c21",
+          "5f5dab43424141ddeadd3870f97c7462123ba9d260c3294edb7cf5dc6b0a6f40",
+          "506040901400040000000400000b000000000000000000000080010000000070"
+        ],
+        "post_damage_inode": "Metadata corruption detected at 0x6219b4331ef3, xfs_inode block 0x10ab30/0x4000\nMetadata CRC error detected for ino 2097281\ncore.gen = 0"
+      },
+      {
+        "name": "victim-0.gzip",
+        "kind": "gzip",
+        "ino": 134,
+        "size": 1047,
+        "sha256": "9bd743a132fd036bf1c3ceb3c879485bab36435b04e62229f469433cc48f1f90",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-shutdown-20261027/originals/victim-0.gzip",
+        "fingerprints": [
+          "5704fef9a2b9080bcbaa9a29a6444dc5adce0343743d998cc374f8e98cda69f0",
+          "091f5b3c24647144c181e213c6096d8aa8a3fb2939309c14b1b50f71f4eb9866",
+          "eb403bc369bca51ebb28054d11bc62130c48b0b48076589e9fa4cf3e2b6c44c8",
+          "84a40b9b3f40bf5c6235574d0deebef463172628f09b40712289c97013155c5a",
+          "57300b985d887c35f371f800886af1ecf9f429848cb36631dc6b522c1bd6a4fe"
+        ],
+        "post_damage_inode": "core.gen = 1598668925"
+      },
+      {
+        "name": "victim-0.png",
+        "kind": "png",
+        "ino": 1179779,
+        "size": 852,
+        "sha256": "99783d100a3b1600ad0ab1977e02d5c2b516e20b030e9c78469bbfd9e02e4ca2",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-shutdown-20261027/originals/victim-0.png",
+        "fingerprints": [
+          "50e4bee3096043cba9db793a80f208397a4351ab2555dc232749ad642106d599",
+          "283fc14df20fea277d54fcd3971c3267967d2db39f9dd857a215ba9735bf0a00",
+          "09db1f5dd48489b3c630476f1989000cb40033fb1fbf6315bab36d33202d217e",
+          "00772f95cb63808217f8a811194dfdd02361f6e9373858357505fd56fd84ab49",
+          "1b54e3c5cf45565feb4838d4c1553362ab7347e1d73fcd144bad51b9a516d16d"
+        ],
+        "post_damage_inode": "Metadata corruption detected at 0x5e6bccbacef3, xfs_inode block 0xa55d8/0x4000\nMetadata CRC error detected for ino 1179779\ncore.gen = 0"
+      },
+      {
+        "name": "victim-0.pdf",
+        "kind": "pdf",
+        "ino": 2097283,
+        "size": 2391,
+        "sha256": "7a1295c59391b72612bb3835e81b7974c4a1f6e4f82d3f6f038b40a8746403c6",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-shutdown-20261027/originals/victim-0.pdf",
+        "fingerprints": [
+          "3737663236353736303230383161383535366433303963393365323361353137",
+          "3463353465636165666632373432633430343464333531376536626539663062",
+          "3832623937636264666430633962653765633138633838333634323361323530",
+          "6636616165396636393466323265653238353465663731626433623333613961",
+          "3835203030303030206e200a747261696c65720a3c3c2f53697a6520342f526f"
+        ],
+        "post_damage_inode": "Metadata corruption detected at 0x633ed022def3, xfs_inode block 0x10ab30/0x4000\nMetadata CRC error detected for ino 2097283\ncore.gen = 0"
+      },
+      {
+        "name": "victim-0.sqlite",
+        "kind": "sqlite",
+        "ino": 136,
+        "size": 8192,
+        "sha256": "f057f055fc319f0763dc46253292caaf4bc81a9f7e6548478813ff00f9942a49",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-shutdown-20261027/originals/victim-0.sqlite",
+        "fingerprints": [
+          "0d750a1dfc9da8bb1c242c6885ae8e7a6a32e0d7c67517819722908a665af7d0"
+        ],
+        "post_damage_inode": "core.gen = 1598668925"
+      },
+      {
+        "name": "victim-0.sparse",
+        "kind": "sparse",
+        "ino": 1179781,
+        "size": 65553,
+        "sha256": "ecae9f702457a71bf9de84b272bdbe4d93e9f8e18e51afe65d8bd04c3c4eebc6",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-shutdown-20261027/originals/victim-0.sparse",
+        "fingerprints": [
+          "ba037aaccde2246a2585861b9ada847a99e2f3c53dae9621b5957a4b38b29fbe",
+          "ebc2e30effe15adf2c66c3ec30e6dd13d7cd9c1c17eb5f1e7e88a4378aa5fa1f"
+        ],
+        "post_damage_inode": "Metadata corruption detected at 0x5c594d4caef3, xfs_inode block 0xa55d8/0x4000\nMetadata CRC error detected for ino 1179781\ncore.gen = 0"
+      },
+      {
+        "name": "victim-1.text",
+        "kind": "text",
+        "ino": 2097285,
+        "size": 65536,
+        "sha256": "cb33e398272095d0ed3ae390d2232a91f5a7d4de22fa4295613a800b944a720d",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-shutdown-20261027/originals/victim-1.text",
+        "fingerprints": [
+          "6535333030383730396238663064306533383630643330306233633136643762",
+          "6338323739336265646264363630393263646536613464613830333536633834",
+          "3965386564333637663239393335393363376134656139643236633033353639",
+          "6139396130396235383365613964653262383730393361383562646264346566",
+          "3138396439336130356263643866326439366564313238303635333033636434"
+        ],
+        "post_damage_inode": "Metadata corruption detected at 0x5c5db1b74ef3, xfs_inode block 0x10ab30/0x4000\nMetadata CRC error detected for ino 2097285\ncore.gen = 0"
+      },
+      {
+        "name": "victim-1.random",
+        "kind": "random",
+        "ino": 138,
+        "size": 65536,
+        "sha256": "9ff63e8fdd37fcc43f7b8c72919b251aa490d1a9adf423c319a4d006565be990",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-shutdown-20261027/originals/victim-1.random",
+        "fingerprints": [
+          "b66459fc5505fa6b25706d1f954151619af3d84e3815e0a24973f99cd4e419d6",
+          "b2c9e13f505177e83598fa22654b0ad6045218352e64344ddc04b3f8c07cd54b",
+          "e082e24e3314e47d25467dcf7d90198b3a73d6eb9239fa995f28ae5528aca2f1",
+          "0085a63cb71815e4ea970593a4d90a21fb7c6d1a8840d493e8b4ffb7bd90c8e2",
+          "7519eeae3ffeddb92e72fd40fb1981e18a84092b676a2595ef2c60de82631fb3"
+        ],
+        "post_damage_inode": "core.gen = 1598668925"
+      },
+      {
+        "name": "victim-1.zip",
+        "kind": "zip",
+        "ino": 1179783,
+        "size": 65656,
+        "sha256": "d37455bf6671c617b73cbb4937d57203ad30ca355341113902a0a593de85c909",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-shutdown-20261027/originals/victim-1.zip",
+        "fingerprints": [
+          "0b31258644c946d601086cabb249d99f44ec803e4a014c78d8d4c639b57e0595",
+          "4333b1a0150ad6005801872efd07b9c329c78ca20a404e25976c8eac1fff7b3e",
+          "d2b74cf998362ec0dce3bb1ddf403020a2a5d77ede961a0e27aa2e48581944ca",
+          "05e55df7acc10084faa297faba24424f11f2d98ccb53d4028a690a39c5b50aa2",
+          "50a8c0884000000100000001000b000000000000000000000080010000000070"
+        ],
+        "post_damage_inode": "Metadata corruption detected at 0x604023cc6ef3, xfs_inode block 0xa55d8/0x4000\nMetadata CRC error detected for ino 1179783\ncore.gen = 0"
+      },
+      {
+        "name": "victim-1.gzip",
+        "kind": "gzip",
+        "ino": 2097287,
+        "size": 65574,
+        "sha256": "bcd761d3eabde430d6df8e48998e4dee28a07e0c9f5458c1aca5638467f3f675",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-shutdown-20261027/originals/victim-1.gzip",
+        "fingerprints": [
+          "fea61f0e752b04dd3812ad03c597d5460b563efe543256caad67fbba534f8445",
+          "79cf287bc21a24668b7531000540fabfba0e57d811cc33f6a0af23484b2b1f34",
+          "7a0f7de1896cb7086d7c4e000940f6bf2aac0d5156b009b96be260e89c7c1213",
+          "bc3a03427fc944fa9f7ae4eb6cfa5c7201ed3f12c0ae6c6d349cef9cf2cfa5e8",
+          "4fdf09ede70c8328968ad79ba96f2667a9e9174ed61e3601fedf20738a990fa0"
+        ],
+        "post_damage_inode": "Metadata corruption detected at 0x5d974cd5fef3, xfs_inode block 0x10ab30/0x4000\nMetadata CRC error detected for ino 2097287\ncore.gen = 0"
+      },
+      {
+        "name": "victim-1.png",
+        "kind": "png",
+        "ino": 140,
+        "size": 49363,
+        "sha256": "d9aceb82f569f78230790c2346ae98b38ce013a79e92975de6176d8508ef83eb",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-shutdown-20261027/originals/victim-1.png",
+        "fingerprints": [
+          "a070a9ef258d7e4aab7600db0fb28c8ea0202bc4f3d8d70217ccdca0c96e08a6",
+          "5cc099f7f0b10e71f2ee1a4c482ab7853ae3f1acc779f4969d72b3d7000207d1",
+          "5fb3a08ff3a8f8aab3d43c4500c19589bae3c96d7a05ba17ce054f4c46f4a0b1",
+          "db9e6a60f71c6b4e00fbe58049eecffcf1efeb35c87ae07565e85c9ced461171",
+          "97368143882762da1ceec0f65770c685242a04df9cc81fdbb9ce3401a0eb453d"
+        ],
+        "post_damage_inode": "core.gen = 1598668925"
+      },
+      {
+        "name": "victim-1.pdf",
+        "kind": "pdf",
+        "ino": 1179785,
+        "size": 133433,
+        "sha256": "e35cc154834d325cc25008e414ad2a0e2471124dc7c66b59559db3b018bddcea",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-shutdown-20261027/originals/victim-1.pdf",
+        "fingerprints": [
+          "3534333432326235373937386265633766636565646661316462633731383337",
+          "3431343536656239303836613233316261396462623435356565633235356637",
+          "3361613534376161396338643636633530376137656334343734343062646235",
+          "3535323163353138616165666633343833396539306539316236626364343338",
+          "203030303030206e200a747261696c65720a3c3c2f53697a6520342f526f6f74"
+        ],
+        "post_damage_inode": "Metadata corruption detected at 0x55d6bb93def3, xfs_inode block 0xa55d8/0x4000\nMetadata CRC error detected for ino 1179785\ncore.gen = 0"
+      },
+      {
+        "name": "victim-1.sqlite",
+        "kind": "sqlite",
+        "ino": 2097289,
+        "size": 73728,
+        "sha256": "8be860cbcb214569b23f4aa25dbe9d902b75cf4e3163360f26da1c58679546ff",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-shutdown-20261027/originals/victim-1.sqlite",
+        "fingerprints": [
+          "6055d37b2e1f5da5a84c94b9953b430cd9602246226022b1123ae0a26ccf7a80",
+          "0000000b2ddb7093fd69b07e92bb6061a10d2fbb5fd35e5fccd2fe260fe6aad9",
+          "265894a9777a03db1e8634dce8b5f5ae66ee4a274d831687ff50a6dd40c7b44b"
+        ],
+        "post_damage_inode": "Metadata corruption detected at 0x6297c94b8ef3, xfs_inode block 0x10ab30/0x4000\nMetadata CRC error detected for ino 2097289\ncore.gen = 0"
+      },
+      {
+        "name": "victim-1.sparse",
+        "kind": "sparse",
+        "ino": 142,
+        "size": 1048593,
+        "sha256": "1014426a4f794b0414ec4d81d2cc917a6750f29838bb715db562aa650fef01fc",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-shutdown-20261027/originals/victim-1.sparse",
+        "fingerprints": [
+          "24752bfafd69ace8303aaea4c6361e03560fdc1c7ff03034da68df6f188b04cf",
+          "ba95e32e6537a75e098692a069512ad7f8852772cab6b07d6ef3a58c2fec3ce6"
+        ],
+        "post_damage_inode": "core.gen = 1598668925"
+      },
+      {
+        "name": "victim-2.text",
+        "kind": "text",
+        "ino": 1179787,
+        "size": 2097152,
+        "sha256": "d3c569c5521212d1e599465724130006e0302227b6559830d7159f0896532e73",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-shutdown-20261027/originals/victim-2.text",
+        "fingerprints": [
+          "3137366535633864623463373165636263383264666464633262613761396431",
+          "3139383237383164376530353863386263313533393663333064303165336263",
+          "3264393437353434396164663961653961613036363464613665616136383934",
+          "3137376666623339646135623561306561666239373762326130323761356437",
+          "3537646264333766656637623865326531303038393963336561303163396535"
+        ],
+        "post_damage_inode": "Metadata corruption detected at 0x5fd756dd6ef3, xfs_inode block 0xa55d8/0x4000\nMetadata CRC error detected for ino 1179787\ncore.gen = 0"
+      },
+      {
+        "name": "victim-2.random",
+        "kind": "random",
+        "ino": 2097291,
+        "size": 2097152,
+        "sha256": "8e7925e903e0cd7568fc0ec0c6a49281a962d70efc4b26bc8c5650ca22ebdee9",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-shutdown-20261027/originals/victim-2.random",
+        "fingerprints": [
+          "340d55de4b2a6d51fe3b64a9e55472ef6d2f1e7f71ecdbd1af9e21d8dca5db11",
+          "c65c8603d1c41c624cd806263d0e21817dffe062508dce3b4043769b0cfb43fc",
+          "ce374e0938078a37726cb683b41bfaa681068de3b2dd595bafb7b8164a5ada11",
+          "513b6a33601d4813c9e833d78590312bd6bcc013fc17f9774a0bd6073dda31b6",
+          "e620db4182d70c6d69a35bd27ea3c22c2c5f249348f4353a4416077554a0e696"
+        ],
+        "post_damage_inode": "Metadata corruption detected at 0x5f45fb8d6ef3, xfs_inode block 0x10ab30/0x4000\nMetadata CRC error detected for ino 2097291\ncore.gen = 0"
+      },
+      {
+        "name": "victim-2.zip",
+        "kind": "zip",
+        "ino": 144,
+        "size": 2097272,
+        "sha256": "7ace8f02ef2d08c3ea22cfb17cbd1eacd2cb62d347688100be52355710a857c3",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-shutdown-20261027/originals/victim-2.zip",
+        "fingerprints": [
+          "741eca578ab489b9c0bd55f8f7efc752c3fba01f9739e92e0a8fcab35337ec0f",
+          "c41f7a38177b4a2b7c568cbc13d8edff71dabcb0a1f8f3e8686b1c652d709872",
+          "681b163393ed3963c557659c5c12d10ec38c46d6b5a7b5d7e1a5b926e68a15d8",
+          "261fb06876b7f9013dcbcd378c16a54b4748ae4b8986553c4dfa9e6b7024b584",
+          "508405e43c00002000000020000b000000000000000000000080010000000070"
+        ],
+        "post_damage_inode": "core.gen = 1598668925"
+      },
+      {
+        "name": "victim-2.gzip",
+        "kind": "gzip",
+        "ino": 1179789,
+        "size": 2097810,
+        "sha256": "73d336ab43510789a15505b9d1ac443a01b3fc57eecd2858a237b56d39426ebf",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-shutdown-20261027/originals/victim-2.gzip",
+        "fingerprints": [
+          "c0226ba0129c92d8b91564ada0db180be14eee5ec62af94ada8e573f70976d33",
+          "96fb4fde612092fcc993069f4c53bb7eafcd50eac29c331f795ee9fe0625113a",
+          "6e8a58826139ecb8488cf4e22a01cba49bbd94d842c52153f1c3ff86f279d0b0",
+          "5dd192fe61519af1075aaefa78af4ce9cbf5ac9dc65bdc7a36990fa4e74bd6bd",
+          "0fcce83ebb73f2a0f43a10409c224cf4ff2e3880d13edd025993b4b822c17fd4"
+        ],
+        "post_damage_inode": "Metadata corruption detected at 0x557d245f4ef3, xfs_inode block 0xa55d8/0x4000\nMetadata CRC error detected for ino 1179789\ncore.gen = 0"
+      },
+      {
+        "name": "victim-2.png",
+        "kind": "png",
+        "ino": 2097293,
+        "size": 787252,
+        "sha256": "30c57a05d6aff31bfb085fe48cbcc4226fec4e37d821f41a2d16676fcdbd77ed",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-shutdown-20261027/originals/victim-2.png",
+        "fingerprints": [
+          "da3ef24138ea170214a5007bde1b25d2d0b88c7996183c88d259c56176246810",
+          "fb31a67699c843c6282cefd09641af8d58be44519c827ead7b2f4d90c309e800",
+          "dc0556c6a8645fbb85d7306db9a1006e83160b1c03e6cce76b28b845d3d48985",
+          "a7f0b1b6227c75cb2afdcac064aa55279e1772865f1aad225d3a549af9f4ef1e",
+          "e3910efb33497634048e9cf1c8eccc62aff288d3e2a0ab8a3e665a57a5df6798"
+        ],
+        "post_damage_inode": "Metadata corruption detected at 0x64feeb511ef3, xfs_inode block 0x10ab30/0x4000\nMetadata CRC error detected for ino 2097293\ncore.gen = 0"
+      },
+      {
+        "name": "victim-2.pdf",
+        "kind": "pdf",
+        "ino": 146,
+        "size": 4260154,
+        "sha256": "cd3e7c0b3621c3c00e6a7dc1e3639b26487cb54bc37f0501ef246df4c15e806d",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-shutdown-20261027/originals/victim-2.pdf",
+        "fingerprints": [
+          "6633343338383831376663373531356261343364626439643638343837313833",
+          "6532363030386332663538616465363935333335333438333037383932333064",
+          "3839646561386436313734333031366464346330383862366361303631303561",
+          "3939663562323533373661333866346337353535336564623338333633386463",
+          "3030303030206e200a747261696c65720a3c3c2f53697a6520342f526f6f7420"
+        ],
+        "post_damage_inode": "core.gen = 1598668925"
+      },
+      {
+        "name": "victim-2.sqlite",
+        "kind": "sqlite",
+        "ino": 1179791,
+        "size": 2105344,
+        "sha256": "35f3d046d2f3209c709aadd6a9e93cf040a7f38224b6526ad3d2f2dbacd4ee87",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-shutdown-20261027/originals/victim-2.sqlite",
+        "fingerprints": [
+          "65cab69392c3a0fd6727f6b15844172077650ec7cdc57243f0c44c8dd744f57d",
+          "000001030288f0a6478cbb9387ac7eb84f1bd6a978a7f3d6305d03dd2e2f2886",
+          "7bac20affe0d6c89747f63a95faa907b27fe9f8168d33cc2796daf8c81930419",
+          "bee2dc9ea3233dd35945bef7d1ea367f42b82473f1e457ac5b99a13a0355b5c7"
+        ],
+        "post_damage_inode": "Metadata corruption detected at 0x5ace98b74ef3, xfs_inode block 0xa55d8/0x4000\nMetadata CRC error detected for ino 1179791\ncore.gen = 0"
+      },
+      {
+        "name": "victim-2.sparse",
+        "kind": "sparse",
+        "ino": 2097295,
+        "size": 4194321,
+        "sha256": "49cf27041693f1f1b4ac5be77133caceb1374987cb347e63f1120bea406c978b",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-shutdown-20261027/originals/victim-2.sparse",
+        "fingerprints": [
+          "363b66e042b1863ef0fc177a4ab72e3d1ad0a1f040b57a5c3b736c02ce4a75a5",
+          "9e216501a8bc5b7ee006388e337da51f131c6934efaa619b4fe05b565eb33dbe"
+        ],
+        "post_damage_inode": "Metadata corruption detected at 0x622a4085aef3, xfs_inode block 0x10ab30/0x4000\nMetadata CRC error detected for ino 2097295\ncore.gen = 0"
+      }
+    ],
+    "image": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-shutdown-20261027/golden.img",
+    "image_sha256": "8844e76fca85db1332bf1a24ccee2ef12bc11641d2bfd84a303a493aceb7f4a8"
+  },
+  {
+    "scenario": "rm-shutdown",
+    "seed": 20261028,
+    "geometry": {
+      "agblocks": 68267,
+      "agblklog": 17,
+      "inopblog": 3,
+      "blocksize": 4096,
+      "inodesize": 512,
+      "features_incompat": 43
+    },
+    "shutdown_output": "",
+    "flags": [
+      "-q",
+      "-r",
+      "-s",
+      "-M",
+      "4096"
+    ],
+    "records": [
+      {
+        "name": "victim-0.text",
+        "kind": "text",
+        "ino": 132,
+        "size": 1024,
+        "sha256": "601681bf786ce1bc556bea77de69f8c9ac92c2cc1dda831315a7275953acc6f8",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-shutdown-20261028/originals/victim-0.text",
+        "fingerprints": [
+          "3935343933326639656665633635613130623637663530373934393038643035",
+          "6562666461383830303831363665633739353635386436646439623935613536",
+          "3237323463326461323739393735303463313430343433613234383236656432",
+          "3131343664636135653534386335353437653737656366376536633962323534",
+          "6461613766613137316364373532383534326366303137633637323934616130"
+        ],
+        "post_damage_inode": "core.gen = 2955015598"
+      },
+      {
+        "name": "victim-0.random",
+        "kind": "random",
+        "ino": 1179777,
+        "size": 1024,
+        "sha256": "a807bf3d8db9c8758ba7da32453aabf3d5260707cb80c172d19e4231c2c95e90",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-shutdown-20261028/originals/victim-0.random",
+        "fingerprints": [
+          "dcea642dc2ca19bde18b1772498d2d2e377d24760df15bc1eefd52ae928bcce4",
+          "a444c13045a88c182bdb91202cbc5c12b9bbd7dffa8da5639f895c6472e69563",
+          "7798a456f447c70a091c716a8104a64b44ce3b428e63464505b6f595665941bd",
+          "146a1c9d3116b8ab5218a6d000669ed868980bcb819d14fd5fe204726c6f661c",
+          "e77b591f6577d969b47268d5f35932e6d5aa4e95ffd13f7c84c4962c392a41e6"
+        ],
+        "post_damage_inode": "Metadata corruption detected at 0x62742985aef3, xfs_inode block 0xa55d8/0x4000\nMetadata CRC error detected for ino 1179777\ncore.gen = 0"
+      },
+      {
+        "name": "victim-0.zip",
+        "kind": "zip",
+        "ino": 2097281,
+        "size": 1144,
+        "sha256": "6bb25a020112ff68b78c957cf323bfd01829603cecf3c7332657807829b505ae",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-shutdown-20261028/originals/victim-0.zip",
+        "fingerprints": [
+          "b6474a3a2079c68d3635cccf4636bac85751b0264ab808743bdb9e59c5e23956",
+          "b753e94bdc5c30c24cb5d7ad2c157f4e097fb661a22655b5315b09bffe3b075a",
+          "f66defb85d0abe86b5b2c83a51feeb5acb2944ce272dc2c33be5f2ea8dec8354",
+          "810653872ac19b4acd2bf418154c3586e964bf5a162cac7f1e8316b446f29228",
+          "5071c8453f00040000000400000b000000000000000000000080010000000070"
+        ],
+        "post_damage_inode": "Metadata corruption detected at 0x5dbce4312ef3, xfs_inode block 0x10ab30/0x4000\nMetadata CRC error detected for ino 2097281\ncore.gen = 0"
+      },
+      {
+        "name": "victim-0.gzip",
+        "kind": "gzip",
+        "ino": 134,
+        "size": 1047,
+        "sha256": "2dc748a3c170c2d756bac4c4b2e4b78b3929823d417ccddb7b012fc96326720c",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-shutdown-20261028/originals/victim-0.gzip",
+        "fingerprints": [
+          "531625ddec97f7085a4feffcbfff7445dd33fab2cb121acd4df9b21d334fc821",
+          "bf6e76a1fa800b38342c990ab180a99c75ff0015eb763626431d86d9c7b54487",
+          "b432576813049987207a870ff530522c47732459ca6c282877609972ce6f2f55",
+          "c9f60fab2fff59dbe711037023a0c7df582c6e86a26331286304175c01d5a4c0",
+          "9c96ac9dd728ec536410d392aa2fb038577a2d62f8dc8cbbc4a15870ce07ede7"
+        ],
+        "post_damage_inode": "core.gen = 2955015598"
+      },
+      {
+        "name": "victim-0.png",
+        "kind": "png",
+        "ino": 1179779,
+        "size": 852,
+        "sha256": "95ed8b40f4d2792dd30f1debd2a4842266f6dc58553717d211597baf0021a91c",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-shutdown-20261028/originals/victim-0.png",
+        "fingerprints": [
+          "274d526dc48827e5c9e5f9a7a56e5d8168ef486dace3e12b2b1cb58620f46321",
+          "3368932f89e27deb7cdf2a4f1a0b92a90a34321eea2c9fa4f84111ee55c14300",
+          "3f4e6b1572dfa85c40cc6b83ca6b005fa81f4d77d3fbfa18e832d0e437079e9e",
+          "a802b3abc2f2b66e4c22f9d261f1358ab94d44808a9c3c0d1b8eb218cf2acdcb",
+          "b5c2e9412dbe2effe185bd824b0eb608505445752314b8f6ea360b0e43ba3649"
+        ],
+        "post_damage_inode": "Metadata corruption detected at 0x5fb22d760ef3, xfs_inode block 0xa55d8/0x4000\nMetadata CRC error detected for ino 1179779\ncore.gen = 0"
+      },
+      {
+        "name": "victim-0.pdf",
+        "kind": "pdf",
+        "ino": 2097283,
+        "size": 2391,
+        "sha256": "3dcc9972c55053c821da0681e0712f49eb106e29f3513275048779891ab1c1a8",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-shutdown-20261028/originals/victim-0.pdf",
+        "fingerprints": [
+          "3364646234643865393063323237346464633665616566633231316338323631",
+          "6634653861303237343034626437373333366663306236663439636439643834",
+          "3465666437386661656266383239366334653565306339356534326332353562",
+          "6533313131656635393232316330326463396464383231386535643963353265",
+          "3835203030303030206e200a747261696c65720a3c3c2f53697a6520342f526f"
+        ],
+        "post_damage_inode": "Metadata corruption detected at 0x5e22318e9ef3, xfs_inode block 0x10ab30/0x4000\nMetadata CRC error detected for ino 2097283\ncore.gen = 0"
+      },
+      {
+        "name": "victim-0.sqlite",
+        "kind": "sqlite",
+        "ino": 136,
+        "size": 8192,
+        "sha256": "0412236c135221ac9f367d9975ba538a5f99a0302b38f342794851988b45e424",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-shutdown-20261028/originals/victim-0.sqlite",
+        "fingerprints": [
+          "39bdbc720a4ddb272ba8433b675af8b1e3b7be9582566d4324b93548e2f0c096"
+        ],
+        "post_damage_inode": "core.gen = 2955015598"
+      },
+      {
+        "name": "victim-0.sparse",
+        "kind": "sparse",
+        "ino": 1179781,
+        "size": 65553,
+        "sha256": "c4b34f4ac5c223253c7ce606544d31aaad5185fbf82e99e72287eefbb354cd25",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-shutdown-20261028/originals/victim-0.sparse",
+        "fingerprints": [
+          "5566020244bfbc625780ef11a96a190ea5ea4334433fde7b47488b6809beaf57",
+          "897fc80e9b2a596900e7bdd499a8594081a49ecacd784b2ea8ddc98e70d49995"
+        ],
+        "post_damage_inode": "Metadata corruption detected at 0x604938e59ef3, xfs_inode block 0xa55d8/0x4000\nMetadata CRC error detected for ino 1179781\ncore.gen = 0"
+      },
+      {
+        "name": "victim-1.text",
+        "kind": "text",
+        "ino": 2097285,
+        "size": 65536,
+        "sha256": "013e2549af4cd7ed52617891157350aa73bb609e49dd27a84d7b902a2bfe3d26",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-shutdown-20261028/originals/victim-1.text",
+        "fingerprints": [
+          "3236323161623366623033323236623037626339353433666133313739333361",
+          "6131363861633866376164613531613539393130386531393963323561323064",
+          "3461626131653061363161333065393537376663373139373131353439616662",
+          "3163653266386132313362623832356466313266313464613962336337646432",
+          "3964663937616163346461646461326434343763326132363061303134326330"
+        ],
+        "post_damage_inode": "Metadata corruption detected at 0x5c49a363bef3, xfs_inode block 0x10ab30/0x4000\nMetadata CRC error detected for ino 2097285\ncore.gen = 0"
+      },
+      {
+        "name": "victim-1.random",
+        "kind": "random",
+        "ino": 138,
+        "size": 65536,
+        "sha256": "7c5c4a3320f549444fbcd78574e1b8debdbf3978eb3e0c64f96082e9f337c5d4",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-shutdown-20261028/originals/victim-1.random",
+        "fingerprints": [
+          "69fc28dffba01df78cdb0b2dec60d0a8c54c31ad8a082d23d0a0502af6fc25ba",
+          "d6ee1c7b8621eb3d2966e8ddae934dffe7a7397ed09bbb64be9f4c7f238d8a36",
+          "62bb423d40ead080ad4234e09f85c97fcc1857f0f142e57ccfc02dfc73b2e8cb",
+          "3fcaaf082c17641879c38593f87e2c37ea233eb6580de9f93e7cf454dd2b91be",
+          "e49b05be6bf218762d92175483b8652bb74aedf486cb6aa7aa0b79bad384b864"
+        ],
+        "post_damage_inode": "core.gen = 2955015598"
+      },
+      {
+        "name": "victim-1.zip",
+        "kind": "zip",
+        "ino": 1179783,
+        "size": 65656,
+        "sha256": "7be29f617f312868eb95d4ffa9012fd23dc40e478fe1d2239b9438d7129d729b",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-shutdown-20261028/originals/victim-1.zip",
+        "fingerprints": [
+          "0e2340dcc4847503fa0acf160e6d050655054d7e9e286ae5bbb557fe151bca09",
+          "514d7722ba6cd049f3724cc795c51ae844307197bd6128d93d8060ecf9a22bf0",
+          "db8358b36596ba4e40cc48c7fd30cde17dd6e194ba1315669d443626883e9cf4",
+          "47f190a892803c041f2e9cbaac1c161166f27ac5e134e64334ebea0e44605f9f",
+          "5042d144c500000100000001000b000000000000000000000080010000000070"
+        ],
+        "post_damage_inode": "Metadata corruption detected at 0x6062a0099ef3, xfs_inode block 0xa55d8/0x4000\nMetadata CRC error detected for ino 1179783\ncore.gen = 0"
+      },
+      {
+        "name": "victim-1.gzip",
+        "kind": "gzip",
+        "ino": 2097287,
+        "size": 65574,
+        "sha256": "b1f6910ff91c02a1fb694e3a9d647f1640a4241fbe4016735c542944abcfff1f",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-shutdown-20261028/originals/victim-1.gzip",
+        "fingerprints": [
+          "ff9f88a2bd529bb7a9e7790f0556315ddaa6074e2e47c74072dc616412e861bf",
+          "5c33b673a6ff43dc66b3ce00ff3f00c0220dbeeea8664689091bf4a207d85920",
+          "f0e2a65117000d40f2bf3e866bc6e85a839180dba89276c703d724c2a7424f13",
+          "ea3574613b89dd326cf0abea341701ef3f10c08d1e4d969fcfaaf9a469f8765b",
+          "4925779723af0f1255ad72bf06cde5530a0062b87a14b1ec06d9e8da85441dc6"
+        ],
+        "post_damage_inode": "Metadata corruption detected at 0x6490efaa4ef3, xfs_inode block 0x10ab30/0x4000\nMetadata CRC error detected for ino 2097287\ncore.gen = 0"
+      },
+      {
+        "name": "victim-1.png",
+        "kind": "png",
+        "ino": 140,
+        "size": 49363,
+        "sha256": "36967ddfb7811db97d7d50265c8a0eb099a92b9e79de2571217ffd6c07c07b77",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-shutdown-20261028/originals/victim-1.png",
+        "fingerprints": [
+          "bfa81292bc55b51b80255a54ff61963ccc45fdff74d7593f06bef15e740ee2ab",
+          "abca87ebc4082f09dfbce4d293d9cbec4738df31cd6571a54dcd85f70050d301",
+          "68c931d47b07e59e9a3fffac00ef25aa1483c867a700dfb75774840e148a57b0",
+          "5586c7c566529a636fc37056429fac29bbe3fa85eead9bd98be672328b21216e",
+          "a7a8ad594c0f6652c913bd6140d997d2b4cd04d1e1ee90dd16445762a23f24c1"
+        ],
+        "post_damage_inode": "core.gen = 2955015598"
+      },
+      {
+        "name": "victim-1.pdf",
+        "kind": "pdf",
+        "ino": 1179785,
+        "size": 133433,
+        "sha256": "4ce472cb9d9fd529eb20b2ab5ad8ae4c9680fd9c15a2c0078a9c2bd900d70558",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-shutdown-20261028/originals/victim-1.pdf",
+        "fingerprints": [
+          "3931333031633330373038333264313661363039343735646463366161363766",
+          "6263326230626439383730343962366538663730306231306638303963366438",
+          "3032366362656461373233643961666330613964356463303862306638613339",
+          "3933383464656134643461366365306234613530336363636631343530313239",
+          "203030303030206e200a747261696c65720a3c3c2f53697a6520342f526f6f74"
+        ],
+        "post_damage_inode": "Metadata corruption detected at 0x58a19a2d5ef3, xfs_inode block 0xa55d8/0x4000\nMetadata CRC error detected for ino 1179785\ncore.gen = 0"
+      },
+      {
+        "name": "victim-1.sqlite",
+        "kind": "sqlite",
+        "ino": 2097289,
+        "size": 73728,
+        "sha256": "733844abe6f0bf3af37da7bac734b84a5e5c62c3a70727f4bd2363581239cd72",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-shutdown-20261028/originals/victim-1.sqlite",
+        "fingerprints": [
+          "b54d26a743248871bb93795eb21418807764e8ef3503936c1e2965c9b5b8aa6e",
+          "0000000b7693d23abec4f18dc042c2fc2268465ede2f39b7357d8e22de00177b",
+          "61feac41838c69479e8bf6d5d1f6c43d1d1f313cdf9b665ce4618bbdab821e18"
+        ],
+        "post_damage_inode": "Metadata corruption detected at 0x5d2e0d5ebef3, xfs_inode block 0x10ab30/0x4000\nMetadata CRC error detected for ino 2097289\ncore.gen = 0"
+      },
+      {
+        "name": "victim-1.sparse",
+        "kind": "sparse",
+        "ino": 142,
+        "size": 1048593,
+        "sha256": "56f44b5764fea8f1b642bd88daa112e81f4e31662381560f815a7d46807b6f74",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-shutdown-20261028/originals/victim-1.sparse",
+        "fingerprints": [
+          "132586525390759ebef17c37f1c402e0369cf3f3630ad87146f2ed175344f2da",
+          "124b96572538b6d4a3fcacf2fa024f6f7fa14c2facc574e981dee9224d7f137b"
+        ],
+        "post_damage_inode": "core.gen = 2955015598"
+      },
+      {
+        "name": "victim-2.text",
+        "kind": "text",
+        "ino": 1179787,
+        "size": 2097152,
+        "sha256": "794e38ac6f82890860ef6896c310580aa550eca5dd8139f7b73b330fcb16b77b",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-shutdown-20261028/originals/victim-2.text",
+        "fingerprints": [
+          "6561613164336532353361366636346130333066353863623566376562663339",
+          "3636613161636433663630373431323636393332623633616435613735353163",
+          "6533636233636435613437646462366636333665376465303365613966323035",
+          "3064393865386564663361356230376437633736366139623736313264326563",
+          "3364323034613133626162306666663839663936613236373333353239663238"
+        ],
+        "post_damage_inode": "Metadata corruption detected at 0x5aa06f818ef3, xfs_inode block 0xa55d8/0x4000\nMetadata CRC error detected for ino 1179787\ncore.gen = 0"
+      },
+      {
+        "name": "victim-2.random",
+        "kind": "random",
+        "ino": 2097291,
+        "size": 2097152,
+        "sha256": "311c6ea07f983a4744c1a6934879800e0177266d2c4cbe901b7273970b3d96d1",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-shutdown-20261028/originals/victim-2.random",
+        "fingerprints": [
+          "c5b73ccc8e29d6e473221e6cda6721bc5abd74b8f5d20e47049e36b8f4ac8f7b",
+          "304c6a17126619f2adc68e237f028ac5a6f33d11e1ad63206c3f5c4c2a762238",
+          "df957c68560ed5a8ded7e38ebe04d74806f33a6c46ab2819d595554f765d03af",
+          "a5de2e011f150258822a1a5ba26cbf7137e2cfaace1d0a551f2c5ba1a74d64a9",
+          "a61e6697c0aeac7e9302a514c6d26ee40de9fdaf6af6a0f54d01d33e642af766"
+        ],
+        "post_damage_inode": "Metadata corruption detected at 0x619cc8417ef3, xfs_inode block 0x10ab30/0x4000\nMetadata CRC error detected for ino 2097291\ncore.gen = 0"
+      },
+      {
+        "name": "victim-2.zip",
+        "kind": "zip",
+        "ino": 144,
+        "size": 2097272,
+        "sha256": "c2db3e56bef5c289047450f5397239f25a238589288c251ed9552f6cd649ead6",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-shutdown-20261028/originals/victim-2.zip",
+        "fingerprints": [
+          "4cb955f8278fd3522af4226152c475ae29ced1031afaa987b5a368b9eae9c668",
+          "8fec401e39c14818318d570279ab2c7837bc52a747ecbe0756164ad98c69bbe2",
+          "2fb785276ff6cdaca3506341783ac66bcd0fed53aed807598e82769c18d6d6f8",
+          "1b90d79acd60a0a387658a6dcd64153a8e10e7123577c462b756dbaaf9cf1b48",
+          "5033f3100500002000000020000b000000000000000000000080010000000070"
+        ],
+        "post_damage_inode": "core.gen = 2955015598"
+      },
+      {
+        "name": "victim-2.gzip",
+        "kind": "gzip",
+        "ino": 1179789,
+        "size": 2097810,
+        "sha256": "647818d7d44b6182f296bc0418278aec9acc20270564a1c14cef13a8550dfae9",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-shutdown-20261028/originals/victim-2.gzip",
+        "fingerprints": [
+          "184a826e2c896a2c3f166cb6542ead78af4a4d0f837d114dab33d8ddadf70873",
+          "d3f9df81e8b923e315cee87f35e9cac37a0b4aa2a98dd117c91d58a103da8926",
+          "f50a875291c6dc1f82d776e2d9b8acaf49f7fbd867e0da74d0d61d14bd20f6a4",
+          "fc02f2a8b4b088cd2ab946ebb0aa4a0be897ab886162c31c37bcc72950b1013a",
+          "cf8538741a2fc0575a794b1eb074e959d2eafca9c78fc3a40c769e22999a3e44"
+        ],
+        "post_damage_inode": "Metadata corruption detected at 0x57b8cab49ef3, xfs_inode block 0xa55d8/0x4000\nMetadata CRC error detected for ino 1179789\ncore.gen = 0"
+      },
+      {
+        "name": "victim-2.png",
+        "kind": "png",
+        "ino": 2097293,
+        "size": 787252,
+        "sha256": "cbca3210e526adc176027ded964e6e9512de9980f84225680435ebe50c4dfdfd",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-shutdown-20261028/originals/victim-2.png",
+        "fingerprints": [
+          "446f7801f7447238a141c86c56a56d21c28c26682efe7ee42194ba519862fad3",
+          "5f4b65e53bd98283a9e09019edda45625d67a4326935cb43c807113ccf2cad00",
+          "56ce171e69ec99cdd15539ae69c900f96c95a463418d52ea899d1040e55ae173",
+          "c9c8dabe1999ce273ea47819f9abcc35621958d4956798136f4377d0a0687e37",
+          "fd7cc5ee1285418f29b8ccb3891487b5010bcab896fb10b95f995e48afb146cc"
+        ],
+        "post_damage_inode": "Metadata corruption detected at 0x603c3efb5ef3, xfs_inode block 0x10ab30/0x4000\nMetadata CRC error detected for ino 2097293\ncore.gen = 0"
+      },
+      {
+        "name": "victim-2.pdf",
+        "kind": "pdf",
+        "ino": 146,
+        "size": 4260154,
+        "sha256": "27923e5c8a307720ea817bba4c4e1c0ca8b28caefe342936fa5dc1128199ded1",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-shutdown-20261028/originals/victim-2.pdf",
+        "fingerprints": [
+          "6539666565653735633736633564316136383766336263303133363138333661",
+          "3736653936323765383165363437393364613335643161613366353766393832",
+          "3062356333656534363764643533383964613038336539333132623862346133",
+          "3930396233613566383438613062396639353537316465353237653839613563",
+          "3030303030206e200a747261696c65720a3c3c2f53697a6520342f526f6f7420"
+        ],
+        "post_damage_inode": "core.gen = 2955015598"
+      },
+      {
+        "name": "victim-2.sqlite",
+        "kind": "sqlite",
+        "ino": 1179791,
+        "size": 2105344,
+        "sha256": "71522847cbfc3c9ae267af998cdba49329ca57af7147ef6c34c209d1a56e3ec0",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-shutdown-20261028/originals/victim-2.sqlite",
+        "fingerprints": [
+          "3735aed4f9e65ee00df33c87e5e6dc65daab35604b1702fbe45f573fd2f38c57",
+          "000001034fd58c7c6e56000d022635ef97c2090856ac148b5490d07509951bf2",
+          "ccec5377dec6cfb41c5872b80b66ec4643c4d7a9e4bec133a8410638f7135ca6",
+          "707bae8f05649383ac532d575f7784221e9bcec325ccf6bd4431e442c591196d"
+        ],
+        "post_damage_inode": "Metadata corruption detected at 0x583ae31acef3, xfs_inode block 0xa55d8/0x4000\nMetadata CRC error detected for ino 1179791\ncore.gen = 0"
+      },
+      {
+        "name": "victim-2.sparse",
+        "kind": "sparse",
+        "ino": 2097295,
+        "size": 4194321,
+        "sha256": "6f1d33724c99fb4aeb78016986efb39fc75647774be36e11cdcd29194680583c",
+        "original": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-shutdown-20261028/originals/victim-2.sparse",
+        "fingerprints": [
+          "d7f329952746dcad8024f7983b3e5904a91bd7539c36771abc787a2c1b68564f",
+          "46e69912a5d992ada56f9c0db337cf270da5dc62ca2928526a06215c459a9a70"
+        ],
+        "post_damage_inode": "Metadata corruption detected at 0x609602f36ef3, xfs_inode block 0x10ab30/0x4000\nMetadata CRC error detected for ino 2097295\ncore.gen = 0"
+      }
+    ],
+    "image": "/home/ubuntu/xfsrecover-ab-20261027/matrix/rm-shutdown-20261028/golden.img",
+    "image_sha256": "935e34c1db2530b5de38aed79a062704520148cb94bef7725802221e135c1cef"
+  }
+]

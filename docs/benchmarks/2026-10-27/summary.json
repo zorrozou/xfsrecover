@@ -1,0 +1,48 @@
+{
+  "runs": 48,
+  "images": 16,
+  "regressions": [],
+  "natural_transitions_from_internal": {
+    "MISS -> MISS": 10,
+    "EMBEDDED_FULL -> EMBEDDED_FULL": 20,
+    "EXACT -> EXACT": 46,
+    "PARTIAL -> PARTIAL": 10,
+    "EMBEDDED_FULL -> EXACT": 76,
+    "PARTIAL -> EXACT": 30
+  },
+  "versions": {
+    "github-before": {
+      "binary_sha256": "491da8a6d47648716added2da28d051b1c9a6afe0adfa73903638ecd3f85a00a",
+      "natural_counts": {
+        "MISS": 10,
+        "EMBEDDED_FULL": 112,
+        "EXACT": 30,
+        "PARTIAL": 40
+      },
+      "natural_allocated_bytes": 1056899072,
+      "natural_elapsed_seconds": 4.833
+    },
+    "internal-before": {
+      "binary_sha256": "17cf5f4f1f8aa8feae09edb4e266558cf9939385dacc6545c3aea1407644316b",
+      "natural_counts": {
+        "MISS": 10,
+        "EMBEDDED_FULL": 96,
+        "EXACT": 46,
+        "PARTIAL": 40
+      },
+      "natural_allocated_bytes": 3953479680,
+      "natural_elapsed_seconds": 7.852
+    },
+    "audit-after": {
+      "binary_sha256": "2cd36ae1f3ef583920fa854c67e24088f093d06b9b6a8fac1cf428178b197721",
+      "natural_counts": {
+        "MISS": 10,
+        "EMBEDDED_FULL": 20,
+        "EXACT": 152,
+        "PARTIAL": 10
+      },
+      "natural_allocated_bytes": 4855988224,
+      "natural_elapsed_seconds": 22.51
+    }
+  }
+}

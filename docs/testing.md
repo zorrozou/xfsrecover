@@ -38,7 +38,7 @@ bash testfw/cases/M9/tc_M90_rmap_rebuild.sh   # 单用例
 框架完全 env-var 化，支持任意主机 / 设备布局：
 
 ```bash
-bash testfw/local-run.sh M0                          # 本机 loopback 文件 + 256 MB 小盘
+bash testfw/local-run.sh M0                          # 本机 loopback 文件 + 512 MiB 小盘
 SIZE_MB=512 bash testfw/local-run.sh M0 M5           # 自定义大小 + 多 milestone
 WORK=/var/lib/xfsrecover \
 TOOL=/usr/local/bin/xfsrecover \
@@ -72,7 +72,7 @@ bash testfw/run_all.sh M0                            # 完全自定义环境
 
 **文件类型语料（~30 种，7 类）**：代码（.py/.c/.js/.go/.rs/.java/.sh/.json/.xml/.yaml/.toml/.ini）、图片（.png/.jpg/.gif/.bmp/.tiff/.webp/.svg）、视频（.mp4/.mkv/.webm）、压缩（.zip/.tar.gz/.7z/.gz/.xz/.bz2）、数据库（InnoDB .ibd / SQLite .db / Lucene .cfs / PG heap）、配置（.conf/.cfg/.env/.properties）、文档（.pdf/.txt/.html/.csv）。每文件带唯一 marker 便于部分命中。
 
-**大小档**：tiny <4KiB（LOCAL）· small 4KiB–1MiB · medium 1–50MiB · large 50MiB–1GiB（BMBT）。
+**大小档**：tiny <4KiB（普通文件仍使用 extent）· small 4KiB–1MiB · medium 1–50MiB · large 50MiB–1GiB（extent 数较多时使用 BMBT）。
 
 ### 执行脚本
 
@@ -83,6 +83,24 @@ bash testfw/run_all.sh M0                            # 完全自定义环境
 ### 局限（诚实记录）
 
 - **mkfs 默认 discard**：loop 镜像上 discard=hole-punch（清零），故 reformat 场景用 `-K`/`nodiscard` 模拟"数据未被 discard"。真实物理盘 TRIM 行为依硬件，召回可能更低。
-- **clean rm + clean umount**：XFS `xfs_inode_uninit` 清空 inode extent → 小文件 LOCAL/inline 召回为 0 是设计天花板（非 bug），靠 journal/G4 兜底。
+- **clean rm + clean umount**：正常删除会移除映射并释放块；干净卸载可能使盘上恢复证据减少。普通 XFS 小文件不采用 LOCAL 数据存储，不能把特定测试的零召回推广为所有小文件的原理上限。
 - **carve 多块连续**：碎片文件 carve 只取首段连续块 → 可能 PARTIAL 非 FULL。
 - **PARTIAL ≠ 可用文件**：G4 段是连续原始字节，含邻接残留/padding，需 `file`/`binwalk`/`strings` 后处理重组；sha256 不匹配（除非单段恰好完整含原文件）。
+
+## 2026-10 内容与畸形输入回归
+
+```bash
+sudo apt install xfsprogs attr
+meson test -C build --print-errorlogs
+sudo python3 testfw/audit-content.py build/db/xfsrecover
+SIZE_MB=2048 bash testfw/local-run.sh M0 M1 M2 M3 M4 M5 M6 M7 M8
+meson setup build-asan -Db_sanitize=address,undefined -Db_lundef=false -Doptimization=1
+meson compile -C build-asan
+UBSAN_OPTIONS=halt_on_error=1 meson test -C build-asan --print-errorlogs
+```
+
+`audit-content.py` 仅创建自有临时 loop 镜像，不接受已有设备。验证非 2 次幂 AG、NREXT64、稀疏/空/unwritten 文件、RMAP 稀疏重建、深层目录链接、源设备只读、坏 SB、checkpoint 重启；内容逐文件比较 SHA256。发生断言失败时保留镜像和输出，但卸载并解除 loop。
+
+单元测试覆盖编码块地址、短尾 AG、RT 块单位、缺失 RT 设备、短读/配额、fork/xattr 边界、输出软/硬链接、journal 事务提交与分片、generation、绕回/扩展头和 CRC。`M9/tc_inj_multilevel_bmbt_c1.sh` 验证 8192 extent 的三层 BMBT 和 64 MiB 稀疏文件哈希，并在清除盘上 inode 核心后强制核验 C4 DEXT/DBROOT 候选哈希。
+
+M0–M8 的历史用例多数验证行为或标记，不等于逐字节内容正确。`local-run.sh` 将各设备档位映射到同一个小镜像，因此其 PASS 不能证明 TB 级容量适配。用例集没有覆盖所有 XFS 新特性或真实断电时序。

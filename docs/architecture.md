@@ -1,5 +1,7 @@
 # 技术架构
 
+> 当前正确性约束与验证见 [2026-10 审查](audit-2026-10.md)，历史设计不能替代该报告。
+
 本文是 xfsrecover 内部实现的权威设计文档：扫描调度、恢复通道、元数据归属、以及 XFS 盘上结构参考。
 用户向的功能与用法见 `README.md`；开发历程见 `development.md`。
 
@@ -24,7 +26,7 @@ Pass 4: RMAP B+tree (V5 only)               → C5 + 孤儿块 dispatch
 Pass 4.5: refcountbt walk                   → reflink 共享段 + CoW staging dump
 Pass 5: Journal (独立环形区)                → C4
         iclog cycle data 还原 + CIL 状态机解码 (DEXT/DBROOT/DDATA)
-        + M11 journal-aware inode replay (LSN > on-disk → override)
+        + 按 generation + commit LSN 输出 C4 独立候选
 Pass 6: RMAP→BMBT extent 重建 (G1)          → 兜底拯救物理损坏 inode
 Pass 7: 全盘 dinode magic 扫描 (G2)         → 捞 inobt-forgotten + journal-buffer 残留
 Pass 8: 全盘连续非 0 段聚合 (G4)            → photorec 风格兜底，无签名约束

@@ -1,5 +1,7 @@
 # M11 已实现：Journal-Aware Inode Field Replay
 
+> 历史设计记录：当前实现仅使用完整提交事务，按 inode generation 分组，选择最近的有效 payload；C4 作为独立候选，不覆盖 C1。参见 [2026-10 审查](audit-2026-10.md)。
+
 > **状态**: ✅ 已实现
 > **完成日期**: 2026-06-09
 > **Commit**: TBD（本次提交）

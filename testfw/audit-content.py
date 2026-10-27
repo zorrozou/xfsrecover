@@ -87,6 +87,15 @@ def main():
             assert f'{field} = 0' in result, result
         # An O_RDWR open would now fail: verify all source opens are read-only.
         run('blockdev', '--setro', loop)
+        rt_out = root / 'rt-output'
+        rt_out.mkdir()
+        rt_image = rt_out / 'rt.img'
+        rt_image.write_bytes(b'RT-SOURCE' * 512)
+        rt_sha = digest(rt_image)
+        rejected = sp.run([tool, '-q', '-J', '-P', '-X', '-T', str(rt_image),
+                           '-o', str(rt_out), loop], stdout=sp.PIPE, stderr=sp.STDOUT)
+        assert rejected.returncode > 0 and digest(rt_image) == rt_sha, rejected.stdout
+        assert not (rt_out / 'manifest.json').exists()
         out = root / 'recovered'
         run(tool, '-q', '-r', '-s', '-J', '-P', '-X', '-o', str(out), loop)
         entries = json.loads((out / 'manifest.json').read_text())['entries']

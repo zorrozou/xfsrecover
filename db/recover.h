@@ -130,6 +130,7 @@ struct ino_lsn_map {
 typedef struct {
 	struct xfs_mount *mp;
 	char            *device_path;
+	const char      *rtdevice_path;
 	int             device_fd;
 	int             rtdev_fd;     /* D4: realtime device (-T), -1 if none */
 	char            *output_dir;

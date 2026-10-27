@@ -205,15 +205,20 @@ recover_output_init(recovery_context_t *ctx)
 		perror("mkdir output_dir");
 		return -1;
 	}
-	char *source_path = realpath(ctx->device_path, NULL);
 	char *output_path = realpath(ctx->output_dir, NULL);
-	if (source_path && output_path &&
-	    !strncmp(source_path, output_path, strlen(output_path)) &&
-	    (source_path[strlen(output_path)] == '/' || source_path[strlen(output_path)] == 0)) {
-		fprintf(stderr, "source image is inside output directory; refusing writes\n");
-		free(source_path); free(output_path); return -1;
+	const char *sources[] = { ctx->device_path, ctx->rtdevice_path };
+	for (size_t i = 0; i < sizeof(sources) / sizeof(sources[0]); i++) {
+		char *source_path = sources[i] ? realpath(sources[i], NULL) : NULL;
+		if (source_path && output_path &&
+		    !strncmp(source_path, output_path, strlen(output_path)) &&
+		    (!strcmp(output_path, "/") || source_path[strlen(output_path)] == '/' ||
+		     source_path[strlen(output_path)] == 0)) {
+			fprintf(stderr, "source image is inside output directory; refusing writes\n");
+			free(source_path); free(output_path); return -1;
+		}
+		free(source_path);
 	}
-	free(source_path); free(output_path);
+	free(output_path);
 	/* Reject pre-existing symlinks for tool-owned subdirectories. */
 	const char *subdirs[] = { "files", "symlinks", "xattr", "cow_blocks", "raw", "tree" };
 	for (size_t i = 0; i < sizeof(subdirs) / sizeof(subdirs[0]); i++) {

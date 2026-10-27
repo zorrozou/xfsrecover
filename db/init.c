@@ -460,6 +460,7 @@ int main(int argc, char **argv)
 		memset(&rctx, 0, sizeof(rctx));
 		rctx.mp = mp;
 		rctx.device_path = fsdevice;
+		rctx.rtdevice_path = rtdev_arg;
 		rctx.output_dir = output_dir_arg ? (char *)output_dir_arg : RECOVER_DIR;
 		rctx.max_output_bytes = max_mib * 1024ULL * 1024ULL;  /* B5 */
 		rctx.flags = RECOV_FLAG_VERBOSE | extra_flags;

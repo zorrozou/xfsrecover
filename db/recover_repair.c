@@ -24,7 +24,7 @@
  *    or attr-fork (rm_offset & ATTR_FORK) are skipped — those are
  *    metadata segments, not data extents.
  *  - We don't have the original di_size, so output is truncated to the
- *    sum of recovered block lengths × bsize.  Better to output a
+ *    maximum logical extent end × bsize.  Better to output a
  *    block-aligned superset than to lose tail bytes.
  *  - Anti-OOM: cap collected records per ino at 65536; cap unique
  *    inos at 65536.  Beyond either limit a warning is logged.
@@ -49,9 +49,16 @@ struct rmap_seg {
 struct rmap_owner_bucket {
 	xfs_ino_t       ino;
 	int             nseg;
+	int             incomplete;
 	int             cap;
 	struct rmap_seg *segs;
 };
+
+/* Single recovery invocation; fixed-size index bounds memory and avoids an
+ * O(owners * records) linear search on large filesystems. */
+static uint32_t owner_index[MAX_RMAP_INOS * 2];
+static size_t collected_segments;
+#define MAX_RMAP_SEGMENTS (4U * 1024 * 1024)
 
 static int
 seg_cmp(const void *a, const void *b)
@@ -67,14 +74,20 @@ static struct rmap_owner_bucket *
 find_or_add_owner(struct rmap_owner_bucket *buckets, int *n, int max,
 		  xfs_ino_t ino)
 {
-	for (int i = 0; i < *n; i++)
-		if (buckets[i].ino == ino) return &buckets[i];
+	uint64_t h = ino;
+	h ^= h >> 33; h *= 0xff51afd7ed558ccdULL; h ^= h >> 33;
+	size_t slot = h & (MAX_RMAP_INOS * 2 - 1);
+	while (owner_index[slot]) {
+		struct rmap_owner_bucket *b = &buckets[owner_index[slot] - 1];
+		if (b->ino == ino) return b;
+		slot = (slot + 1) & (MAX_RMAP_INOS * 2 - 1);
+	}
 	if (*n >= max) return NULL;
 	buckets[*n].ino  = ino;
 	buckets[*n].nseg = 0;
 	buckets[*n].cap  = 0;
 	buckets[*n].segs = NULL;
-	(*n)++;
+	owner_index[slot] = ++(*n);
 	return &buckets[*n - 1];
 }
 
@@ -90,7 +103,7 @@ collect_rmap_inodes(recovery_context_t *ctx, xfs_agnumber_t agno,
 	xfs_daddr_t daddr;
 	int i, nrecs;
 
-	if (root == 0 || nlevels == 0)
+	if (!btree_agbino_in_ag(mp, root) || nlevels == 0)
 		return;
 	/* B3b: a corrupt AGF nlevels could drive pathological recursion. */
 	if (nlevels < 0 || nlevels > RECOV_BTREE_MAXLEVEL)
@@ -101,6 +114,11 @@ collect_rmap_inodes(recovery_context_t *ctx, xfs_agnumber_t agno,
 	if (!bp)
 		return;
 	block = bp->b_addr;
+	if (be32_to_cpu(block->bb_magic) != XFS_RMAP_CRC_MAGIC ||
+	    be16_to_cpu(block->bb_level) != nlevels - 1 ||
+	    !recover_short_btree_valid(ctx, block, agno)) {
+		libxfs_putbuf(bp); return;
+	}
 
 	if (be16_to_cpu(block->bb_level) == 0) {
 		nrecs = be16_to_cpu(block->bb_numrecs);
@@ -113,6 +131,12 @@ collect_rmap_inodes(recovery_context_t *ctx, xfs_agnumber_t agno,
 			uint64_t owner      = be64_to_cpu(rec->rm_owner);
 			uint64_t offset     = be64_to_cpu(rec->rm_offset);
 
+			uint64_t linear;
+			if (!recover_extent_device_block(mp, XFS_AGB_TO_FSB(mp, agno, startblock),
+				blockcount, 0, &linear) ||
+			    XFS_RMAP_OFF(offset) > INT64_MAX / mp->m_sb.sb_blocksize ||
+			    blockcount > INT64_MAX / mp->m_sb.sb_blocksize - XFS_RMAP_OFF(offset))
+				continue;
 			/* Skip metadata sentinels (high bit set) */
 			if (XFS_RMAP_NON_INODE_OWNER(owner))
 				continue;
@@ -126,23 +150,26 @@ collect_rmap_inodes(recovery_context_t *ctx, xfs_agnumber_t agno,
 			struct rmap_owner_bucket *ob =
 				find_or_add_owner(buckets, nb, max_b, owner);
 			if (!ob) continue;  /* hit MAX_RMAP_INOS */
-			if (ob->nseg >= MAX_RMAP_PER_INO) continue;
+			if (ob->nseg >= MAX_RMAP_PER_INO || collected_segments >= MAX_RMAP_SEGMENTS) {
+				ob->incomplete = 1; continue;
+			}
 
 			if (ob->nseg >= ob->cap) {
 				int nc = ob->cap ? ob->cap * 2 : 8;
 				struct rmap_seg *p = realloc(ob->segs,
 					nc * sizeof(*p));
-				if (!p) continue;
+				if (!p) { ob->incomplete = 1; continue; }
 				ob->segs = p;
 				ob->cap = nc;
 			}
 			ob->segs[ob->nseg].startblock =
-				(uint64_t)agno * mp->m_sb.sb_agblocks + startblock;
+				XFS_AGB_TO_FSB(mp, agno, startblock);
 			ob->segs[ob->nseg].blockcount = blockcount;
 			ob->segs[ob->nseg].fileoff    = XFS_RMAP_OFF(offset);
 			ob->segs[ob->nseg].flags      =
 				(offset & XFS_RMAP_OFF_UNWRITTEN) ? 1 : 0;
 			ob->nseg++;
+			collected_segments++;
 		}
 	} else {
 		xfs_rmap_ptr_t *pp;
@@ -185,6 +212,8 @@ recover_repair_rmap_to_bmbt(recovery_context_t *ctx)
 	if (!(ctx->flags & RECOV_FLAG_HAS_RMAPBT))
 		return 0;
 
+	memset(owner_index, 0, sizeof(owner_index));
+	collected_segments = 0;
 	buckets = calloc(MAX_RMAP_INOS, sizeof(*buckets));
 	if (!buckets) return -1;
 
@@ -206,7 +235,7 @@ recover_repair_rmap_to_bmbt(recovery_context_t *ctx)
 		root    = be32_to_cpu(agf->agf_roots[XFS_BTNUM_RMAP]);
 		nlevels = be32_to_cpu(agf->agf_levels[XFS_BTNUM_RMAP]);
 		libxfs_putbuf(agf_bp);
-		if (root == 0 || nlevels == 0)
+		if (!btree_agbino_in_ag(mp, root) || nlevels == 0)
 			continue;
 		collect_rmap_inodes(ctx, agno, root, nlevels,
 			buckets, &nb, MAX_RMAP_INOS);
@@ -232,34 +261,35 @@ recover_repair_rmap_to_bmbt(recovery_context_t *ctx)
 		recovered_inode_t *ri = calloc(1, sizeof(*ri));
 		if (!ri) continue;
 		ri->ino       = ob->ino;
+		ri->from_rmap = 1;
+		ri->mapping_incomplete = ob->incomplete;
 		ri->del_tier  = DEL_MEDIUM;     /* RMAP gives less metadata than C1/C4 */
 		ri->fmt       = XFS_DINODE_FMT_EXTENTS;
 		ri->n_extents = 0;
 		ri->extents   = calloc(ob->nseg, sizeof(*ri->extents));
 		if (!ri->extents) { free(ri); continue; }
 
-		uint64_t total_blocks = 0;
+		uint64_t end_blocks = 0;
 		for (int s = 0; s < ob->nseg; s++) {
 			ri->extents[ri->n_extents].startoff   = ob->segs[s].fileoff;
 			ri->extents[ri->n_extents].startblock = ob->segs[s].startblock;
 			ri->extents[ri->n_extents].blockcount = ob->segs[s].blockcount;
 			ri->extents[ri->n_extents].flag       = ob->segs[s].flags;
 			ri->n_extents++;
-			total_blocks += ob->segs[s].blockcount;
+			uint64_t end = ob->segs[s].fileoff + ob->segs[s].blockcount;
+			if (end > end_blocks) end_blocks = end;
 		}
 		ri->nextents  = ri->n_extents;
 		/* No authoritative size from RMAP — output the block-aligned
 		 * superset.  Downstream tools can truncate if metadata gives
 		 * a real size later. */
-		ri->di_size   = total_blocks * mp->m_sb.sb_blocksize;
+		ri->di_size   = end_blocks * mp->m_sb.sb_blocksize;
 
 		if (ctx->flags & RECOV_FLAG_VERBOSE)
 			printf("  G1: rebuilt ino=%llu nseg=%d size=%llu\n",
 				(unsigned long long)ob->ino, ob->nseg,
 				(unsigned long long)ri->di_size);
 
-		ctx->stats.inodes_recovered++;
-		ctx->stats.chan[CHAN_C5]++;  /* charge to the RMAP channel */
 		recover_output_inode(ctx, ri);
 		rebuilt++;
 

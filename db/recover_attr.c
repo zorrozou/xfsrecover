@@ -37,6 +37,9 @@ recover_symlink_process(recovery_context_t *ctx, void *buf,
 
 	if (v5) {
 		struct xfs_dsymlink_hdr *hdr = (struct xfs_dsymlink_hdr *)buf;
+		if ((ctx->flags & RECOV_FLAG_STRICT_VERIFY) &&
+		    (memcmp(&hdr->sl_uuid, &mp->m_sb.sb_meta_uuid, sizeof(uuid_t)) ||
+		     !xfs_verify_cksum(buf, bsize, XFS_SYMLINK_CRC_OFF))) return 0;
 		path_offset = sizeof(struct xfs_dsymlink_hdr);
 		path_len = be32_to_cpu(hdr->sl_bytes);
 		if (path_len > XFS_SYMLINK_MAXLEN || path_len > bsize - path_offset)
@@ -55,25 +58,28 @@ recover_symlink_process(recovery_context_t *ctx, void *buf,
 			path_len = XFS_SYMLINK_MAXLEN;
 	}
 
-	if (path_len == 0)
+	if (path_len <= 0)
 		return 0;
 
+	if (ctx->max_output_bytes && (ctx->stats.bytes_recovered >= ctx->max_output_bytes ||
+	    (uint64_t)path_len + 1 > ctx->max_output_bytes - ctx->stats.bytes_recovered)) return 0;
 	path = strndup((char *)buf + path_offset, path_len);
+	if (!path) return -1;
 
 	snprintf(outpath, sizeof(outpath),
 		"%s/symlinks/symlink_%u_%u.txt",
 		ctx->output_dir, agno, agbno);
 
-	outfd = open(outpath, O_CREAT | O_WRONLY | O_TRUNC, 0644);
+	outfd = recover_open_output(outpath, 0644);
 	if (outfd < 0) {
 		free(path);
 		return 0;
 	}
-	if (write_all(outfd, path, strlen(path)) < 0)
-		perror("write symlink target");
-	if (write_all(outfd, "\n", 1) < 0)
-		perror("write symlink newline");
-	close(outfd);
+	size_t emitted = strlen(path) + 1;
+	int failed = write_all(outfd, path, emitted - 1) < 0 || write_all(outfd, "\n", 1) < 0;
+	if (close(outfd) < 0) failed = 1;
+	if (failed) { free(path); unlink(outpath); return -1; }
+	ctx->stats.bytes_recovered += emitted;
 
 	free(path);
 
@@ -86,7 +92,7 @@ recover_symlink_process(recovery_context_t *ctx, void *buf,
 			snprintf(relpath, sizeof(relpath), "symlinks/symlink_%u_%u.txt",
 				agno, agbno);
 			snprintf(mname, sizeof(mname), "symlink_%u_%u", agno, agbno);
-			manifest_add_file(ctx, RECOV_TYPE_C7, 0, mname, relpath, path_len);
+			manifest_add_file(ctx, RECOV_TYPE_C7, 0, mname, relpath, emitted);
 		}
 
 	if (ctx->flags & RECOV_FLAG_VERBOSE)
@@ -122,6 +128,9 @@ recover_attr_leaf_process(recovery_context_t *ctx, void *buf,
 
 	if (v5) {
 		struct xfs_attr3_leafblock *leaf = buf;
+		if ((ctx->flags & RECOV_FLAG_STRICT_VERIFY) &&
+		    (memcmp(&leaf->hdr.info.uuid, &mp->m_sb.sb_meta_uuid, sizeof(uuid_t)) ||
+		     !xfs_verify_cksum(buf, bsize, XFS_ATTR3_LEAF_CRC_OFF))) return 0;
 		count = be16_to_cpu(leaf->hdr.count);
 		hdr_size = sizeof(struct xfs_attr3_leaf_hdr);
 		/* M3/C1: V5 attr leaf carries owner in da3_blkinfo (offset 48) */
@@ -132,14 +141,14 @@ recover_attr_leaf_process(recovery_context_t *ctx, void *buf,
 		hdr_size = sizeof(xfs_attr_leaf_hdr_t);
 	}
 
-	if (count == 0 || count > bsize / sizeof(xfs_attr_leaf_entry_t))
+	if (count == 0 || count > (bsize - hdr_size) / sizeof(xfs_attr_leaf_entry_t))
 		return 0;
 
 	snprintf(outpath, sizeof(outpath),
 		"%s/xattr/attr_%u_%u.txt",
 		ctx->output_dir, agno, agbno);
 
-	outfd = open(outpath, O_CREAT | O_WRONLY | O_TRUNC, 0644);
+	outfd = recover_open_output(outpath, 0644);
 	if (outfd < 0)
 		return 0;
 
@@ -154,30 +163,34 @@ recover_attr_leaf_process(recovery_context_t *ctx, void *buf,
 		nameidx = be16_to_cpu(entry->nameidx);
 		flags = entry->flags;
 
-		if (nameidx >= bsize || nameidx < hdr_size)
+		if (nameidx >= bsize || nameidx < hdr_size + count * sizeof(*entry))
 			continue;
 
 		if (flags & XFS_ATTR_LOCAL) {
 			/* Local — name and value inline, growing from bottom */
 			xfs_attr_leaf_name_local_t *local;
+			if (bsize - nameidx < offsetof(xfs_attr_leaf_name_local_t, nameval)) continue;
 			local = (xfs_attr_leaf_name_local_t *)((char *)buf + nameidx);
 			namelen = local->namelen;
-			if (namelen == 0 || nameidx + sizeof(*local) + namelen > bsize)
+			if (namelen == 0 || nameidx + offsetof(xfs_attr_leaf_name_local_t, nameval) + namelen + be16_to_cpu(local->valuelen) > bsize)
 				continue;
 
 			name = strndup((char *)local->nameval, namelen);
+			if (!name) continue;
 			dprintf(outfd, "[%d] %s (local, %u bytes)\n",
 				i, name, be16_to_cpu(local->valuelen));
 			free(name);
 		} else {
 			/* Remote — name inline, value in separate block */
 			xfs_attr_leaf_name_remote_t *remote;
+			if (bsize - nameidx < offsetof(xfs_attr_leaf_name_remote_t, name)) continue;
 			remote = (xfs_attr_leaf_name_remote_t *)((char *)buf + nameidx);
 			namelen = remote->namelen;
-			if (namelen == 0 || nameidx + sizeof(*remote) + namelen > bsize)
+			if (namelen == 0 || nameidx + offsetof(xfs_attr_leaf_name_remote_t, name) + namelen > bsize)
 				continue;
 
 			name = strndup((char *)remote->name, namelen);
+			if (!name) continue;
 			dprintf(outfd, "[%d] %s (remote at blk %u, %u bytes)\n",
 				i, name,
 				be32_to_cpu(remote->valueblk),
@@ -227,26 +240,27 @@ recover_attr_remote_process(recovery_context_t *ctx, void *buf,
 		return 0;
 
 	v5 = xfs_sb_version_hascrc(&mp->m_sb);
-	data_offset = v5 ? sizeof(struct xfs_attr3_rmt_hdr) : 0;
-
-	snprintf(outpath, sizeof(outpath),
-		"%s/xattr/rmt_%u_%u.bin",
-		ctx->output_dir, agno, agbno);
-
-	outfd = open(outpath, O_CREAT | O_WRONLY | O_TRUNC, 0644);
-	if (outfd >= 0) {
-		if (bsize - data_offset > 0) {
-			if (write_all(outfd, (char *)buf + data_offset,
-				      bsize - data_offset) < 0)
-				perror("write xattr remote");
-		}
-		close(outfd);
-	}
-
+	if (!v5) return 0;
+	data_offset = sizeof(struct xfs_attr3_rmt_hdr);
+	struct xfs_attr3_rmt_hdr *hdr = buf;
+	if ((ctx->flags & RECOV_FLAG_STRICT_VERIFY) &&
+	    (memcmp(&hdr->rm_uuid, &mp->m_sb.sb_meta_uuid, sizeof(uuid_t)) ||
+	     !xfs_verify_cksum(buf, bsize, XFS_ATTR3_RMT_CRC_OFF))) return 0;
+	uint32_t bytes = be32_to_cpu(hdr->rm_bytes);
+	if (!bytes || bytes > bsize - data_offset) return 0;
+	if (ctx->max_output_bytes && (ctx->stats.bytes_recovered >= ctx->max_output_bytes ||
+	    bytes > ctx->max_output_bytes - ctx->stats.bytes_recovered)) return 0;
+	snprintf(outpath, sizeof(outpath), "%s/xattr/rmt_%u_%u.bin", ctx->output_dir, agno, agbno);
+	outfd = recover_open_output(outpath, 0644);
+	if (outfd < 0) return -1;
+	int failed = write_all(outfd, (char *)buf + data_offset, bytes) < 0;
+	if (close(outfd) < 0) failed = 1;
+	if (failed) { unlink(outpath); return -1; }
+	ctx->stats.bytes_recovered += bytes;
 	ctx->stats.chan[CHAN_C7]++;
-
-	if (ctx->flags & RECOV_FLAG_VERBOSE)
-		printf("  C7: xattr remote at ag=%u agbno=%u\n", agno, agbno);
-
+	char relpath[512], name[128];
+	snprintf(relpath, sizeof(relpath), "xattr/rmt_%u_%u.bin", agno, agbno);
+	snprintf(name, sizeof(name), "xattr_fragment_offset_%u", be32_to_cpu(hdr->rm_offset));
+	manifest_add_file(ctx, RECOV_TYPE_C7, be64_to_cpu(hdr->rm_owner), name, relpath, bytes);
 	return 1;
 }

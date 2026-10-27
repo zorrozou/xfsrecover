@@ -14,6 +14,32 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <errno.h>
+#include <fcntl.h>
+
+/* Refuse symlinks, hardlinks and special files before truncating an output.
+ * This keeps a pre-existing output link from damaging the recovery source. */
+int recover_open_output(const char *path, mode_t mode)
+{
+	int fd = open(path, O_CREAT | O_WRONLY | O_NOFOLLOW | O_NONBLOCK, mode);
+	struct stat st;
+	if (fd < 0) return -1;
+	if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_nlink != 1 ||
+	    ftruncate(fd, 0)) {
+		close(fd);
+		errno = EINVAL;
+		return -1;
+	}
+	return fd;
+}
+
+FILE *recover_fopen_output(const char *path)
+{
+	int fd = recover_open_output(path, 0644);
+	if (fd < 0) return NULL;
+	FILE *f = fdopen(fd, "w");
+	if (!f) close(fd);
+	return f;
+}
 
 /* Recursively create every directory along path (equivalent to mkdir -p).
  * Uses mkdir(2) only — never invokes the shell — so recovered filenames
@@ -28,6 +54,7 @@ mkdir_p(const char *path, mode_t mode)
 
 	if (!path || !*path)
 		return -1;
+	if (strlen(path) >= sizeof(tmp)) return -1;
 	snprintf(tmp, sizeof(tmp), "%s", path);
 	len = strlen(tmp);
 	if (len > 0 && tmp[len - 1] == '/')
@@ -36,17 +63,17 @@ mkdir_p(const char *path, mode_t mode)
 	for (char *p = tmp + 1; *p; p++) {
 		if (*p == '/') {
 			*p = '\0';
-			if (stat(tmp, &st) != 0) {
+			if (lstat(tmp, &st) != 0) {
 				if (mkdir(tmp, mode) != 0 && errno != EEXIST)
 					return -1;
-			}
+			} else if (!S_ISDIR(st.st_mode)) return -1;
 			*p = '/';
 		}
 	}
-	if (stat(tmp, &st) != 0) {
+	if (lstat(tmp, &st) != 0) {
 		if (mkdir(tmp, mode) != 0 && errno != EEXIST)
 			return -1;
-	}
+	} else if (!S_ISDIR(st.st_mode)) return -1;
 	return 0;
 }
 

@@ -28,9 +28,9 @@ set -eu
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO_ROOT=$(cd "$SCRIPT_DIR/.." && pwd)
 
-SIZE_MB=${SIZE_MB:-256}                                    # default DEV_TINY size
-MILESTONES=${@:-M0}                                         # default to M0 only
-WORK_LOCAL=${WORK_LOCAL:-/tmp/xfsrecover-local}            # local working area
+SIZE_MB=${SIZE_MB:-512}                                    # default DEV_TINY size
+MILESTONES=("${@:-M0}")                                         # default to M0 only
+WORK_LOCAL=${WORK_LOCAL:-$(mktemp -d /tmp/xfsrecover-local.XXXXXX)}            # local working area
 TARGET_MNT=${TARGET_MNT:-$WORK_LOCAL/target}                # mount point
 
 # Build dir for the meson binary
@@ -62,7 +62,9 @@ cleanup() {
     done
     rm -rf "$WORK_LOCAL"/img-*.bin 2>/dev/null || true
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # ── prepare workspace ────────────────────────────────────────────
 mkdir -p "$WORK_LOCAL" "$TARGET_MNT"
@@ -74,7 +76,7 @@ echo "  WORK_LOCAL = $WORK_LOCAL"
 echo "  TARGET_MNT = $TARGET_MNT"
 echo "  TOOL       = $BUILD_DIR/db/xfsrecover"
 echo "  SIZE_MB    = $SIZE_MB"
-echo "  MILESTONES = $MILESTONES"
+echo "  MILESTONES = ${MILESTONES[*]}"
 
 # ── allocate loopback devices ───────────────────────────────────
 # DEV_TINY (default) is mandatory; others are optional.  When user asks
@@ -87,11 +89,12 @@ allocate_loop() {
     local dev
     dev=$(sudo losetup --find --show "$img_path")
     LOOPS_TO_DETACH+=("$dev")
-    echo "  loop: $img_path ($size_mb MB) -> $dev"
-    echo "$dev"
+    sudo blockdev --setrw "$dev"
+    echo "  loop: $img_path ($size_mb MB) -> $dev" >&2
+    DEV_TINY="$dev"
 }
 
-DEV_TINY=$(allocate_loop "$WORK_LOCAL/img-tiny.bin" "$SIZE_MB")
+allocate_loop "$WORK_LOCAL/img-tiny.bin" "$SIZE_MB"
 DEV_MID="$DEV_TINY"   # alias to TINY for now (no separate large loop)
 DEV_BIG="$DEV_TINY"
 DEV_HUGE="$DEV_TINY"
@@ -112,9 +115,9 @@ export ALLOWED_DEVS="$DEV_TINY $DEV_MID $DEV_BIG $DEV_HUGE $DEV_TB"
 mkdir -p "$LOG_DIR" "$MANIFEST_DIR" "$RECOVER_BASE"
 
 # ── run ─────────────────────────────────────────────────────────
-echo "[$(date +%H:%M:%S)] launching run_all.sh $MILESTONES"
-bash "$SCRIPT_DIR/run_all.sh" $MILESTONES
-rc=$?
+echo "[$(date +%H:%M:%S)] launching run_all.sh ${MILESTONES[*]}"
+rc=0
+bash "$SCRIPT_DIR/run_all.sh" "${MILESTONES[@]}" || rc=$?
 
 echo
 echo "[$(date +%H:%M:%S)] local-run.sh done (rc=$rc)"

@@ -35,7 +35,7 @@ fi
 
 TOOL=${TOOL:-/mnt/work/xfs_recover/build/db/xfsrecover}
 MNT=${TARGET_MNT:-/mnt/work/target_m32}
-OUT=${OUT:-/mnt/work/recover_out/M32}
+OUT=${OUT:-${RECOVER_BASE:-/mnt/work/recover_out}/M32}
 NFILES=${NFILES:-60000}
 # xfsrecover runs as root, so its RECOVER/ output is root-owned; use sudo
 # to clean a previous run's output (a plain rm -rf fails with EACCES and,

@@ -25,6 +25,7 @@ inject_init() {
 		truncate -s ${INJ_SIZE_MB:-1024}M "$INJ_IMG"
 		DEV=$(sudo losetup -f --show "$INJ_IMG")
 		INJ_LOOP="$DEV"
+		sudo blockdev --setrw "$DEV"
 	fi
 	MNT=${MNT:-/mnt/work/inj_mnt}
 	OUT=${OUT:-/mnt/work/recover_out/${INJ_CASE}}
@@ -48,7 +49,7 @@ inject_done() {
 # Returns rc in INJ_RC (does not exit on failure under set -e).
 inj_run_recover() {
 	INJ_RC=0
-	( cd "$OUT" && sudo "$TOOL" -q -r -s -P -X -o "$OUT/RECOVER" "$DEV" "$@" ) \
+	( cd "$OUT" && sudo "$TOOL" -q -r -s -P -X -o "$OUT/RECOVER" "$@" "$DEV" ) \
 		> "$OUT/recover.log" 2>&1 || INJ_RC=$?
 }
 

@@ -26,10 +26,12 @@ cd "$CASE_OUT"
 out=$(sudo "$TOOL" -q -r -s "$DEV_TINY" 2>&1)
 echo "$out" > "$CASE_LOG.run"
 
-skipped=$(echo "$out" | grep -c "skipped (checkpoint)")
-log "Pass skip lines: $skipped"
-if [ "$skipped" -lt 2 ]; then
-    log "FAIL: expected ≥2 skipped lines (got $skipped)"
+if ! echo "$out" | grep -q "restarting scan to rebuild recovery state"; then
+    log "FAIL: incomplete legacy checkpoint must trigger full state rebuild"
+    case_done 1; exit 1
+fi
+if echo "$out" | grep -q "skipped (checkpoint)"; then
+    log "FAIL: legacy checkpoint skipped unpersisted recovery state"
     case_done 1; exit 1
 fi
 

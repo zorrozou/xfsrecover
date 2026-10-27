@@ -75,12 +75,12 @@ static void test_v3_nrext64(void)
 	dip->di_version = 3;
 	dip->di_flags2 = cpu_to_be64(1ULL << 4);	/* NREXT64 */
 	/* The 32-bit di_nextents slot reads 0 in the wide layout; the real
-	 * count lives in the 8-byte di_big_nextents union at the same offset,
+	 * count lives in the 8-byte di_big_nextents union at the offset 24,
 	 * stored big-endian on disk. */
-	dip->di_nextents = cpu_to_be32(0);
+	dip->di_nextents = cpu_to_be32(19); /* poison large attr count */
 	uint64_t big = 0x100000000ULL;	/* > 32-bit range, forces wide path */
 	__be64 bebig = cpu_to_be64(big);
-	memcpy(&dip->di_nextents, &bebig, sizeof(bebig));
+	memcpy((uint8_t *)dip + 24, &bebig, sizeof(bebig));
 
 	uint64_t got = dinode_get_nextents(dip);
 	CHECK(got == 0x100000000ULL,
@@ -96,10 +96,10 @@ static void test_v3_nrext64_small(void)
 	struct xfs_dinode *dip = make_dinode();
 	dip->di_version = 3;
 	dip->di_flags2 = cpu_to_be64(1ULL << 4);
-	dip->di_nextents = cpu_to_be32(0);
+	dip->di_nextents = cpu_to_be32(19); /* poison large attr count */
 	uint64_t big = 7;
 	__be64 bebig = cpu_to_be64(big);
-	memcpy(&dip->di_nextents, &bebig, sizeof(bebig));
+	memcpy((uint8_t *)dip + 24, &bebig, sizeof(bebig));
 	CHECK(dinode_get_nextents(dip) == 7, "v3 NREXT64 big=7, got %llu",
 	      (unsigned long long)dinode_get_nextents(dip));
 	free(dip);
@@ -126,16 +126,16 @@ static void test_regression_old_offset200(void)
 static void test_regression_old_offset32(void)
 {
 	/* The OLD buggy code read di_big_nextents from offset 32 (di_atime).
-	 * With NREXT64 genuinely set, the correct big_nextents is at offset 76,
+	 * With NREXT64 genuinely set, the correct big_nextents is at offset 24,
 	 * NOT 32.  Put a distinct value at offset 32 to ensure we don't read
 	 * it. */
 	struct xfs_dinode *dip = make_dinode();
 	dip->di_version = 3;
 	dip->di_flags2 = cpu_to_be64(1ULL << 4);	/* NREXT64 genuinely set */
-	/* real big_nextents at offset 76 = 999 (big-endian on disk) */
+	/* real big_nextents at offset 24 = 999 (big-endian on disk) */
 	uint64_t big = 999;
 	__be64 bebig = cpu_to_be64(big);
-	memcpy(&dip->di_nextents, &bebig, sizeof(bebig));
+	memcpy((uint8_t *)dip + 24, &bebig, sizeof(bebig));
 	/* poison offset 32 (di_atime) with a different value the old code
 	 * would have returned */
 	uint64_t poison = 0xdeadbeef;

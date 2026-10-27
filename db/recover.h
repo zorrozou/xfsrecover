@@ -45,7 +45,7 @@ enum recover_channel {
 /* ─── Recovered extent ─── */
 typedef struct {
 	xfs_fileoff_t   startoff;    /* logical offset in file (blocks) */
-	xfs_fsblock_t   startblock;  /* physical block on device */
+	xfs_fsblock_t   startblock;  /* encoded XFS fsblock; linear fs block on RT */
 	xfs_filblks_t   blockcount;  /* length in blocks */
 	int             flag;        /* extent flag (unwritten etc.) */
 } recovered_extent_t;
@@ -64,9 +64,12 @@ typedef struct {
 	int             is_rt;       /* D4: realtime inode (XFS_DIFLAG_REALTIME) */
 	recovered_extent_t *extents; /* dynamically allocated */
 	int             n_extents;
+	int             mapping_incomplete;
 	char            *local_data; /* for LOCAL format, raw inline data */
 	size_t          local_len;
 	uint64_t        di_lsn;      /* M11: on-disk inode flush LSN (for replay cross-check) */
+	int             from_rmap;
+	uint32_t        generation;
 	int             from_journal; /* M11: 1 if extents/data came from journal replay */
 
 	/* For correlation (filled in later passes) */
@@ -80,6 +83,8 @@ enum recover_file_type {
 	RECOV_TYPE_C2 = 1,
 	RECOV_TYPE_C6 = 2,
 	RECOV_TYPE_C7 = 3,
+	RECOV_TYPE_C4 = 4,
+	RECOV_TYPE_C5 = 5,
 };
 
 typedef struct recovered_file {
@@ -87,7 +92,12 @@ typedef struct recovered_file {
 	xfs_ino_t       ino;
 	char            *name;
 	char            *path;
+	char            *tree_path;
 	uint64_t        size;
+	int             partial;
+	uint64_t        copied_bytes, expected_size;
+	uint64_t        lsn;
+	uint32_t        generation;
 	struct recovered_file *next;
 } recovered_file_t;
 
@@ -159,6 +169,7 @@ typedef struct {
 	int             inode_count;
 	/* unified recovered file list (all channels) */
 	recovered_file_t *file_list;
+	recovered_file_t *file_tail;
 	int             file_count;
 
 	/* C3 directory entry correlation */
@@ -206,6 +217,7 @@ typedef struct {
 	 * "no on-disk version" → journal version always wins. */
 	/* C2: hash map (ino→di_lsn) replacing the O(n) linear array+scan. */
 	struct ino_lsn_map disk_lsn;
+	struct ino_lsn_map disk_generation;
 
 	/* F3: hash set of every ino that has been output to the manifest (any
 	 * channel), replacing the O(file_count) linear scans in
@@ -291,12 +303,15 @@ int recover_journal_scan(recovery_context_t *ctx);
 /* recover_correlate.c — output */
 int recover_output_init(recovery_context_t *ctx);
 int recover_output_inode(recovery_context_t *ctx, recovered_inode_t *ri);
+int recover_bmdr_walk(recovery_context_t *ctx, recovered_inode_t *ri,
+		struct xfs_bmdr_block *root, int fork_size);
+int recover_write_inode_data(recovery_context_t *ctx, recovered_inode_t *ri, int fd);
 int recover_output_finish(recovery_context_t *ctx);
 int manifest_add_file(recovery_context_t *ctx, int type,
 		xfs_ino_t ino, const char *name, const char *path, uint64_t size);
 const char *dir_lookup_name(recovery_context_t *ctx, xfs_ino_t ino);
 
-/* M6 — claim a physical region; returns 1 if newly claimed,
+/* M6 — claim a LINEAR data-device block region; returns 1 if newly claimed,
  * 0 if any overlap with previously claimed regions (caller should skip).
  * owner is the claiming inode (0 = unknown, e.g. C2/C6). */
 int recover_claim_extent(recovery_context_t *ctx,
@@ -346,6 +361,8 @@ struct xfs_buf *read_meta_buf(struct xfs_mount *mp, xfs_daddr_t daddr, int nbbs)
  *   in a synthesized path without escaping the tree root (rejects "", ".",
  *   "..", and any name containing '/'). */
 int  mkdir_p(const char *path, mode_t mode);
+int recover_open_output(const char *path, mode_t mode);
+FILE *recover_fopen_output(const char *path);
 int  path_segment_safe(const char *name);
 /* B8: write s to fp with JSON string escaping (caller emits the quotes). */
 void json_fwrite(FILE *fp, const char *s);
@@ -375,5 +392,7 @@ void rmap_owner_record(recovery_context_t *ctx, xfs_ino_t ino);
  * 2-byte field at offset 8 (where attr3-leaf magic lives).  Returns 1 if
  * the CRC is valid (or N/A), 0 if a CRC-bearing block fails verification. */
 int recover_crc_ok(void *buf, int bsize, uint32_t magic, uint16_t magic8);
+
+int recover_short_btree_valid(recovery_context_t *, struct xfs_btree_block *, xfs_agnumber_t);
 
 #endif /* __RECOVER_H__ */

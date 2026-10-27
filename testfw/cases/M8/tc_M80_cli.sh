@@ -38,6 +38,14 @@ if [ "$rc" -ne 2 ]; then
 fi
 log "  missing device rc=2 ✓"
 
+# Invalid numeric values must fail before touching a source device.
+for value in -1 0 1junk 18446744073709551615; do
+    "$TOOL" -M "$value" /dev/null >/dev/null 2>&1 && rc=0 || rc=$?
+    [ "$rc" -eq 2 ] || { log "FAIL: invalid -M accepted: $value"; exit 1; }
+done
+"$TOOL" -a 4294967297 /dev/null >/dev/null 2>&1 && rc=0 || rc=$?
+[ "$rc" -eq 2 ] || exit 1
+
 # -o output dir
 TMPOUT=$(mktemp -d)
 xfs_prepare_profile DEFAULT "$DEV_TINY"

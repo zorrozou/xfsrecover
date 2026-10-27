@@ -48,7 +48,7 @@ walk_refcount_tree(recovery_context_t *ctx, xfs_agnumber_t agno,
 	int i, nrecs;
 	int total = 0;
 
-	if (root == 0 || nlevels == 0)
+	if (!btree_agbino_in_ag(mp, root) || nlevels == 0)
 		return 0;
 	/* B3b: a corrupt AGF nlevels could drive pathological recursion. */
 	if (nlevels < 0 || nlevels > RECOV_BTREE_MAXLEVEL)
@@ -60,6 +60,11 @@ walk_refcount_tree(recovery_context_t *ctx, xfs_agnumber_t agno,
 		return -1;
 
 	block = bp->b_addr;
+	if (be32_to_cpu(block->bb_magic) != XFS_REFC_CRC_MAGIC ||
+	    be16_to_cpu(block->bb_level) != nlevels - 1 ||
+	    !recover_short_btree_valid(ctx, block, agno)) {
+		libxfs_putbuf(bp); return -1;
+	}
 
 	if (be16_to_cpu(block->bb_level) == 0) {
 		/* Leaf — decode refcount records */
@@ -128,7 +133,10 @@ dump_cow_extent(recovery_context_t *ctx, xfs_agnumber_t agno,
 	int outfd;
 	void *buf;
 	uint64_t total_bytes = 0;
-	uint64_t cap;
+	uint64_t cap, linear;
+	if (recover_quota_exceeded(ctx) ||
+	    !recover_extent_device_block(mp, XFS_AGB_TO_FSB(mp, agno, agbno),
+		blockcount, 0, &linear)) return 0;
 
 	/* Cap CoW dump per extent at 64 MB to avoid pathological cases. */
 	cap = blockcount;
@@ -149,7 +157,7 @@ dump_cow_extent(recovery_context_t *ctx, xfs_agnumber_t agno,
 		mkdir(d, 0755);
 	}
 
-	outfd = open(outpath, O_CREAT | O_WRONLY | O_TRUNC | O_LARGEFILE, 0644);
+	outfd = recover_open_output(outpath, 0644);
 	if (outfd < 0) {
 		perror("open cow output");
 		return -1;
@@ -166,9 +174,14 @@ dump_cow_extent(recovery_context_t *ctx, xfs_agnumber_t agno,
 			+ agbno + b) * bsize;
 		ssize_t got = pread(ctx->device_fd, buf, bsize, off);
 		if (got != bsize) break;
-		ssize_t w = write(outfd, buf, bsize);
-		(void)w;
-		total_bytes += bsize;
+		size_t want = bsize;
+		if (ctx->max_output_bytes) {
+			uint64_t left = ctx->max_output_bytes - ctx->stats.bytes_recovered - total_bytes;
+			if (!left) break;
+			want = min((uint64_t)want, left);
+		}
+		if (write_all(outfd, buf, want) < 0) break;
+		total_bytes += want;
 	}
 
 	close(outfd);
@@ -176,6 +189,7 @@ dump_cow_extent(recovery_context_t *ctx, xfs_agnumber_t agno,
 
 	manifest_add_file(ctx, RECOV_TYPE_C7, 0, "cow_extent",
 		relpath, total_bytes);
+	if (ctx->file_tail) ctx->file_tail->partial = total_bytes < (uint64_t)blockcount * bsize;
 	ctx->stats.bytes_recovered += total_bytes;
 
 	if (ctx->flags & RECOV_FLAG_VERBOSE)
@@ -202,7 +216,7 @@ recover_refcount_walk(recovery_context_t *ctx)
 
 	snprintf(outpath, sizeof(outpath), "%s/refcount_dump.txt",
 		ctx->output_dir);
-	outfd = fopen(outpath, "w");
+	outfd = recover_fopen_output(outpath);
 	if (!outfd) {
 		perror("fopen refcount_dump");
 		return -1;
@@ -217,7 +231,7 @@ recover_refcount_walk(recovery_context_t *ctx)
 		int nlevels = ctx->ag_info[agno].refc_levels;
 		int n;
 
-		if (root == 0 || nlevels == 0)
+		if (!btree_agbino_in_ag(mp, root) || nlevels == 0)
 			continue;
 		if (ctx->flags & RECOV_FLAG_VERBOSE)
 			printf("  AG %u REFC: root=%u levels=%d\n",

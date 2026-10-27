@@ -16,26 +16,21 @@
  * Return the data-fork extent count of an on-disk inode, honouring the
  * NREXT64 (large extent count) layout on V5 filesystems.
  *
- * Layout (see struct xfs_dinode in xfs_format.h):
- *   di_nextents  __be32  @ offset 76
- *   di_flags2    __be64  @ offset 120   (V3+ only)
- *
- * When di_flags2 has XFS_DIFLAG2_NREXT64 set, the 8-byte di_big_nextents
- * occupies the same location as di_nextents (offset 76) via a union; the
- * 32-bit di_nextents field then reads 0.  Without the flag, di_nextents
- * holds the count directly.
- *
- * The bundled libxfs (xfsprogs 6.6 / kernel 6.8) predates NREXT64, so real
- * inodes here never set the flag — but we handle it for forward
- * compatibility with images created by newer kernels.
- *
- * HISTORY: the previous implementation read di_flags2 from offset 200 and
- * di_big_nextents from offset 32 — both wrong (200 is past the inode core
- * into the fork area; 32 is di_atime).  That made roughly 1 in 16 inodes
- * spuriously enter the NREXT64 branch and return di_atime as the extent
- * count, causing bogus calloc sizes and heap over-reads of the inode chunk.
+ * Linux v6.10 xfs_format.h: di_big_nextents occupies bytes 24..31,
+ * the old di_pad/di_flushiter area.  Offset 76 instead holds the large
+ * ATTRIBUTE extent count.  The bundled older struct lacks this union.
  */
 uint64_t dinode_get_nextents(const struct xfs_dinode *dip);
+
+/* Memory safety is mandatory even in salvage mode; -s adds identity checks. */
+int recover_dinode_fork_valid(struct xfs_mount *mp,
+			     const struct xfs_dinode *dip);
+
+/* Validate a contiguous extent and translate its encoded fsblock into a
+ * linear device block. Realtime BMBT records already use linear fs blocks.
+ * Reject AG padding, cross-AG extents and the shorter final AG. */
+int recover_extent_device_block(struct xfs_mount *mp, uint64_t start,
+		uint64_t count, int realtime, uint64_t *device_block);
 
 /*
  * B3 — btree hardening helpers.
@@ -59,9 +54,9 @@ uint64_t dinode_get_nextents(const struct xfs_dinode *dip);
 static inline int
 btree_clamp_numrecs(int nrecs, int maxrecs)
 {
-	if (nrecs < 0)
+	if (nrecs < 0 || maxrecs <= 0)
 		return 0;
-	if (maxrecs > 0 && nrecs > maxrecs)
+	if (nrecs > maxrecs)
 		return maxrecs;
 	return nrecs;
 }
@@ -85,11 +80,9 @@ btree_agbino_in_ag(struct xfs_mount *mp, xfs_agblock_t agbno)
 static inline int
 btree_fsbno_valid(struct xfs_mount *mp, xfs_fsblock_t fsbno)
 {
-	xfs_agnumber_t agno = XFS_FSB_TO_AGNO(mp, fsbno);
-	xfs_agblock_t agbno = XFS_FSB_TO_AGBNO(mp, fsbno);
-	if (agno >= mp->m_sb.sb_agcount)
-		return 0;
-	return btree_agbino_in_ag(mp, agbno);
+	uint64_t linear;
+	return XFS_FSB_TO_AGBNO(mp, fsbno) != 0 &&
+		recover_extent_device_block(mp, fsbno, 1, 0, &linear);
 }
 
 #endif /* __RECOVER_UTIL_H__ */

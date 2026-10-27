@@ -273,7 +273,7 @@ rpm_validate(const uint8_t *b, int bsize)
 	if (bsize < 8) return 0;
 	if (b[4] != 3 && b[4] != 4) return 0;   /* rpm major version */
 	if (b[5] != 0) return 0;                 /* minor */
-	if (b[6] > 1) return 0;                  /* type: binary/source */
+	if (b[6] != 0 || b[7] > 1) return 0;                  /* type: binary/source */
 	return 1;
 }
 
@@ -334,7 +334,9 @@ mp4_length(recovery_context_t *ctx, xfs_fsblock_t base_fsb, int bsize)
 		} else if (size == 0) {
 			break;    /* extends to EOF — can't size exactly */
 		}
-		if (size < hdr_size || size > MP4_MAX_BYTES)
+		if (size < hdr_size || size > MP4_MAX_BYTES - total ||
+		    cur > ctx->mp->m_sb.sb_dblocks * (uint64_t)bsize ||
+		    size > ctx->mp->m_sb.sb_dblocks * (uint64_t)bsize - cur)
 			break;    /* implausible box size */
 
 		total += size;
@@ -427,109 +429,47 @@ recover_carve_check(recovery_context_t *ctx, void *buf,
 			ctx->output_dir, agno, agbno,
 			sig->name, sig->name);
 
-		outfd = open(outpath, O_CREAT | O_WRONLY | O_TRUNC | O_LARGEFILE, 0644);
+		outfd = recover_open_output(outpath, 0644);
 		if (outfd < 0) {
 			perror("open carve output");
 			continue;
 		}
 
-		/* R11: exact-length carving.  Check the terminator on the FIRST
-		 * block (small files end within block 0).  If found, write only
-		 * [0,end) -> exact sha256 match.  Otherwise write the whole first
-		 * block and continue. */
-		int blocks_written = 1;
-		uint64_t total_bytes;
-		int first_end = sig->term_fn ? sig->term_fn(data, bsize) : 0;
-		if (first_end > bsize) first_end = bsize;  /* defensive: term_fn must never exceed block bounds */
-		if (first_end > 0) {
-			write_all(outfd, data, first_end);
-			total_bytes = first_end;
-			/* file complete in block 0 — no continuation */
-			close(outfd);
-			goto carve_done;
+		uint64_t base_fsb = (uint64_t)agno * mp->m_sb.sb_agblocks + agbno;
+		uint64_t total_bytes = 0;
+		int blocks_written = 0, partial = 0;
+		uint64_t exact = sig->exact_bytes ? sig->exact_bytes(data) : 0;
+		if (sig->length_fn) exact = sig->length_fn(ctx, base_fsb, bsize);
+		int target = sig->total_blocks ? sig->total_blocks(data, bsize) : 0;
+		uint64_t limit = (uint64_t)max(sig->max_blocks, 1) * bsize;
+		if (target > 0) limit = min(limit, (uint64_t)target * bsize);
+		if (exact) limit = min(limit, exact);
+		if (base_fsb >= mp->m_sb.sb_dblocks) { close(outfd); unlink(outpath); return 0; }
+		limit = min(limit, (mp->m_sb.sb_dblocks - base_fsb) * bsize);
+		if (ctx->max_output_bytes) {
+			uint64_t left = ctx->max_output_bytes - ctx->stats.bytes_recovered;
+			if (limit > left) { limit = left; partial = 1; }
 		}
-		write_all(outfd, data, bsize);
-		total_bytes = bsize;
-
-		/* The file (and its first box/header) starts at base_fsb. */
-		xfs_fsblock_t base_fsb =
-			(xfs_fsblock_t)agno * mp->m_sb.sb_agblocks + agbno;
-
-		/* Decide stop condition: exact length via multi-block header parse
-		 * (mp4 ISO-BMFF box walk), known total (sqlite/innodb/bmp), or fall
-		 * back to the format's block cap. */
-		int target_blocks = 0;
-		uint64_t exact_total = 0;   /* exact byte length from length_fn */
-		if (sig->length_fn) {
-			exact_total = sig->length_fn(ctx, base_fsb, bsize);
-			if (exact_total > 0)
-				target_blocks = (int)((exact_total + bsize - 1) / bsize);
-		}
-		if (target_blocks <= 0 && sig->total_blocks)
-			target_blocks = sig->total_blocks(data, bsize);
-
-		/* Continuation reads: read consecutive disk blocks at
-		 * device fd offsets contiguous with the original.  We
-		 * do NOT validate that those blocks are still in free
-		 * space — best-effort.
-		 *
-		 * Stop conditions:
-		 *   1. terminator found -> write [0,end) of this block, stop
-		 *   2. blocks_written >= target_blocks (if known)
-		 *   3. blocks_written >= sig->max_blocks (safety cap) */
-		void *cbuf = malloc(bsize);
-		if (cbuf) {
-			int max = sig->max_blocks > 0 ? sig->max_blocks : 1;
-			if (target_blocks > 0 && target_blocks < max)
-				max = target_blocks;
-
-			for (int n = 1; n < max; n++) {
-				off_t off = (off_t)(base_fsb + n) * bsize;
-				ssize_t got = pread(ctx->device_fd, cbuf,
-						bsize, off);
-				if (got != bsize)
-					break;
-				/* Terminator: write [0,end) of this block, stop. */
-				int end = sig->term_fn ? sig->term_fn(cbuf, bsize) : 0;
-				if (end > bsize) end = bsize;        /* defensive: term_fn must never exceed block bounds */
-				if (end > 0) {
-					write_all(outfd, cbuf, end);
-					total_bytes += end;
-					blocks_written++;
-					break;
-				}
-				write_all(outfd, cbuf, bsize);
-				blocks_written++;
-				total_bytes += bsize;
-				if (target_blocks > 0 && blocks_written >= target_blocks)
-					break;
+		char *cbuf = malloc(bsize);
+		if (!cbuf) { close(outfd); unlink(outpath); return -1; }
+		while (total_bytes < limit) {
+			size_t want = min((uint64_t)bsize, limit - total_bytes);
+			const void *source = data;
+			if (blocks_written) {
+				ssize_t got = pread(ctx->device_fd, cbuf, want,
+					base_fsb * bsize + total_bytes);
+				if (got != (ssize_t)want) { partial = 1; break; }
+				source = cbuf;
 			}
-			free(cbuf);
+			int end = sig->term_fn ? sig->term_fn(source, want) : 0;
+			if (end > 0 && end <= want) want = end;
+			if (write_all(outfd, source, want) < 0) { partial = 1; break; }
+			total_bytes += want; blocks_written++;
+			if (end > 0) break;
 		}
-
-		/* R11: ftruncate to exact byte size for total_blocks formats
-		 * whose file size isn't block-aligned (e.g. BMP). */
-		if (sig->exact_bytes) {
-			uint64_t eb = sig->exact_bytes(data);
-			if (eb > 0 && eb <= total_bytes) {
-				if (ftruncate(outfd, (off_t)eb) == 0)
-					total_bytes = eb;
-			}
-		}
-
-		/* length_fn (mp4 ISO-BMFF box walk) sizes the file exactly even though
-		 * it isn't block-aligned; trim the block-padded carve to the precise
-		 * byte count so the output hashes identically to the original.  If the
-		 * carve came up short (contiguity break -> total_bytes < exact_total)
-		 * we leave the partial file as-is — it won't match, but we never claim
-		 * a false FULL. */
-		if (exact_total > 0 && exact_total <= total_bytes) {
-			if (ftruncate(outfd, (off_t)exact_total) == 0)
-				total_bytes = exact_total;
-		}
-
-		close(outfd);
-	carve_done: ;
+		free(cbuf);
+		if (close(outfd)) partial = 1;
+		if (exact && total_bytes < exact) partial = 1;
 
 		ctx->stats.chan[CHAN_C6]++;
 		ctx->stats.blocks_recovered += blocks_written;
@@ -544,6 +484,7 @@ recover_carve_check(recovery_context_t *ctx, void *buf,
 				agno, agbno, sig->name);
 			manifest_add_file(ctx, RECOV_TYPE_C6, 0, mname, relpath, total_bytes);
 		}
+		if (ctx->file_tail) ctx->file_tail->partial = partial;
 		ctx->stats.bytes_recovered += total_bytes;
 
 		if (ctx->flags & RECOV_FLAG_VERBOSE)

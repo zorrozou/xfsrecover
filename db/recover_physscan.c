@@ -61,7 +61,7 @@ phys_dinode_plausible(recovery_context_t *ctx, struct xfs_dinode *dip,
 		return 0;
 
 	ver = dip->di_version;
-	if (ver < 1 || ver > 3)
+	if (!recover_dinode_fork_valid(mp, dip))
 		return 0;
 
 	if (dip->di_format > XFS_DINODE_FMT_UUID + 2)
@@ -87,6 +87,10 @@ phys_dinode_plausible(recovery_context_t *ctx, struct xfs_dinode *dip,
 	 * possible) but the only way to recover XFS dinode remnants from a
 	 * reformatted device. */
 	if (ver == 3) {
+		if ((ctx->flags & RECOV_FLAG_STRICT_VERIFY) &&
+		    !xfs_verify_cksum((char *)dip, mp->m_sb.sb_inodesize, XFS_DINODE_CRC_OFF)) {
+			ctx->stats.crc_mismatches++; return 0;
+		}
 		if (!(ctx->flags & RECOV_FLAG_RAW_SCAN) &&
 		    xfs_sb_version_hascrc(&mp->m_sb)) {
 			if (memcmp(&dip->di_uuid, &mp->m_sb.sb_meta_uuid,
@@ -202,6 +206,7 @@ recover_phys_scan(recovery_context_t *ctx)
 			if (!ri) continue;
 
 			ri->ino       = ino;
+			ri->generation = be32_to_cpu(dip->di_gen);
 			ri->di_mode   = di_mode;
 			ri->di_size   = be64_to_cpu(dip->di_size);
 			ri->del_tier  = DEL_LOW;
@@ -210,7 +215,8 @@ recover_phys_scan(recovery_context_t *ctx)
 			 * count in the 8-byte di_big_nextents union, not the
 			 * 4-byte di_nextents.  A bare be32_to_cpu(dip->di_nextents)
 			 * read only the low 4 bytes -> wrong count on NREXT64. */
-			ri->nextents  = (int)dinode_get_nextents(dip);
+			ri->nextents  = (int)min(dinode_get_nextents(dip), (uint64_t)INT_MAX);
+			ri->is_rt = !!(be16_to_cpu(dip->di_flags) & XFS_DIFLAG_REALTIME);
 			ri->from_journal = 0;
 
 			if (dip->di_version == 3)
@@ -226,9 +232,10 @@ recover_phys_scan(recovery_context_t *ctx)
 			    ri->nextents > 0) {
 				int max_recs = XFS_DFORK_MAXEXT(dip, mp, XFS_DATA_FORK);
 				int nrecs = ri->nextents;
-				if (nrecs > max_recs) nrecs = max_recs;
+				if (nrecs > max_recs) { nrecs = max_recs; ri->mapping_incomplete = 1; }
 				if (nrecs > 0) {
 					ri->extents = calloc(nrecs, sizeof(*ri->extents));
+					if (!ri->extents) ri->mapping_incomplete = 1;
 					if (ri->extents) {
 						xfs_bmbt_rec_t *rec =
 							(xfs_bmbt_rec_t *)
@@ -242,13 +249,12 @@ recover_phys_scan(recovery_context_t *ctx)
 							 * runaway output (saw this
 							 * with garbage RMAP in the
 							 * earlier vdb3 v2 run). */
-							if (irec.br_blockcount == 0 ||
-							    irec.br_blockcount >
-								mp->m_sb.sb_dblocks)
-								continue;
-							if (irec.br_startblock >=
-								mp->m_sb.sb_dblocks)
-								continue;
+							uint64_t linear;
+							if (!recover_extent_device_block(mp,
+								irec.br_startblock, irec.br_blockcount,
+								ri->is_rt, &linear)) {
+								ri->mapping_incomplete = 1; continue;
+							}
 							ri->extents[ri->n_extents].startoff =
 								irec.br_startoff;
 							ri->extents[ri->n_extents].startblock =
@@ -263,7 +269,8 @@ recover_phys_scan(recovery_context_t *ctx)
 				}
 			} else if (dip->di_format == XFS_DINODE_FMT_LOCAL) {
 				int fork_size = XFS_DFORK_SIZE(dip, mp, XFS_DATA_FORK);
-				if (fork_size > 0) {
+				if (fork_size > 0 && ri->di_size <= (uint64_t)fork_size) {
+					fork_size = ri->di_size;
 					ri->local_data = malloc(fork_size);
 					if (ri->local_data) {
 						memcpy(ri->local_data,
@@ -288,10 +295,11 @@ recover_phys_scan(recovery_context_t *ctx)
 					for (k = 0; k < ri->n_extents; k++) {
 						xfs_fsblock_t sb = ri->extents[k].startblock;
 						xfs_filblks_t bc = ri->extents[k].blockcount;
-						if (bc == 0 || bc > mp->m_sb.sb_dblocks)
-							continue;
-						if (sb >= mp->m_sb.sb_dblocks)
-							continue;
+						uint64_t linear;
+						if (!recover_extent_device_block(mp, sb, bc,
+								ri->is_rt, &linear)) {
+							ri->mapping_incomplete = 1; continue;
+						}
 						if (kept != k)
 							ri->extents[kept] = ri->extents[k];
 						kept++;
@@ -307,6 +315,7 @@ recover_phys_scan(recovery_context_t *ctx)
 					free(ri->extents);
 					ri->extents = NULL;
 					ri->n_extents = 0;
+					ri->mapping_incomplete = 1;
 				}
 			}
 
@@ -335,8 +344,8 @@ recover_phys_scan(recovery_context_t *ctx)
 			if (ri->n_extents > 0 || ri->local_len > 0) {
 				/* B1: G2 files flow through the C1 output path; count them once
 				 * here (recover_output_inode no longer bumps these). */
-				ctx->stats.chan[CHAN_C1]++;
-				ctx->stats.inodes_recovered++;
+
+
 				recover_output_inode(ctx, ri);
 				found++;
 			}

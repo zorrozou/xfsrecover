@@ -80,6 +80,8 @@ dinode_verify_fast(struct xfs_mount *mp, struct xfs_dinode *dip,
 
 	/* V3 (V5 FS): di_uuid + di_ino self-identify */
 	if (ver == 3) {
+		if (!xfs_verify_cksum((char *)dip, mp->m_sb.sb_inodesize, XFS_DINODE_CRC_OFF))
+			return 0;
 		if (xfs_sb_version_hascrc(&mp->m_sb)) {
 			if (memcmp(&dip->di_uuid, &mp->m_sb.sb_meta_uuid,
 				   sizeof(uuid_t)) != 0 &&
@@ -147,15 +149,16 @@ walk_extents_inline(recovery_context_t *ctx,
 	int i, nrecs;
 
 	nrecs = ri->nextents;
-	if (nrecs > XFS_DFORK_MAXEXT(dip, mp, XFS_DATA_FORK))
+	if (nrecs > XFS_DFORK_MAXEXT(dip, mp, XFS_DATA_FORK)) {
+		ri->mapping_incomplete = 1;
 		nrecs = XFS_DFORK_MAXEXT(dip, mp, XFS_DATA_FORK);
+	}
 
 	if (nrecs <= 0)
 		return 0;
 
 	ri->extents = calloc(nrecs, sizeof(*ri->extents));
-	if (!ri->extents)
-		return -1;
+	if (!ri->extents) { ri->mapping_incomplete = 1; return -1; }
 
 	rec = (xfs_bmbt_rec_t *)XFS_DFORK_PTR(dip, XFS_DATA_FORK);
 
@@ -185,23 +188,22 @@ walk_extents_btree_block(recovery_context_t *ctx,
 			 int level);
 
 int
-walk_extents_btree(recovery_context_t *ctx,
-		   recovered_inode_t *ri,
-		   struct xfs_dinode *dip)
+recover_bmdr_walk(recovery_context_t *ctx, recovered_inode_t *ri,
+		  struct xfs_bmdr_block *root, int fork_size)
 {
 	struct xfs_mount *mp = ctx->mp;
-	struct xfs_bmdr_block *root;
 	struct xfs_buf *bp;
 	xfs_fsblock_t fsbno;
 
-	root = (struct xfs_bmdr_block *)XFS_DFORK_PTR(dip, XFS_DATA_FORK);
+	if (fork_size < sizeof(*root)) { ri->mapping_incomplete = 1; return -1; }
 
 	/* B3: reject a corrupt root level that would drive pathological
 	 * recursion.  Real BMBTs are a few levels deep. */
 	{
 		int root_level = be16_to_cpu(root->bb_level);
-		if (root_level < 0 || root_level > RECOV_BTREE_MAXLEVEL)
-			return 0;
+		if (root_level < 0 || root_level > RECOV_BTREE_MAXLEVEL) {
+			ri->mapping_incomplete = 1; return -1;
+		}
 	}
 
 	/* Read the first btree block */
@@ -210,15 +212,15 @@ walk_extents_btree(recovery_context_t *ctx,
 		xfs_bmbt_rec_t *rec;
 		int i, nrecs;
 		int bmdr_maxrecs = xfs_bmdr_maxrecs(
-			XFS_DFORK_SIZE(dip, mp, XFS_DATA_FORK), 1);
+			fork_size, 1);
 
 		nrecs = be16_to_cpu(root->bb_numrecs);
+		if (nrecs > bmdr_maxrecs) ri->mapping_incomplete = 1;
 		nrecs = btree_clamp_numrecs(nrecs, bmdr_maxrecs);
 		rec = (xfs_bmbt_rec_t *)((char *)root + sizeof(*root));
 
 		ri->extents = calloc(nrecs, sizeof(*ri->extents));
-		if (!ri->extents)
-			return -1;
+		if (!ri->extents) { ri->mapping_incomplete = 1; return -1; }
 
 		for (i = 0; i < nrecs; i++) {
 			xfs_bmbt_irec_t irec;
@@ -253,21 +255,24 @@ walk_extents_btree(recovery_context_t *ctx,
 		 * non-full root -> garbage child fsblocks -> crash.  Use the
 		 * canonical XFS_BMDR_PTR_ADDR with the bmdr geometry max. */
 		bmdr_maxrecs = xfs_bmdr_maxrecs(
-			XFS_DFORK_SIZE(dip, mp, XFS_DATA_FORK), 0);
+			fork_size, 0);
+		if (nrecs > bmdr_maxrecs) ri->mapping_incomplete = 1;
 		nrecs = btree_clamp_numrecs(nrecs, bmdr_maxrecs);
 		pp = XFS_BMDR_PTR_ADDR(root, 1, bmdr_maxrecs);
 
 		for (i = 0; i < nrecs; i++) {
-			fsbno = be64_to_cpu(pp[i]);
+			/* Compact bmdr pointers start after a 4-byte header and
+			 * need not be 8-byte aligned. Avoid undefined aligned loads. */
+			__be64 raw_pointer;
+			memcpy(&raw_pointer, (char *)pp + i * sizeof(raw_pointer), sizeof(raw_pointer));
+			fsbno = be64_to_cpu(raw_pointer);
 			/* B2: skip corrupt child pointers. */
-			if (!btree_fsbno_valid(mp, fsbno))
-				continue;
+			if (!btree_fsbno_valid(mp, fsbno)) { ri->mapping_incomplete = 1; continue; }
 
 			bp = read_meta_buf(mp,
 				XFS_FSB_TO_DADDR(mp, fsbno),
 				mp->m_bsize);
-			if (!bp)
-				continue;
+			if (!bp) { ri->mapping_incomplete = 1; continue; }
 
 			walk_extents_btree_block(ctx, ri,
 				(struct xfs_btree_block *)bp->b_addr,
@@ -279,6 +284,16 @@ walk_extents_btree(recovery_context_t *ctx,
 	return 0;
 }
 
+int
+walk_extents_btree(recovery_context_t *ctx, recovered_inode_t *ri, struct xfs_dinode *dip)
+{
+	if (!recover_dinode_fork_valid(ctx->mp, dip)) {
+		ri->mapping_incomplete = 1; return -1;
+	}
+	return recover_bmdr_walk(ctx, ri, (void *)XFS_DFORK_PTR(dip, XFS_DATA_FORK),
+		XFS_DFORK_SIZE(dip, ctx->mp, XFS_DATA_FORK));
+}
+
 static int
 walk_extents_btree_block(recovery_context_t *ctx,
 			 recovered_inode_t *ri,
@@ -288,8 +303,23 @@ walk_extents_btree_block(recovery_context_t *ctx,
 	struct xfs_mount *mp = ctx->mp;
 
 	/* B3: depth/level guard against corrupt or cyclic btree pointers. */
-	if (level < 0 || level > RECOV_BTREE_MAXLEVEL)
-		return 0;
+	uint32_t magic = be32_to_cpu(block->bb_magic);
+	if (level < 0 || level > RECOV_BTREE_MAXLEVEL ||
+	    be16_to_cpu(block->bb_level) != level ||
+	    (magic != XFS_BMAP_MAGIC && magic != XFS_BMAP_CRC_MAGIC) ||
+	    (magic == XFS_BMAP_CRC_MAGIC &&
+	     (be64_to_cpu(block->bb_u.l.bb_owner) != ri->ino ||
+	      memcmp(&block->bb_u.l.bb_uuid, &mp->m_sb.sb_meta_uuid, sizeof(uuid_t))))) {
+		ri->mapping_incomplete = 1;
+		return -1;
+	}
+
+	if (magic == XFS_BMAP_CRC_MAGIC && (ctx->flags & RECOV_FLAG_STRICT_VERIFY) &&
+	    !xfs_verify_cksum((char *)block, mp->m_sb.sb_blocksize, XFS_BTREE_LBLOCK_CRC_OFF)) {
+		ctx->stats.crc_mismatches++;
+		ri->mapping_incomplete = 1;
+		return -1;
+	}
 
 	if (level == 0) {
 		/* Leaf — collect extent records */
@@ -297,18 +327,23 @@ walk_extents_btree_block(recovery_context_t *ctx,
 		int i, nrecs;
 
 		nrecs = be16_to_cpu(block->bb_numrecs);
+		if (nrecs > xfs_bmbt_maxrecs(mp, mp->m_sb.sb_blocksize, 1))
+			ri->mapping_incomplete = 1;
 		nrecs = btree_clamp_numrecs(nrecs,
 			xfs_bmbt_maxrecs(mp, mp->m_sb.sb_blocksize, 1));
 		rec = XFS_BMBT_REC_ADDR(mp, block, 1);
 
+		if (ri->n_extents > 1000000 - nrecs) {
+			ri->mapping_incomplete = 1;
+			return -1;
+		}
 		/* Grow extent array.  Use a temp: on realloc() failure the original
 		 * buffer is NOT freed, so assigning directly would leak it AND leave
 		 * ri->extents NULL while ri->n_extents is still non-zero — a later
 		 * deref/free would crash.  Keep the old pointer on failure. */
 		void *_new = realloc(ri->extents,
 			(ri->n_extents + nrecs) * sizeof(*ri->extents));
-		if (!_new)
-			return -1;
+		if (!_new) { ri->mapping_incomplete = 1; return -1; }
 		ri->extents = _new;
 
 		for (i = 0; i < nrecs; i++) {
@@ -328,6 +363,8 @@ walk_extents_btree_block(recovery_context_t *ctx,
 		int i, nrecs;
 
 		nrecs = be16_to_cpu(block->bb_numrecs);
+		if (nrecs > xfs_bmbt_maxrecs(mp, mp->m_sb.sb_blocksize, 0))
+			ri->mapping_incomplete = 1;
 		nrecs = btree_clamp_numrecs(nrecs,
 			xfs_bmbt_maxrecs(mp, mp->m_sb.sb_blocksize, 0));
 		pp = XFS_BMBT_PTR_ADDR(mp, block, 1,
@@ -338,15 +375,17 @@ walk_extents_btree_block(recovery_context_t *ctx,
 			xfs_fsblock_t fsbno;
 			xfs_daddr_t daddr;
 
-			fsbno = be64_to_cpu(pp[i]);
+			/* Compact bmdr pointers start after a 4-byte header and
+			 * need not be 8-byte aligned. Avoid undefined aligned loads. */
+			__be64 raw_pointer;
+			memcpy(&raw_pointer, (char *)pp + i * sizeof(raw_pointer), sizeof(raw_pointer));
+			fsbno = be64_to_cpu(raw_pointer);
 			/* B2: skip corrupt child pointers. */
-			if (!btree_fsbno_valid(mp, fsbno))
-				continue;
+			if (!btree_fsbno_valid(mp, fsbno)) { ri->mapping_incomplete = 1; continue; }
 			daddr = XFS_FSB_TO_DADDR(mp, fsbno);
 
 			bp = read_meta_buf(mp, daddr, mp->m_bsize);
-			if (!bp)
-				continue;
+			if (!bp) { ri->mapping_incomplete = 1; continue; }
 
 			walk_extents_btree_block(ctx, ri,
 				(struct xfs_btree_block *)bp->b_addr,
@@ -382,7 +421,8 @@ recover_inode_process(recovery_context_t *ctx,
 	 * In strict mode we reject; without it we still skip the obviously
 	 * impossible (bad magic) but tolerate the rest for max recall.
 	 */
-	if (be16_to_cpu(dip->di_magic) != XFS_DINODE_MAGIC)
+	if (be16_to_cpu(dip->di_magic) != XFS_DINODE_MAGIC ||
+	    !recover_dinode_fork_valid(ctx->mp, dip))
 		return 0;
 
 	if (ctx->flags & RECOV_FLAG_STRICT_VERIFY) {
@@ -399,7 +439,38 @@ recover_inode_process(recovery_context_t *ctx,
 	if (dip->di_version == 3) {
 		uint64_t disk_lsn = be64_to_cpu(dip->di_lsn);
 		recover_disk_lsn_record(ctx, ino, disk_lsn);
+		ino_lsn_map_insert(&ctx->disk_generation, ino, be32_to_cpu(dip->di_gen));
 	}
+
+    /* Surviving parent directories provide names for recovered children.
+     * Do this before DEL_NONE: live directories are useful evidence too. */
+    if (S_ISDIR(di_mode)) {
+        recovered_inode_t dir = { .ino = ino, .di_mode = di_mode,
+            .di_size = be64_to_cpu(dip->di_size), .fmt = di_fmt,
+            .nextents = min(dinode_get_nextents(dip), (uint64_t)INT_MAX) };
+        if (di_fmt == XFS_DINODE_FMT_LOCAL) recover_inode_local(ctx, &dir, dip);
+        else if (!ctx->mp->m_sb.sb_dirblklog && dir.di_size <= INT64_MAX) {
+            if (di_fmt == XFS_DINODE_FMT_EXTENTS) walk_extents_inline(ctx, &dir, dip);
+            else if (di_fmt == XFS_DINODE_FMT_BTREE) walk_extents_btree(ctx, &dir, dip);
+            uint64_t bsize = ctx->mp->m_sb.sb_blocksize;
+            for (int i = 0; i < dir.n_extents; i++) {
+                recovered_extent_t *ex = &dir.extents[i];
+                uint64_t linear;
+                if (ex->flag != XFS_EXT_NORM || ex->startoff > INT64_MAX / bsize ||
+                    !recover_extent_device_block(ctx->mp, ex->startblock, ex->blockcount, 0, &linear)) continue;
+                for (uint64_t b = 0; b < ex->blockcount && ex->startoff + b < (dir.di_size + bsize - 1) / bsize; b++) {
+                    struct xfs_buf *bp = read_meta_buf(ctx->mp, (linear + b) * (bsize / BBSIZE), ctx->mp->m_bsize);
+                    if (!bp) continue;
+                    uint32_t magic = be32_to_cpu(*(__be32 *)bp->b_addr);
+                    if (!(ctx->flags & RECOV_FLAG_STRICT_VERIFY) || recover_crc_ok(bp->b_addr, bsize, magic, 0))
+                        recover_dir_process(ctx, bp->b_addr, agno, 0);
+                    libxfs_putbuf(bp);
+                }
+            }
+        }
+        free(dir.extents); free(dir.local_data);
+        return 0;
+    }
 
 	tier = classify_inode(dip);
 	if (tier == DEL_NONE)
@@ -410,6 +481,7 @@ recover_inode_process(recovery_context_t *ctx,
 		return -1;
 
 	ri->ino = ino;
+	ri->generation = be32_to_cpu(dip->di_gen);
 	ri->agno = agno;
 	ri->ag_offset = ag_offset;
 	ri->inode_index = inode_index;
@@ -417,7 +489,7 @@ recover_inode_process(recovery_context_t *ctx,
 	ri->di_size = be64_to_cpu(dip->di_size);
 	ri->del_tier = tier;
 	ri->fmt = di_fmt;
-	ri->nextents = (int)dinode_get_nextents(dip);
+	ri->nextents = (int)min(dinode_get_nextents(dip), (uint64_t)INT_MAX);
 	ri->is_rt = (be16_to_cpu(dip->di_flags) & XFS_DIFLAG_REALTIME) ? 1 : 0;
 
 	/* Also stash on the recovered_inode for diagnostics */
@@ -447,24 +519,21 @@ recover_inode_process(recovery_context_t *ctx,
 	case XFS_DINODE_FMT_EXTENTS:
 		if (ri->nextents > 0) {
 			walk_extents_inline(ctx, ri, dip);
-			ctx->stats.inodes_recovered++;
-			ctx->stats.chan[CHAN_C1]++;
+
 		}
 		break;
 
 	case XFS_DINODE_FMT_BTREE:
 		if (ri->nextents > 0) {
 			walk_extents_btree(ctx, ri, dip);
-			ctx->stats.inodes_recovered++;
-			ctx->stats.chan[CHAN_C1]++;
+
 		}
 		break;
 
 	case XFS_DINODE_FMT_LOCAL:
 		/* Inline data — will be written separately */
 		recover_inode_local(ctx, ri, dip);
-		ctx->stats.inodes_recovered++;
-		ctx->stats.chan[CHAN_C1]++;
+
 		break;
 
 	default:
@@ -521,10 +590,11 @@ recover_inode_local_semantic(recovery_context_t *ctx, recovered_inode_t *ri,
 		int hdr_size, i;
 		uint8_t *p;
 
-		if (fork_size < 6) return 0;
+		if (fork_size < 6) return 1;
 		count   = ((uint8_t *)fork_ptr)[0];
 		i8count = ((uint8_t *)fork_ptr)[1];
 		hdr_size = (i8count == 0) ? 6 : 10;
+		if (fork_size < hdr_size) return 1;
 		if (count == 0)
 			return 1;  /* empty dir, no entries */
 
@@ -590,6 +660,7 @@ recover_inode_local_semantic(recovery_context_t *ctx, recovered_inode_t *ri,
 			ctx->dir_entries[ctx->dir_entry_count].ino = child_ino;
 			ctx->dir_entries[ctx->dir_entry_count].parent_ino = ri->ino;
 			ctx->dir_entries[ctx->dir_entry_count].name = strdup(namebuf);
+			if (!ctx->dir_entries[ctx->dir_entry_count].name) break;
 			ctx->dir_entry_count++;
 
 			p += 3 + namelen + (v3_ftype?1:0) + ino_sz;
@@ -606,20 +677,20 @@ recover_inode_local_semantic(recovery_context_t *ctx, recovered_inode_t *ri,
 		/* sf-symlink: fork data is the target path string, length = di_size */
 		uint64_t target_len = ri->di_size;
 		if (target_len == 0 || target_len > (uint64_t)fork_size) return 0;
+		if (ctx->max_output_bytes && (ctx->stats.bytes_recovered >= ctx->max_output_bytes ||
+		    target_len + 1 > ctx->max_output_bytes - ctx->stats.bytes_recovered)) return 1;
 
 		char outpath[4096];
 		snprintf(outpath, sizeof(outpath),
 			"%s/symlinks/sf_ino%llu.txt",
 			ctx->output_dir,
 			(unsigned long long)ri->ino);
-		int fd = open(outpath, O_CREAT | O_WRONLY | O_TRUNC, 0644);
-		if (fd >= 0) {
-			ssize_t w = write(fd, fork_ptr, target_len);
-			(void)w;
-			ssize_t w2 = write(fd, "\n", 1);
-			(void)w2;
-			close(fd);
-		}
+		int fd = recover_open_output(outpath, 0644);
+		if (fd < 0) return 1;
+		int failed = write_all(fd, fork_ptr, target_len) < 0 || write_all(fd, "\n", 1) < 0;
+		if (close(fd) < 0) failed = 1;
+		if (failed) { unlink(outpath); return 1; }
+		ctx->stats.bytes_recovered += target_len + 1;
 		ctx->stats.chan[CHAN_C7]++;
 		{
 			char relpath[512];
@@ -627,7 +698,7 @@ recover_inode_local_semantic(recovery_context_t *ctx, recovered_inode_t *ri,
 				"symlinks/sf_ino%llu.txt",
 				(unsigned long long)ri->ino);
 			manifest_add_file(ctx, RECOV_TYPE_C7, ri->ino,
-				"sf_symlink", relpath, target_len);
+				"sf_symlink", relpath, target_len + 1);
 		}
 		if (ctx->flags & RECOV_FLAG_VERBOSE)
 			printf("  C1: sf-symlink ino=%llu len=%llu\n",
@@ -651,8 +722,11 @@ recover_inode_local(recovery_context_t *ctx,
 	int handled;
 
 	fork_size = XFS_DFORK_SIZE(dip, mp, XFS_DATA_FORK);
-	if (fork_size <= 0)
+	if (!recover_dinode_fork_valid(mp, dip) || fork_size <= 0)
 		return 0;
+	if (ri->di_size > (uint64_t)fork_size)
+		return -1;
+	fork_size = ri->di_size;
 	fork_ptr = XFS_DFORK_PTR(dip, XFS_DATA_FORK);
 
 	/* M4/D4: try semantic handlers (sf-dir / sf-symlink) first */

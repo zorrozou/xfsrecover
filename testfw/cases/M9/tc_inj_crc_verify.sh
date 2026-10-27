@@ -83,7 +83,7 @@ echo "[inj] non-strict crc_mismatches=$MISM"
 [ "$MISM" -ge 1 ] || { echo "FAIL: CRC mismatch not detected"; exit 1; }
 
 # Strict: bad-CRC block skipped; still rc=0.
-OUT2=/mnt/work/recover_out/inj_b6_strict
+OUT2=${OUT}_strict
 RC2=$(run_recover 1 "$OUT2")
 echo "[inj] strict rc=$RC2"
 [ "$RC2" -eq 0 ] || { echo "FAIL: strict crashed (rc=$RC2)"; tail -15 "$OUT2/recover.log"; exit 1; }

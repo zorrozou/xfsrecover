@@ -39,7 +39,7 @@ walk_rmap_tree(recovery_context_t *ctx, xfs_agnumber_t agno,
 	int i, nrecs;
 	uint64_t count = 0;
 
-	if (root == 0 || nlevels == 0)
+	if (!btree_agbino_in_ag(mp, root) || nlevels == 0)
 		return 0;
 	/* B3b: a corrupt AGF nlevels could drive pathological recursion. */
 	if (nlevels < 0 || nlevels > RECOV_BTREE_MAXLEVEL)
@@ -51,6 +51,11 @@ walk_rmap_tree(recovery_context_t *ctx, xfs_agnumber_t agno,
 		return -1;
 
 	block = bp->b_addr;
+	if (be32_to_cpu(block->bb_magic) != XFS_RMAP_CRC_MAGIC ||
+	    be16_to_cpu(block->bb_level) != nlevels - 1 ||
+	    !recover_short_btree_valid(ctx, block, agno)) {
+		libxfs_putbuf(bp); return -1;
+	}
 
 	if (be16_to_cpu(block->bb_level) == 0) {
 		/* Leaf — decode rmap records */
@@ -193,7 +198,7 @@ recover_rmap_walk(recovery_context_t *ctx)
 	/* Open output file */
 	snprintf(outpath, sizeof(outpath), "%s/rmap_dump.txt",
 		ctx->output_dir);
-	outfd = fopen(outpath, "w");
+	outfd = recover_fopen_output(outpath);
 	if (!outfd) {
 		perror("fopen rmap_dump");
 		return -1;
@@ -220,7 +225,7 @@ recover_rmap_walk(recovery_context_t *ctx)
 		nlevels = be32_to_cpu(agf->agf_levels[XFS_BTNUM_RMAP]);
 		libxfs_putbuf(agf_bp);
 
-		if (root == 0 || nlevels == 0)
+		if (!btree_agbino_in_ag(mp, root) || nlevels == 0)
 			continue;
 
 		if (ctx->flags & RECOV_FLAG_VERBOSE)

@@ -94,7 +94,7 @@ emit_segment(recovery_context_t *ctx, uint64_t fsb_start,
 		ctx->output_dir, agno, agbno,
 		(unsigned long long)nblocks);
 
-	int outfd = open(outpath, O_CREAT | O_WRONLY | O_TRUNC | O_LARGEFILE, 0644);
+	int outfd = recover_open_output(outpath, 0644);
 	if (outfd < 0) return -1;
 
 	void *buf = malloc(SEG_BUF_SIZE);
@@ -104,6 +104,9 @@ emit_segment(recovery_context_t *ctx, uint64_t fsb_start,
 	}
 
 	uint64_t bytes_left = nblocks * (uint64_t)bsize;
+	if (ctx->max_output_bytes)
+		bytes_left = min(bytes_left, ctx->max_output_bytes - ctx->stats.bytes_recovered);
+	uint64_t intended = bytes_left;
 	off_t pos = (off_t)fsb_start * bsize;
 	while (bytes_left > 0) {
 		size_t want = bytes_left > SEG_BUF_SIZE ? SEG_BUF_SIZE : bytes_left;
@@ -131,10 +134,11 @@ emit_segment(recovery_context_t *ctx, uint64_t fsb_start,
 	snprintf(mname, sizeof(mname), "seg_AG%u_off%u",
 		agno, agbno);
 	manifest_add_file(ctx, RECOV_TYPE_C6, 0, mname, relpath,
-		nblocks * (uint64_t)bsize);
+		intended - bytes_left);
+	if (ctx->file_tail) ctx->file_tail->partial = intended - bytes_left < nblocks * (uint64_t)bsize;
 
 	ctx->stats.chan[CHAN_C6]++;
-	ctx->stats.bytes_recovered += nblocks * (uint64_t)bsize;  /* B5: quota */
+	ctx->stats.bytes_recovered += intended - bytes_left;  /* B5: quota */
 	(*seg_count)++;
 	return 0;
 }
@@ -203,8 +207,10 @@ recover_seg_scan(recovery_context_t *ctx)
 		 * whose device is smaller than sb_dblocks*bsize) yields
 		 * got_blocks = 0; advancing fsb by 0 would loop forever on the
 		 * same partial block.  Skip the unreadable chunk instead. */
-		if (got_blocks == 0)
-			got_blocks = want_blocks;
+		if (got_blocks == 0) {
+			fsb += want_blocks;
+			continue;
+		}
 
 		for (uint64_t i = 0; i < got_blocks; i++) {
 			void *blk = (char *)buf + i * bsize;

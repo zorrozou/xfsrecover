@@ -29,9 +29,31 @@ test('pathutil', test_pathutil)
 # test_btree_addr uses xfs_rmapbt_maxrecs() (a libxfs function) and the
 # XFS_RMAP_PTR_ADDR macro, so it links libxfs.
 test_btree_addr = executable('test_btree_addr',
-  ['test_btree_addr.c'],
+  ['test_btree_addr.c', '../db/recover_util.c'],
   include_directories : common_test_inc,
   dependencies        : [libxfs_dep],
   install             : false)
 
 test('btree_addr', test_btree_addr)
+
+test_recover_data = executable('test_recover_data',
+  ['test_recover_data.c', '../db/recover_data.c',
+   '../db/recover_util.c', '../db/recover_pathutil.c'],
+  include_directories : common_test_inc,
+  install : false)
+test('recover_data', test_recover_data)
+
+test_journal = executable('test_journal',
+  ['test_journal.c', '../db/recover_util.c', '../db/recover_pathutil.c'],
+  include_directories : common_test_inc,
+  dependencies : [libxfs_dep],
+  install : false)
+test('journal', test_journal)
+
+test_metadata = executable('test_metadata',
+  ['test_metadata.c', '../db/recover_dir.c', '../db/recover_attr.c',
+   '../db/recover_util.c', '../db/recover_pathutil.c'],
+  include_directories : common_test_inc,
+  dependencies : [libxfs_dep],
+  install : false)
+test('metadata', test_metadata)

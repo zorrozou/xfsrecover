@@ -25,6 +25,11 @@ inj_force_multilevel_bmbt "$MNT/big.bin" $((64*1024*1024))
 sync
 ORIG_SHA=$(sha256sum "$MNT/big.bin" | awk '{print $1}')
 INO=$(inj_ino_of "$MNT/big.bin")
+# Also retain a genuine DEXT log item for a small, extent-format file.
+dd if=/dev/urandom of="$MNT/small.bin" bs=4096 count=16 conv=fsync status=none
+SMALL_INO=$(inj_ino_of "$MNT/small.bin")
+SMALL_SHA=$(sha256sum "$MNT/small.bin" | awk '{print $1}')
+sync
 sudo umount "$MNT"
 
 inj_assert_3level_bmbt "$INO"
@@ -49,3 +54,33 @@ C1CNT=$(python3 -c "import json;print(json.load(open('$OUT/RECOVER/manifest.json
 echo "[inj] C1_inode=$C1CNT  C1 files for ino $INO: $NREC"
 [ "$C1CNT" -ge 1 ] || { echo "FAIL: C1 did not recover inode $INO (nlink write ineffective?)"; exit 1; }
 echo "[inj] PASS: C1 walked 3-level BMBT (internal-node branch executed), C1_inode=$C1CNT"
+
+RECOVERED=$(sudo find "$OUT/RECOVER/files" -name "${INO}_high.recovered" -type f | head -1)
+[ -n "$RECOVERED" ] || { echo "FAIL: missing C1 complete candidate"; exit 1; }
+ACTUAL_SHA=$(sudo sha256sum "$RECOVERED" | awk '{print $1}')
+[ "$ACTUAL_SHA" = "$ORIG_SHA" ] || { echo "FAIL: content hash mismatch"; exit 1; }
+echo "[inj] PASS: exact SHA256 of sparse 64 MiB file with 8192 extents"
+
+# Remove both disk inode cores, leaving their real committed log items.
+# The C4 assertions below cannot be satisfied by C1, C2, G2 or RMAP output.
+for ino in "$INO" "$SMALL_INO"; do
+    inj_xfsdb_write "$ino" core.mode 0
+    inj_xfsdb_write "$ino" core.size 0
+    inj_xfsdb_write "$ino" core.nextents 0
+done
+OUT=${OUT}_journal
+mkdir -p "$OUT"
+inj_run_recover
+[ "$INJ_RC" -eq 0 ] || exit 1
+sudo python3 - "$OUT/RECOVER" "$INO" "$ORIG_SHA" "$SMALL_INO" "$SMALL_SHA" <<'PYTEST'
+import hashlib, json, sys
+from pathlib import Path
+out = Path(sys.argv[1])
+entries = json.loads((out / 'manifest.json').read_text())['entries']
+for ino, sha in zip(sys.argv[2::2], sys.argv[3::2]):
+    candidates = [e for e in entries if e['type'] == 'C4' and e.get('ino') == int(ino)]
+    assert candidates, ('missing journal candidate', ino)
+    assert any(hashlib.sha256((out / e['file']).read_bytes()).hexdigest() == sha
+               for e in candidates), ('journal content mismatch', ino, candidates)
+print('PASS: real committed C4 DBROOT and DEXT candidates, exact SHA256, disk cores removed')
+PYTEST

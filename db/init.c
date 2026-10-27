@@ -43,6 +43,20 @@ device_size_bytes(int fd)
 	return (uint64_t)end;
 }
 
+/* Reject signs, suffixes and overflow before narrowing or scaling CLI values. */
+static uint64_t
+parse_positive(const char *arg, uint64_t limit, const char *option)
+{
+	char *end;
+	errno = 0;
+	unsigned long long value = strtoull(arg, &end, 10);
+	if (arg[0] < '0' || arg[0] > '9' || *end || errno || !value || value > limit) {
+		fprintf(stderr, "%s: invalid positive integer: %s\n", option, arg);
+		exit(2);
+	}
+	return value;
+}
+
 /* ceil(log2(x)) for x>0. */
 static uint32_t
 ceil_log2(uint64_t x)
@@ -65,14 +79,15 @@ build_raw_sb(struct xfs_sb *sbp, uint64_t dev_bytes,
 	if (blocksize == 0) blocksize = 4096;
 	if (inodesize == 0) inodesize = 256;
 	if (agcount == 0) agcount = 1;
-	if (blocksize < 512 || (blocksize & (blocksize - 1))) return -1;
-	if (inodesize < 256 || (inodesize & (inodesize - 1))) return -1;
+	if (blocksize < 512 || blocksize > 65536 || (blocksize & (blocksize - 1))) return -1;
+	if (inodesize < 256 || inodesize > 2048 || (inodesize & (inodesize - 1))) return -1;
 	if (inodesize > blocksize) return -1;
 
 	blocklog = ceil_log2(blocksize);
 	inodelog = ceil_log2(inodesize);
 	dblocks = dev_bytes / blocksize;
-	if (dblocks == 0) return -1;
+	if (!dblocks || agcount > dblocks || dev_bytes > INT64_MAX ||
+	    (dblocks + agcount - 1) / agcount > UINT32_MAX) return -1;
 
 	memset(sbp, 0, sizeof(*sbp));
 	sbp->sb_magicnum   = XFS_SB_MAGIC;
@@ -102,6 +117,29 @@ build_raw_sb(struct xfs_sb *sbp, uint64_t dev_bytes,
 	return 0;
 }
 
+
+/* libxfs debugger mounting tolerates damaged SBs; validate geometry before
+ * any size-derived shifts, divisions, allocations or device reads. */
+static int
+geometry_valid(const struct xfs_sb *sb)
+{
+	if (sb->sb_blocklog < 9 || sb->sb_blocklog > 16 ||
+	    sb->sb_blocksize != (1U << sb->sb_blocklog) ||
+	    sb->sb_inodelog < 8 || sb->sb_inodelog > 11 ||
+	    sb->sb_inodesize != (1U << sb->sb_inodelog) ||
+	    sb->sb_inodelog > sb->sb_blocklog ||
+	    sb->sb_inopblog != sb->sb_blocklog - sb->sb_inodelog ||
+	    sb->sb_inopblock != sb->sb_blocksize / sb->sb_inodesize ||
+	    sb->sb_sectlog < 9 || sb->sb_sectlog > sb->sb_blocklog ||
+	    sb->sb_sectsize != (1U << sb->sb_sectlog) ||
+	    sb->sb_dirblklog > 16 - sb->sb_blocklog ||
+	    !sb->sb_agcount || !sb->sb_agblocks || sb->sb_agblklog > 32 ||
+	    sb->sb_agblklog != ceil_log2(sb->sb_agblocks) ||
+	    !sb->sb_dblocks || sb->sb_dblocks > INT64_MAX / sb->sb_blocksize)
+		return 0;
+	return sb->sb_dblocks > (uint64_t)(sb->sb_agcount - 1) * sb->sb_agblocks &&
+	       sb->sb_dblocks <= (uint64_t)sb->sb_agcount * sb->sb_agblocks;
+}
 
 /*
  * Module globals.  Kept to the minimum required by main() and by
@@ -154,7 +192,7 @@ int main(int argc, char **argv)
 			"\n"
 			"Options:\n"
 			"  -r           scan freed inode slots (higher recall on dirty FS)\n"
-			"  -s           strict dinode verification (uuid+ino self-id)\n"
+			"  -s           strict metadata verification (CRC+identity)\n"
 			"  -q           quieter (suppress per-block VERBOSE)\n"
 			"  -J           skip journal scan (Pass 5)\n"
 			"  -R           skip journal-replay (use stale on-disk inode fields)\n"
@@ -169,7 +207,7 @@ int main(int argc, char **argv)
 			"  -a <agcount> raw-mode geometry override (with -F)\n"
 			"  -b <blksz>   raw-mode block size override (with -F, default 4096)\n"
 			"  -i <inosz>   raw-mode inode size override (with -F, default 256)\n"
-			"  -N           do not read/write .checkpoint (no resume)\n"
+			"  -N           do not read/write .checkpoint (restart scan)\n"
 			"  -h, --help   show this help and exit\n"
 			"  -V, --version show version and exit\n"
 			"\n"
@@ -215,7 +253,7 @@ int main(int argc, char **argv)
 				fprintf(stderr, "-M requires an argument (MiB)\n");
 				exit(2);
 			}
-			max_mib = strtoull(argv[++argi], NULL, 10);
+			max_mib = parse_positive(argv[++argi], UINT64_MAX / (1024 * 1024), "-M");
 			if (max_mib == 0) {
 				fprintf(stderr, "-M: invalid size (must be > 0 MiB)\n");
 				exit(2);
@@ -230,28 +268,28 @@ int main(int argc, char **argv)
 		}
 		else if (!strcmp(a, "-a")) {
 			if (argi + 1 >= argc) { fprintf(stderr, "-a requires an argument (agcount)\n"); exit(2); }
-			raw_agcount = (uint32_t)strtoul(argv[++argi], NULL, 10);
+			raw_agcount = (uint32_t)parse_positive(argv[++argi], UINT32_MAX, a);
 			if (raw_agcount == 0) { fprintf(stderr, "-a: invalid agcount\n"); exit(2); }
 		}
 		else if (!strcmp(a, "-b")) {
 			if (argi + 1 >= argc) { fprintf(stderr, "-b requires an argument (blocksize)\n"); exit(2); }
-			raw_blocksize = (uint32_t)strtoul(argv[++argi], NULL, 10);
-			if (raw_blocksize < 512 || (raw_blocksize & (raw_blocksize - 1))) {
+			raw_blocksize = (uint32_t)parse_positive(argv[++argi], UINT32_MAX, a);
+			if (raw_blocksize < 512 || raw_blocksize > 65536 || (raw_blocksize & (raw_blocksize - 1))) {
 				fprintf(stderr, "-b: invalid blocksize (power-of-2 >= 512)\n"); exit(2);
 			}
 		}
 		else if (!strcmp(a, "-i")) {
 			if (argi + 1 >= argc) { fprintf(stderr, "-i requires an argument (inodesize)\n"); exit(2); }
-			raw_inodesize = (uint32_t)strtoul(argv[++argi], NULL, 10);
-			if (raw_inodesize < 256 || (raw_inodesize & (raw_inodesize - 1))) {
+			raw_inodesize = (uint32_t)parse_positive(argv[++argi], UINT32_MAX, a);
+			if (raw_inodesize < 256 || raw_inodesize > 2048 || (raw_inodesize & (raw_inodesize - 1))) {
 				fprintf(stderr, "-i: invalid inodesize (power-of-2 >= 256)\n"); exit(2);
 			}
 		}
 		else { fprintf(stderr, "unknown option %s — try -h\n", a); exit(2); }
 	}
 
-	if (argi >= argc) {
-		fprintf(stderr, "missing device argument — try -h\n");
+	if (argi != argc - 1) {
+		fprintf(stderr, "exactly one device argument required — try -h\n");
 		exit(2);
 	}
 
@@ -261,6 +299,7 @@ int main(int argc, char **argv)
         else
                 x.dname = fsdevice;
 
+        x.isreadonly = LIBXFS_ISREADONLY; /* source is never opened writable */
         x.bcache_flags = CACHE_MISCOMPARE_PURGE;
         if (!libxfs_init(&x)) {
                 fputs(_("\nfatal error -- couldn't initialize XFS library\n"),
@@ -288,8 +327,8 @@ int main(int argc, char **argv)
         libxfs_purgebuf(bp);
 
         sbp = &xmount.m_sb;
-        if (sbp->sb_magicnum != XFS_SB_MAGIC) {
-                fprintf(stderr, _("%s: %s is not a valid XFS filesystem (unexpected SB magic number 0x%08x)\n"),
+        if (sbp->sb_magicnum != XFS_SB_MAGIC || !geometry_valid(sbp)) {
+                fprintf(stderr, _("%s: %s is invalid XFS superblock geometry or magic (magic 0x%08x)\n"),
                         progname, fsdevice, sbp->sb_magicnum);
                 if (!force) {
                         fprintf(stderr, _("Use -F to force a read attempt.\n"));
@@ -395,14 +434,14 @@ int main(int argc, char **argv)
 		fprintf(stderr,
 			"SB features: version=0x%x features2=0x%x ro_compat=0x%x incompat=0x%x\n",
 			sbp->sb_versionnum, f2, ro, ic);
-		if (f2 & 0x100) fprintf(stderr, "  feature: NREXT64 (handled via di_flags2)\n");
+		if (ic & 0x20) fprintf(stderr, "  feature: NREXT64 (handled via di_flags2)\n");
 		if (f2 & 0x80)  fprintf(stderr, "  feature: PROJID32\n");
 		if (ro & 0x8)   fprintf(stderr, "  feature: INOBTCNT (handled)\n");
-		if (ro & 0x10)  fprintf(stderr, "  feature: BIGTIME (timestamps not decoded; no recovery impact)\n");
-		if (ic & 0x8)   fprintf(stderr, "  feature: NEEDSREPAIR (fs not cleanly mounted; benign)\n");
-		uint32_t f2_known = XFS_SB_VERSION2_OKBITS | 0x180; /* +NREXT64,PROJID32 */
-		uint32_t ro_known = XFS_SB_FEAT_RO_COMPAT_ALL | 0x18; /* +INOBTCNT,BIGTIME */
-		uint32_t ic_known = XFS_SB_FEAT_INCOMPAT_ALL | 0x8; /* +NEEDSREPAIR */
+		if (ic & 0x8)  fprintf(stderr, "  feature: BIGTIME (timestamps not decoded; no recovery impact)\n");
+		if (ic & 0x10)   fprintf(stderr, "  feature: NEEDSREPAIR (known filesystem damage)\n");
+		uint32_t f2_known = XFS_SB_VERSION2_OKBITS | 0x80; /* +NREXT64,PROJID32 */
+		uint32_t ro_known = XFS_SB_FEAT_RO_COMPAT_ALL | 0x8; /* +INOBTCNT,BIGTIME */
+		uint32_t ic_known = XFS_SB_FEAT_INCOMPAT_ALL | 0x38; /* +NEEDSREPAIR */
 		uint32_t f2_unk = f2 & ~f2_known;
 		uint32_t ro_unk = ro & ~ro_known;
 		uint32_t ic_unk = ic & ~ic_known;
@@ -441,6 +480,8 @@ int main(int argc, char **argv)
 			}
 		}
 
+		if (xfs_sb_version_hasreflink(&mp->m_sb))
+			rctx.flags |= RECOV_FLAG_HAS_REFLINK;
 		if (xfs_sb_version_hasrmapbt(&mp->m_sb))
 			rctx.flags |= RECOV_FLAG_HAS_RMAPBT;
 
@@ -460,6 +501,7 @@ int main(int argc, char **argv)
 			close(rctx.rtdev_fd);
 		free(rctx.ag_info);
 		ino_lsn_map_free(&rctx.disk_lsn);
+		ino_lsn_map_free(&rctx.disk_generation);
 		ino_lsn_map_free(&rctx.recovered_inos);
 	}
 

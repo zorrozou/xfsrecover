@@ -41,6 +41,10 @@ read_meta_buf(struct xfs_mount *mp, xfs_daddr_t daddr, int nbbs)
 {
 	struct xfs_buf *bp;
 
+	uint64_t total_bb = mp->m_sb.sb_dblocks * (mp->m_sb.sb_blocksize / BBSIZE);
+	if (daddr < 0 || nbbs <= 0 || (uint64_t)daddr >= total_bb ||
+	    (uint64_t)nbbs > total_bb - (uint64_t)daddr)
+		return NULL;
 	bp = libxfs_readbuf(mp->m_ddev_targp, daddr, nbbs, 0, NULL);
 	if (!bp || bp->b_error) {
 		if (bp)
@@ -48,6 +52,23 @@ read_meta_buf(struct xfs_mount *mp, xfs_daddr_t daddr, int nbbs)
 		return NULL;
 	}
 	return bp;
+}
+
+/* V5 short btrees self-identify the AG and filesystem. Strict mode also
+ * rejects corrupted checksums before traversing record arrays. */
+int
+recover_short_btree_valid(recovery_context_t *ctx, struct xfs_btree_block *block,
+                          xfs_agnumber_t agno)
+{
+	if (be32_to_cpu(block->bb_u.s.bb_owner) != agno ||
+	    memcmp(&block->bb_u.s.bb_uuid, &ctx->mp->m_sb.sb_meta_uuid, sizeof(uuid_t)))
+		return 0;
+	if ((ctx->flags & RECOV_FLAG_STRICT_VERIFY) &&
+	    !xfs_verify_cksum((char *)block, ctx->mp->m_sb.sb_blocksize, XFS_BTREE_SBLOCK_CRC_OFF)) {
+		ctx->stats.crc_mismatches++;
+		return 0;
+	}
+	return 1;
 }
 
 /* Read an inode chunk directly via device fd, bypassing buffer cache.
@@ -95,79 +116,35 @@ process_inobt_leaf(recovery_context_t *ctx, xfs_agnumber_t agno,
 		xfs_inobt_maxrecs(mp, mp->m_sb.sb_blocksize, 1));
 
 	for (i = 0; i < nrecs; i++) {
-		xfs_agino_t rec_agino;
-		int j;
 		struct xfs_inobt_rec_incore irec;
-		xfs_agblock_t chunk_agbno;
-		int nblocks;
-		uint16_t holemask;
-
 		xfs_inobt_btrec_to_irec(mp,
-			(union xfs_btree_rec *)XFS_INOBT_REC_ADDR(mp, block, i + 1),
-			&irec);
-		rec_agino = irec.ir_startino;
-		chunk_agbno = XFS_AGINO_TO_AGBNO(mp, rec_agino);
-
-		/* Guard: chunk at AG block 0 overlaps metadata.  Dirty inobt
-		 * on heavily-modified FS can contain stale startino=0 records. */
-		if (chunk_agbno == 0)
-			continue;
-
-		/* M2/A4 sparse-inode: holemask bits mark inode positions not
-		 * backed by allocated blocks. */
-		holemask = irec.ir_holemask;
-		nblocks = (XFS_INODES_PER_CHUNK * isize) / bsize;
-
-		for (int blk = 0; blk < nblocks; blk++) {
-			xfs_daddr_t chunk_daddr;
-			struct xfs_dinode *dip;
-			int holebit_lo, holebit_hi, blk_inodes_per_holebit;
-			int blk_is_hole;
-
-			blk_inodes_per_holebit = XFS_INODES_PER_HOLEMASK_BIT;
-			holebit_lo = (blk * inodes_per_block) / blk_inodes_per_holebit;
-			holebit_hi = ((blk + 1) * inodes_per_block - 1) /
-				     blk_inodes_per_holebit;
-			blk_is_hole = 1;
-			for (int hb = holebit_lo; hb <= holebit_hi; hb++) {
-				if (!(holemask & (1U << hb))) {
-					blk_is_hole = 0;
-					break;
+			(union xfs_btree_rec *)XFS_INOBT_REC_ADDR(mp, block, i + 1), &irec);
+		if (irec.ir_startino % XFS_INODES_PER_CHUNK) continue;
+		/* A 64-inode chunk can occupy only part of a large filesystem
+		 * block. Use inode offsets rather than truncating chunk/block size. */
+		for (int slot = 0; slot < XFS_INODES_PER_CHUNK; ) {
+			uint64_t agino = (uint64_t)irec.ir_startino + slot;
+			xfs_agblock_t agbno = agino / inodes_per_block;
+			int first = agino % inodes_per_block;
+			int count = min(inodes_per_block - first, XFS_INODES_PER_CHUNK - slot);
+			uint64_t linear;
+			if (!agbno || !recover_extent_device_block(mp,
+			    XFS_AGB_TO_FSB(mp, agno, agbno), 1, 0, &linear)) break;
+			void *buf = read_inode_chunk(ctx, linear * (bsize / BBSIZE), bsize);
+			if (buf) {
+				for (int j = 0; j < count; j++) {
+					int index = slot + j;
+					if (irec.ir_holemask & (1U << (index / XFS_INODES_PER_HOLEMASK_BIT))) continue;
+					if ((irec.ir_free & (1ULL << index)) &&
+					    !(ctx->flags & RECOV_FLAG_SCAN_FREED)) continue;
+					ctx->stats.inodes_total++;
+					recover_inode_process(ctx,
+						(struct xfs_dinode *)((char *)buf + (first + j) * isize),
+						XFS_AGINO_TO_INO(mp, agno, agino + j), agno, agbno, first + j);
 				}
+				free(buf);
 			}
-			if (blk_is_hole)
-				continue;
-
-			chunk_daddr = XFS_AGB_TO_DADDR(mp, agno, chunk_agbno + blk);
-			dip = read_inode_chunk(ctx, chunk_daddr, bsize);
-			if (!dip)
-				continue;
-
-			for (j = 0; j < inodes_per_block; j++) {
-				int slot = blk * inodes_per_block + j;
-				int is_free = 0;
-				xfs_agino_t agino = rec_agino + slot;
-				xfs_inobt_rec_t *rp;
-				uint64_t freemask;
-
-				rp = XFS_INOBT_REC_ADDR(mp, block, i + 1);
-				freemask = be64_to_cpu(rp->ir_free);
-				is_free = !!(freemask & (1ULL << slot));
-
-				/* SCAN_FREED: look at every slot (dinode verify filters
-				 * junk).  Otherwise only allocated slots. */
-				if (is_free && !(ctx->flags & RECOV_FLAG_SCAN_FREED))
-					continue;
-
-				ctx->stats.inodes_total++;
-
-				recover_inode_process(ctx,
-					(struct xfs_dinode *)((char *)dip + j * isize),
-					XFS_AGINO_TO_INO(mp, agno, agino),
-					agno, chunk_agbno + blk, j);
-			}
-
-			free(dip);
+			slot += count;
 		}
 	}
 }
@@ -183,7 +160,11 @@ walk_inobt_block(recovery_context_t *ctx, xfs_agnumber_t agno,
 	xfs_inobt_ptr_t *pp;
 
 	/* B3: depth guard against corrupt/cyclic btree pointers. */
-	if (level < 0 || level > RECOV_BTREE_MAXLEVEL)
+	uint32_t magic = be32_to_cpu(block->bb_magic);
+	if (level < 0 || level > RECOV_BTREE_MAXLEVEL ||
+	    be16_to_cpu(block->bb_level) != level ||
+	    (magic != XFS_IBT_MAGIC && magic != XFS_IBT_CRC_MAGIC) ||
+	    (magic == XFS_IBT_CRC_MAGIC && !recover_short_btree_valid(ctx, block, agno)))
 		return;
 
 	if (level == 0) {
@@ -263,8 +244,7 @@ run_recovery(recovery_context_t *ctx)
 			recover_pass_done(ctx, 9);
 		}
 		recover_progress(ctx, "Finalizing output");
-		recover_output_finish(ctx);
-		return 0;
+		return recover_output_finish(ctx);
 	}
 
 	/* Pass 1: AG headers */
@@ -390,9 +370,7 @@ run_recovery(recovery_context_t *ctx)
 	recover_progress(ctx, "Finalizing output");
 
 	/* Finalize output */
-	recover_output_finish(ctx);
-
-	return 0;
+	return recover_output_finish(ctx);
 }
 
 /* ─── Pass 1: AG headers ─── */
@@ -491,8 +469,11 @@ pass1_ag_headers(recovery_context_t *ctx)
 					(int)sizeof(__be32);
 				agfl_bno = (__be32 *)((char *)agfl_bp->b_addr + hdr_off);
 
-				for (int k = 0; k < agfl_size; k++) {
-					xfs_agblock_t fbno = be32_to_cpu(agfl_bno[k]);
+				uint32_t first = be32_to_cpu(agf->agf_flfirst);
+				uint32_t count = be32_to_cpu(agf->agf_flcount);
+				if (first >= agfl_size || count > agfl_size) count = 0;
+				for (uint32_t k = 0; k < count; k++) {
+					xfs_agblock_t fbno = be32_to_cpu(agfl_bno[(first + k) % agfl_size]);
 					xfs_daddr_t bdaddr;
 					if (fbno == 0 || fbno == NULLAGBLOCK)
 						continue;
@@ -828,6 +809,13 @@ walk_bno_tree(recovery_context_t *ctx, xfs_agnumber_t agno,
 		return -1;
 
 	block = bp->b_addr;
+	uint32_t magic = be32_to_cpu(block->bb_magic);
+	if (be16_to_cpu(block->bb_level) != nlevels - 1 ||
+	    (magic != XFS_ABTB_MAGIC && magic != XFS_ABTB_CRC_MAGIC) ||
+	    (magic == XFS_ABTB_CRC_MAGIC && !recover_short_btree_valid(ctx, block, agno))) {
+		libxfs_putbuf(bp);
+		return -1;
+	}
 
 	if (be16_to_cpu(block->bb_level) == 0) {
 		/* Leaf — process free extent records */
@@ -852,6 +840,9 @@ walk_bno_tree(recovery_context_t *ctx, xfs_agnumber_t agno,
 			rec = XFS_ALLOC_REC_ADDR(mp, block, i + 1);
 			start = be32_to_cpu(rec->ar_startblock);
 			len = be32_to_cpu(rec->ar_blockcount);
+			uint64_t linear;
+			if (!recover_extent_device_block(mp, XFS_AGB_TO_FSB(mp, agno, start),
+				len, 0, &linear)) continue;
 
 			for (blk = start; blk < start + len; ) {
 				uint64_t remaining = (uint64_t)(start + len) - blk;

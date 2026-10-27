@@ -12,6 +12,7 @@
  */
 #include "libxfs.h"
 #include "recover.h"
+#include "recover_util.h"
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -45,21 +46,17 @@ manifest_add_file(recovery_context_t *ctx, int type,
 	rf->name = name ? strdup(name) : strdup("unknown");
 	rf->path = path ? strdup(path) : strdup("unknown");
 	rf->size = size;
+	rf->partial = path && strlen(path) >= 8 &&
+		!strcmp(path + strlen(path) - 8, ".partial");
 	rf->next = NULL;
 
-	/* Append to tail */
-	if (!ctx->file_list) {
-		ctx->file_list = rf;
-	} else {
-		recovered_file_t *p = ctx->file_list;
-		while (p->next)
-			p = p->next;
-		p->next = rf;
-	}
+	if (!ctx->file_list) ctx->file_list = rf;
+	else ctx->file_tail->next = rf;
+	ctx->file_tail = rf;
 	ctx->file_count++;
 
 	/* F3: track every output ino for O(1) already-recovered checks. */
-	if (ino != 0)
+	if (ino != 0 && type == RECOV_TYPE_C1 && !rf->partial)
 		ino_lsn_map_insert(&ctx->recovered_inos, (uint64_t)ino, 0);
 
 	return 0;
@@ -172,9 +169,27 @@ recover_output_init(recovery_context_t *ctx)
 {
 	char path[4096];
 	int ret;
+	struct stat source, dest;
 
 	if (!ctx->output_dir) {
 		ctx->output_dir = "RECOVER";
+	}
+	/* Check the nearest existing destination ancestor before creating it. */
+	if (strlen(ctx->output_dir) >= sizeof(path) - 64) return -1;
+	snprintf(path, sizeof(path), "%s", ctx->output_dir);
+	while (stat(path, &dest) < 0) {
+		if (errno != ENOENT) return -1;
+		char *slash = strrchr(path, '/');
+		if (!slash) { strcpy(path, "."); break; }
+		if (slash == path) { path[1] = 0; break; }
+		*slash = 0;
+	}
+	if (stat(path, &dest) || fstat(ctx->device_fd, &source)) return -1;
+	if ((S_ISBLK(source.st_mode) && source.st_rdev == dest.st_dev) ||
+	    (ctx->rtdev_fd >= 0 && !fstat(ctx->rtdev_fd, &source) &&
+	     S_ISBLK(source.st_mode) && source.st_rdev == dest.st_dev)) {
+		fprintf(stderr, "output directory is on a recovery source device; refusing writes\n");
+		return -1;
 	}
 
 	/* M8: stamp the run start time and pre-compute checkpoint path */
@@ -189,6 +204,26 @@ recover_output_init(recovery_context_t *ctx)
 	if (ret < 0 && errno != EEXIST) {
 		perror("mkdir output_dir");
 		return -1;
+	}
+	char *source_path = realpath(ctx->device_path, NULL);
+	char *output_path = realpath(ctx->output_dir, NULL);
+	if (source_path && output_path &&
+	    !strncmp(source_path, output_path, strlen(output_path)) &&
+	    (source_path[strlen(output_path)] == '/' || source_path[strlen(output_path)] == 0)) {
+		fprintf(stderr, "source image is inside output directory; refusing writes\n");
+		free(source_path); free(output_path); return -1;
+	}
+	free(source_path); free(output_path);
+	/* Reject pre-existing symlinks for tool-owned subdirectories. */
+	const char *subdirs[] = { "files", "symlinks", "xattr", "cow_blocks", "raw", "tree" };
+	for (size_t i = 0; i < sizeof(subdirs) / sizeof(subdirs[0]); i++) {
+		char sub[4096];
+		struct stat st;
+		snprintf(sub, sizeof(sub), "%s/%s", ctx->output_dir, subdirs[i]);
+		if (!lstat(sub, &st) && !S_ISDIR(st.st_mode)) {
+			fprintf(stderr, "output subdirectory is not a real directory: %s\n", sub);
+			return -1;
+		}
 	}
 
 	ret = mkdir(path, 0755);
@@ -216,8 +251,8 @@ recover_output_init(recovery_context_t *ctx)
 	}
 
 	/* Open manifest for writing */
-	snprintf(path, sizeof(path), "%s/manifest.json", ctx->output_dir);
-	manifest_fp = fopen(path, "w");
+	snprintf(path, sizeof(path), "%s/manifest.json.tmp", ctx->output_dir);
+	manifest_fp = recover_fopen_output(path);
 	if (!manifest_fp) {
 		perror("fopen manifest");
 		return -1;
@@ -238,6 +273,8 @@ type_name(int type)
 {
 	switch (type) {
 	case RECOV_TYPE_C1: return "C1";
+	case RECOV_TYPE_C4: return "C4";
+	case RECOV_TYPE_C5: return "C5";
 	case RECOV_TYPE_C2: return "C2";
 	case RECOV_TYPE_C6: return "C6";
 	case RECOV_TYPE_C7: return "C7";
@@ -248,165 +285,75 @@ type_name(int type)
 int
 recover_output_inode(recovery_context_t *ctx, recovered_inode_t *ri)
 {
-	char outpath[4096];
-	char *buf;
-	int bsize = ctx->mp->m_sb.sb_blocksize;
+	char outpath[4096], tmp[4120], relpath[512], display_name[256];
+	uint64_t before = ctx->stats.bytes_recovered;
+	int fd, result;
+	struct stat st;
 
-	/* B2: skip only if there's nothing to write.  LOCAL-format inodes have
-	 * n_extents==0 but carry inline local_data, so must NOT be rejected here. */
-	if (!ri || (ri->n_extents == 0 && ri->local_len == 0))
+	if (!ri || (ri->n_extents == 0 && ri->local_len == 0 &&
+	    !(S_ISREG(ri->di_mode) && ri->fmt == XFS_DINODE_FMT_EXTENTS)))
 		return 0;
-
-	/* B5: stop recovering once the output quota is reached. */
-	if (recover_quota_exceeded(ctx))
-		return 0;
-
-	/* Build output filename */
-	snprintf(outpath, sizeof(outpath), "%s/%lu_%s.recovered",
-		output_files_dir,
-		(unsigned long)ri->ino,
-		del_tier_name(ri->del_tier));
-
-	if (ri->fmt == XFS_DINODE_FMT_LOCAL) {
-		/* Write inline data directly */
-		int fd;
-
-		fd = open(outpath, O_CREAT | O_WRONLY | O_TRUNC | O_LARGEFILE, 0644);
-		if (fd < 0) {
-			perror("open local output");
-			return -1;
-		}
-		if (ri->local_data && ri->local_len > 0) {
-			if (write_all(fd, ri->local_data, ri->local_len) < 0)
-				perror("write local output");
-		}
-		close(fd);
-	} else if (ri->n_extents > 0) {
-		/* M6: claim regions to dedup against C2/C6 later */
-		for (int i = 0; i < ri->n_extents; i++) {
-			recover_claim_extent(ctx, ri->extents[i].startblock,
-				ri->extents[i].blockcount, ri->ino);
-		}
-
-		/* Copy data blocks from device */
-		buf = malloc(bsize);
-		if (!buf)
-			return -1;
-
-		int outfd = open(outpath,
-			O_CREAT | O_WRONLY | O_TRUNC | O_LARGEFILE, 0644);
-		if (outfd < 0) {
-			perror("open output");
-			free(buf);
-			return -1;
-		}
-
-		for (int i = 0; i < ri->n_extents; i++) {
-			recovered_extent_t *ex = &ri->extents[i];
-			off_t foff = (off_t)ex->startoff * bsize;
-
-			if (lseek(outfd, foff, SEEK_SET) < 0)
-				continue;
-
-			/* D4: realtime inode — extents live on the rt device
-			 * (startblock is an rtextent number; each rtextent is
-			 * sb_rextsize fs blocks).  Read the whole extent from
-			 * rtdev_fd and write it at the file offset. */
-			if (ri->is_rt && ctx->rtdev_fd >= 0) {
-				uint32_t rextsize = ctx->mp->m_sb.sb_rextsize;
-				if (rextsize == 0) rextsize = 1;
-				size_t rt_bytes = (size_t)ex->blockcount *
-					(size_t)rextsize * bsize;
-				off_t rt_off = (off_t)ex->startblock *
-					(off_t)rextsize * bsize;
-				char *rtbuf = malloc(rt_bytes);
-				if (rtbuf) {
-					ssize_t nread = pread(ctx->rtdev_fd,
-						rtbuf, rt_bytes, rt_off);
-					if (nread > 0)
-						write_all(outfd, rtbuf, (size_t)nread);
-					free(rtbuf);
-				}
-				/* B3: rt extents counted in rtextents; report in fs-block units
-				 * (blockcount*rextsize) and bytes (blockcount*rextsize*bsize).
-				 * The post-loop accumulator skips rt extents to avoid
-				 * double-counting and the missing rextsize factor. */
-				ctx->stats.blocks_recovered += (uint64_t)ex->blockcount * rextsize;
-				ctx->stats.bytes_recovered +=
-					(uint64_t)ex->blockcount * rextsize * bsize;
-				continue;
-			}
-
-			for (uint64_t blk = 0; blk < ex->blockcount; blk++) {
-				uint64_t dev_blk = ex->startblock + blk;
-				ssize_t nread;
-
-				/* D1: pread (offset-based) instead of lseek+read
-				 * on the shared device fd — avoids mutating the
-				 * fd position (parallel-safe for D6) and the extra
-				 * syscall. */
-				nread = pread(ctx->device_fd, buf, bsize,
-					(off_t)dev_blk * bsize);
-				if (nread != bsize)
-					break;
-
-				ssize_t remaining = bsize;
-				ssize_t written = 0;
-				while (remaining > 0) {
-					ssize_t nw = write(outfd,
-						buf + written, remaining);
-					if (nw < 0)
-						break;
-					written += nw;
-					remaining -= nw;
-				}
-			}
-		}
-
-		/* D1: set the recovered file to the original di_size.  This both
-		 * truncates DOWN when the last extent runs past di_size (extent
-		 * blocks larger than the file) AND extends UP when the extent
-		 * map is sparse and ends before di_size — the tail becomes a
-		 * sparse hole rather than a truncated file.  Always ftruncate
-		 * so the recovered size matches the original exactly. */
-		if (ftruncate(outfd, (off_t)ri->di_size) < 0)
-			perror("ftruncate output");
-
-		close(outfd);
-		free(buf);
-
-		/* Update block/byte stats (rt extents already counted above). */
-		for (int i = 0; i < ri->n_extents; i++) {
-			if (ri->is_rt && ctx->rtdev_fd >= 0)
-				continue;
-			ctx->stats.blocks_recovered += ri->extents[i].blockcount;
-			ctx->stats.bytes_recovered +=
-				(uint64_t)ri->extents[i].blockcount * bsize;
-		}
+	if (recover_quota_exceeded(ctx)) return 0;
+	if (ri->is_rt && ctx->rtdev_fd < 0) {
+		fprintf(stderr, "ino=%llu: realtime data requires -T; skipped\n",
+			(unsigned long long)ri->ino);
+		return -1;
 	}
-
-	/* Resolve C3 directory name */
-	const char *dname = dir_lookup_name(ctx, ri->ino);
-	char display_name[256];
-	if (dname)
-		snprintf(display_name, sizeof(display_name), "%s", dname);
-	else
-		snprintf(display_name, sizeof(display_name), "ino_%lu",
-			(unsigned long)ri->ino);
-
-	/* Register in unified manifest */
-	char relpath[512];
 	snprintf(relpath, sizeof(relpath), "files/%lu_%s.recovered",
 		(unsigned long)ri->ino, del_tier_name(ri->del_tier));
-	manifest_add_file(ctx, RECOV_TYPE_C1, ri->ino, display_name, relpath,
-		ri->di_size);
+	if (ri->from_rmap)
+		snprintf(relpath, sizeof(relpath), "files/%lu_rmap.recovered", (unsigned long)ri->ino);
+	if (ri->from_journal)
+		snprintf(relpath, sizeof(relpath), "files/%lu_gen%u_lsn%llx.recovered",
+			(unsigned long)ri->ino, ri->generation, (unsigned long long)ri->di_lsn);
+	snprintf(outpath, sizeof(outpath), "%s/%s", ctx->output_dir, relpath);
+	snprintf(tmp, sizeof(tmp), "%s.tmp.XXXXXX", outpath);
+	fd = mkstemp(tmp);
+	if (fd < 0) return -1;
+	result = recover_write_inode_data(ctx, ri, fd);
+	if (fstat(fd, &st) < 0) { close(fd); unlink(tmp); return -1; }
+	if (close(fd) < 0) result = -1;
+	if (result < 0) {
+		/* Keep useful bytes but never silently label a failed copy complete. */
+		strcat(relpath, ".partial");
+		snprintf(outpath, sizeof(outpath), "%s/%s", ctx->output_dir, relpath);
+		fprintf(stderr, "ino=%llu: partial output (mapping, I/O or quota)\n",
+			(unsigned long long)ri->ino);
+	}
+	if (rename(tmp, outpath) < 0) { unlink(tmp); return -1; }
 
-	/* B1: per-channel counters and inodes_recovered are incremented by the
-	 * caller (C1/G2/G1/C4) so each file is attributed to exactly one channel
-	 * and counted once — previously this path double-counted C1 and
-	 * inodes_recovered for every caller that also bumped them. */
-
-	return 0;
+	/* Claims use linear data-device blocks, matching C6 and raw scanning.
+	 * RT blocks occupy a separate address space; do not claim data blocks. */
+	if (!result && !ri->is_rt) {
+		for (int i = 0; i < ri->n_extents; i++) {
+			recovered_extent_t *ex = &ri->extents[i];
+			uint64_t linear, bsize = ctx->mp->m_sb.sb_blocksize;
+			if (ex->flag == XFS_EXT_NORM &&
+			    ex->startoff <= INT64_MAX / bsize &&
+			    ex->startoff * bsize < ri->di_size &&
+			    recover_extent_device_block(ctx->mp, ex->startblock,
+				ex->blockcount, 0, &linear)) {
+				uint64_t bytes = ri->di_size - ex->startoff * bsize;
+				recover_claim_extent(ctx, linear,
+					min(ex->blockcount, (bytes + bsize - 1) / bsize), ri->ino);
+			}
+		}
+	}
+	const char *dname = dir_lookup_name(ctx, ri->ino);
+	if (dname) snprintf(display_name, sizeof(display_name), "%s", dname);
+	else snprintf(display_name, sizeof(display_name), "ino_%lu", (unsigned long)ri->ino);
+	int type = ri->from_journal ? RECOV_TYPE_C4 : ri->from_rmap ? RECOV_TYPE_C5 : RECOV_TYPE_C1;
+	if (manifest_add_file(ctx, type, ri->ino, display_name, relpath, st.st_size))
+		return -1;
+	/* Append has set file_tail, so no O(n) lookup is needed here. */
+	ctx->file_tail->partial = result < 0;
+	ctx->file_tail->copied_bytes = ctx->stats.bytes_recovered - before;
+	ctx->file_tail->expected_size = ri->di_size;
+	ctx->file_tail->generation = ri->generation;
+	ctx->file_tail->lsn = ri->di_lsn;
+	ctx->stats.inodes_recovered++;
+	ctx->stats.chan[ri->from_journal ? CHAN_C4 : ri->from_rmap ? CHAN_C5 : CHAN_C1]++;
+	return result;
 }
 
 /* ─── M4: path-tree synthesis ─── */
@@ -427,7 +374,7 @@ build_path_for_ino(recovery_context_t *ctx, xfs_ino_t target_ino)
 	int nseg = 0;
 	int i;
 
-	while (nseg < 64) {
+	for (int depth = 0; depth < 64; depth++) {
 		const char *name = NULL;
 		xfs_ino_t parent = 0;
 		for (i = 0; i < ctx->dir_entry_count; i++) {
@@ -440,7 +387,11 @@ build_path_for_ino(recovery_context_t *ctx, xfs_ino_t target_ino)
 		if (!name)
 			break;
 		if (path_segment_safe(name))
-			segments[nseg++] = strdup(name);
+			{
+			segments[nseg] = strdup(name);
+			if (!segments[nseg]) break;
+			nseg++;
+		}
 		if (parent == 0 || parent == cur)
 			break;
 		cur = parent;
@@ -494,23 +445,30 @@ synthesize_tree(recovery_context_t *ctx)
 		char *slash = strrchr(tree_path, '/');
 		if (slash) {
 			*slash = '\0';
-			mkdir_p(tree_path, 0755);
+			if (mkdir_p(tree_path, 0755)) { free(spath); continue; }
 			*slash = '/';
 		}
 
 		/* symlink -f <output_dir>/<rf->path> tree/<spath>
 		 * (use ../<rf->path> from tree dir) */
-		char rel_target[8192];
-		snprintf(rel_target, sizeof(rel_target), "../%s", rf->path);
-		unlink(tree_path);  /* in case of re-run */
-		if (symlink(rel_target, tree_path) == 0) {
-			/* Update manifest's path to the synthesized one */
-			char *new_path = malloc(strlen("tree/") + strlen(spath) + 1);
-			if (new_path) {
-				sprintf(new_path, "tree/%s", spath);
-				free(rf->path);
-				rf->path = new_path;
-			}
+		char rel_target[8192] = "../";
+		for (const char *c = spath; *c; c++)
+			if (*c == '/') strcat(rel_target, "../");
+		if (strlen(rel_target) + strlen(rf->path) >= sizeof(rel_target)) {
+			free(spath); continue;
+		}
+		strcat(rel_target, rf->path);
+		/* Keep the raw file path authoritative. Different historical
+		 * candidates can share a name; never replace their first tree link. */
+		int linked = symlink(rel_target, tree_path) == 0;
+		if (!linked && errno == EEXIST) {
+			char previous[8192];
+			ssize_t len = readlink(tree_path, previous, sizeof(previous) - 1);
+			if (len >= 0) { previous[len] = 0; linked = !strcmp(previous, rel_target); }
+		}
+		if (linked) {
+			rf->tree_path = malloc(strlen("tree/") + strlen(spath) + 1);
+			if (rf->tree_path) sprintf(rf->tree_path, "tree/%s", spath);
 		}
 		free(spath);
 	}
@@ -540,7 +498,7 @@ rmap_consistency_report(recovery_context_t *ctx)
 
 	snprintf(outpath, sizeof(outpath), "%s/rmap_consistency.txt",
 		ctx->output_dir);
-	f = fopen(outpath, "w");
+	f = recover_fopen_output(outpath);
 	if (!f)
 		return;
 
@@ -627,7 +585,22 @@ recover_output_finish(recovery_context_t *ctx)
 			(unsigned long)rf->size);
 		fprintf(manifest_fp, "\"file\": \"");
 		json_fwrite(manifest_fp, rf->path);
-		fprintf(manifest_fp, "\"}");
+		fprintf(manifest_fp, "\", \"status\": \"%s\"",
+			rf->partial ? "PARTIAL" : "UNVERIFIED");
+		if (rf->type == RECOV_TYPE_C1 || rf->type == RECOV_TYPE_C4 || rf->type == RECOV_TYPE_C5)
+			fprintf(manifest_fp, ", \"copied_bytes\": %llu, \"expected_size\": %llu",
+				(unsigned long long)rf->copied_bytes,
+				(unsigned long long)rf->expected_size);
+		if (rf->type == RECOV_TYPE_C1 || rf->type == RECOV_TYPE_C4)
+			fprintf(manifest_fp, ", \"generation\": %u, \"lsn\": \"%llx\"",
+				rf->generation, (unsigned long long)rf->lsn);
+		if (rf->type == RECOV_TYPE_C5) fprintf(manifest_fp, ", \"size_estimated\": true");
+		if (rf->tree_path) {
+			fprintf(manifest_fp, ", \"tree\": \"");
+			json_fwrite(manifest_fp, rf->tree_path);
+			fprintf(manifest_fp, "\"");
+		}
+		fprintf(manifest_fp, "}");
 	}
 
 	fprintf(manifest_fp, "\n  ],\n");
@@ -669,8 +642,14 @@ recover_output_finish(recovery_context_t *ctx)
 	fprintf(manifest_fp, "  }\n");
 
 	fprintf(manifest_fp, "}\n");
-	fclose(manifest_fp);
+	int failed = ferror(manifest_fp);
+	if (fflush(manifest_fp) || fsync(fileno(manifest_fp))) failed = 1;
+	if (fclose(manifest_fp)) failed = 1;
 	manifest_fp = NULL;
+	char manifest_tmp[4096], manifest_path[4096];
+	snprintf(manifest_tmp, sizeof(manifest_tmp), "%s/manifest.json.tmp", ctx->output_dir);
+	snprintf(manifest_path, sizeof(manifest_path), "%s/manifest.json", ctx->output_dir);
+	if (failed || rename(manifest_tmp, manifest_path)) return -1;
 
 	printf("\nRecovery complete:\n");
 	printf("  Inodes scanned:    %lu\n",
@@ -711,9 +690,11 @@ recover_output_finish(recovery_context_t *ctx)
 		next = rf->next;
 		free(rf->name);
 		free(rf->path);
+		free(rf->tree_path);
 		free(rf);
 	}
 	ctx->file_list = NULL;
+	ctx->file_tail = NULL;
 	ctx->file_count = 0;
 
 	free(output_files_dir);
@@ -802,7 +783,7 @@ write_checkpoint(recovery_context_t *ctx)
 		return;
 
 	snprintf(tmp, sizeof(tmp), "%s.tmp", ctx->cp_path);
-	f = fopen(tmp, "w");
+	f = recover_fopen_output(tmp);
 	if (!f) return;
 	fprintf(f,
 		"{\"version\":1,\"device\":\"%s\","
@@ -894,23 +875,13 @@ recover_checkpoint_load(recovery_context_t *ctx)
 		}
 	}
 
-	p_pas += strlen("\"passes_done\":");
-	uint32_t pd = (uint32_t)strtoul(p_pas, NULL, 10);
-	ctx->passes_done = pd;
-
-	/* D7: finer-grained Pass 3 resume point (next AG). */
-	const char *p_ag = strstr(buf, "\"pass3_ag\":");
-	if (p_ag) {
-		p_ag += strlen("\"pass3_ag\":");
-		ctx->cp_pass3_ag = (uint32_t)strtoul(p_ag, NULL, 10);
-	}
-
-	if (pd != 0 || ctx->cp_pass3_ag != 0) {
-		fprintf(stderr,
-			"resuming from .checkpoint (passes_done=0x%x, pass3_ag=%u)\n",
-			pd, (unsigned)ctx->cp_pass3_ag);
-		return 1;
-	}
+	/* Version 1 never persisted manifests, claims, directory entries or
+	 * disk-LSNs. Skipping passes loses results and may replay stale data.
+	 * Rebuild all state deterministically until a complete checkpoint
+	 * format exists; old output files remain available during the scan. */
+	ctx->passes_done = 0;
+	ctx->cp_pass3_ag = 0;
+	fprintf(stderr, "checkpoint found: restarting scan to rebuild recovery state\n");
 	return 0;
 }
 
@@ -953,12 +924,16 @@ manifest_drop_c1_for_ino(recovery_context_t *ctx, xfs_ino_t ino)
 			*pp = p->next;
 			free(p->name);
 			free(p->path);
+			free(p->tree_path);
 			free(p);
 			ctx->file_count--;
 			continue;
 		}
 		pp = &p->next;
 	}
+	ctx->file_tail = ctx->file_list;
+	while (ctx->file_tail && ctx->file_tail->next)
+		ctx->file_tail = ctx->file_tail->next;
 }
 
 int

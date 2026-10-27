@@ -72,7 +72,7 @@ recover_dir_process(recovery_context_t *ctx, void *buf,
 {
 	struct xfs_mount *mp = ctx->mp;
 	uint32_t magic = be32_to_cpu(*(uint32_t *)buf);
-	int v5, hdr_size, offset, end;
+	int hdr_size, offset, end;
 	int has_ftype;
 	int count = 0;
 	xfs_ino_t parent_ino = 0;
@@ -80,7 +80,9 @@ recover_dir_process(recovery_context_t *ctx, void *buf,
 	switch (magic) {
 	case XFS_DIR3_DATA_MAGIC:
 	case XFS_DIR3_BLOCK_MAGIC:
-		v5 = 1;
+		if ((ctx->flags & RECOV_FLAG_STRICT_VERIFY) &&
+		    (memcmp(&((struct xfs_dir3_data_hdr *)buf)->hdr.uuid, &mp->m_sb.sb_meta_uuid, sizeof(uuid_t)) ||
+		     !xfs_verify_cksum(buf, mp->m_sb.sb_blocksize, XFS_DIR3_DATA_CRC_OFF))) return 0;
 		hdr_size = sizeof(struct xfs_dir3_data_hdr);
 		/* M3/C1: owner inode at xfs_dir3_blk_hdr.owner */
 		parent_ino = be64_to_cpu(
@@ -88,7 +90,6 @@ recover_dir_process(recovery_context_t *ctx, void *buf,
 		break;
 	case XFS_DIR2_DATA_MAGIC:
 	case XFS_DIR2_BLOCK_MAGIC:
-		v5 = 0;
 		hdr_size = sizeof(xfs_dir2_data_hdr_t);
 		break;
 	default:
@@ -102,6 +103,13 @@ recover_dir_process(recovery_context_t *ctx, void *buf,
 	has_ftype = xfs_sb_version_hasftype(&mp->m_sb);
 
 	end = mp->m_sb.sb_blocksize;
+	if (magic == XFS_DIR2_BLOCK_MAGIC || magic == XFS_DIR3_BLOCK_MAGIC) {
+		struct xfs_dir2_block_tail *tail = (void *)((char *)buf + end - sizeof(*tail));
+		uint32_t leaf_count = be32_to_cpu(tail->count);
+		if (leaf_count > (end - hdr_size - sizeof(*tail)) / sizeof(struct xfs_dir2_leaf_entry))
+			return 0;
+		end -= sizeof(*tail) + leaf_count * sizeof(struct xfs_dir2_leaf_entry);
+	}
 	offset = hdr_size;
 
 	while (offset < end - 8) {
@@ -118,7 +126,7 @@ recover_dir_process(recovery_context_t *ctx, void *buf,
 			 * offset -> infinite loop; an overflowing length runs
 			 * past the block.  xfs_dir2_data_unused_t is 6 bytes
 			 * (freetag + length + tag).  Stop on corruption. */
-			if (flen < 6 || offset + flen > end)
+			if (flen < 8 || (flen & 7) || offset + flen > end)
 				break;
 			offset += flen;
 			continue;
@@ -138,8 +146,10 @@ recover_dir_process(recovery_context_t *ctx, void *buf,
 			break;
 
 		/* Skip . and .. */
-		if (entry->name[0] != '.' ||
-		    (entry->namelen > 1 && entry->name[1] != '.')) {
+		if (!(entry->namelen == 1 && entry->name[0] == '.') &&
+		    !(entry->namelen == 2 && !memcmp(entry->name, "..", 2)) &&
+		    !memchr(entry->name, '/', entry->namelen) &&
+		    !memchr(entry->name, 0, entry->namelen)) {
 			xfs_ino_t ino = be64_to_cpu(entry->inumber);
 			if (ino > 0) {
 				dir_add_name(ctx, ino,

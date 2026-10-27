@@ -36,10 +36,13 @@ recover_bmbt_extent(recovery_context_t *ctx,
 {
 	struct xfs_mount *mp = ctx->mp;
 	char outpath[4096];
-	char *buf;
 	int bsize = mp->m_sb.sb_blocksize;
 	int outfd;
-	uint64_t total;
+	uint64_t total, linear;
+	if (!recover_extent_device_block(mp, irec->br_startblock,
+		irec->br_blockcount, 0, &linear) ||
+	    irec->br_state == XFS_EXT_UNWRITTEN || recover_quota_exceeded(ctx))
+		return 0;
 
 	/* Output file name carries owner inode if known — that gives M3
 	 * a much cleaner cross-reference than the old "bmb_<ag>_<agbno>" form. */
@@ -53,48 +56,25 @@ recover_bmbt_extent(recovery_context_t *ctx,
 			"%s/files/bmb_%u_%u_ext%d.recovered",
 			ctx->output_dir, agno, agbno, ext_seq);
 
-	outfd = open(outpath, O_CREAT | O_WRONLY | O_TRUNC | O_LARGEFILE, 0644);
+	outfd = recover_open_output(outpath, 0644);
 	if (outfd < 0) {
 		perror("open bmbt output");
 		return -1;
 	}
 
-	buf = malloc(bsize);
-	if (!buf) {
-		close(outfd);
-		return -1;
-	}
-
-	total = 0;
-	for (uint64_t blk = 0; blk < irec->br_blockcount; blk++) {
-		uint64_t dev_blk = irec->br_startblock + blk;
-		ssize_t nread;
-
-		if (lseek(ctx->device_fd, (off_t)dev_blk * bsize, SEEK_SET) < 0)
-			break;
-
-		nread = read(ctx->device_fd, buf, bsize);
-		if (nread != bsize)
-			break;
-
-		ssize_t remaining = bsize;
-		ssize_t written = 0;
-		while (remaining > 0) {
-			ssize_t nw = write(outfd, buf + written, remaining);
-			if (nw < 0)
-				break;
-			written += nw;
-			remaining -= nw;
-		}
-		total += bsize;
-	}
-
-	close(outfd);
-	free(buf);
+	recovered_extent_t ex = { .startoff = 0,
+		.startblock = irec->br_startblock, .blockcount = irec->br_blockcount,
+		.flag = irec->br_state };
+	recovered_inode_t ri = { .fmt = XFS_DINODE_FMT_EXTENTS,
+		.di_size = (uint64_t)irec->br_blockcount * bsize,
+		.n_extents = 1, .extents = &ex };
+	total = ctx->stats.bytes_recovered;
+	int result = recover_write_inode_data(ctx, &ri, outfd);
+	if (close(outfd) < 0) result = -1;
+	total = ctx->stats.bytes_recovered - total;
+	if (result < 0) { unlink(outpath); return -1; }
 
 	ctx->stats.chan[CHAN_C2]++;
-	ctx->stats.blocks_recovered += irec->br_blockcount;
-	ctx->stats.bytes_recovered += total;
 	ctx->stats.extents_recovered++;
 
 	/* Register in unified manifest */
@@ -155,13 +135,17 @@ process_bmbt_leaf(recovery_context_t *ctx,
 
 		libxfs_bmbt_disk_get_all(&rec[i], &irec);
 
-		if (irec.br_blockcount == 0)
+		uint64_t linear;
+		if (!recover_extent_device_block(mp, irec.br_startblock,
+			irec.br_blockcount, 0, &linear) ||
+		    irec.br_state == XFS_EXT_UNWRITTEN || recover_quota_exceeded(ctx))
 			continue;
 
 		/* M6 dedup: skip if region was already claimed by C1
 		 * (the inode whose BMBT this is may have been picked up
 		 * by Pass 2). */
-		if (!recover_claim_extent(ctx, irec.br_startblock,
+		int old_claim_count = ctx->claimed_count;
+		if (!recover_claim_extent(ctx, linear,
 					   irec.br_blockcount, owner_ino)) {
 			if (ctx->flags & RECOV_FLAG_VERBOSE)
 				printf("  C2: skip (already claimed) "
@@ -171,8 +155,9 @@ process_bmbt_leaf(recovery_context_t *ctx,
 			continue;
 		}
 
-		recover_bmbt_extent(ctx, &irec, agno, agbno,
-			ext_seq++, owner_ino);
+		if (recover_bmbt_extent(ctx, &irec, agno, agbno,
+			ext_seq++, owner_ino) < 0)
+			ctx->claimed_count = old_claim_count;
 	}
 
 	return 0;
@@ -219,6 +204,16 @@ walk_bmbt_children(recovery_context_t *ctx,
 			continue;
 
 		struct xfs_btree_block *child = bp->b_addr;
+		uint32_t magic = be32_to_cpu(child->bb_magic);
+		if ((magic != XFS_BMAP_MAGIC && magic != XFS_BMAP_CRC_MAGIC) ||
+		    be16_to_cpu(child->bb_level) != level - 1 ||
+		    (magic == XFS_BMAP_CRC_MAGIC &&
+		     (be64_to_cpu(child->bb_u.l.bb_owner) != owner_ino ||
+		      memcmp(&child->bb_u.l.bb_uuid, &mp->m_sb.sb_meta_uuid, sizeof(uuid_t)) ||
+		      ((ctx->flags & RECOV_FLAG_STRICT_VERIFY) &&
+		       !xfs_verify_cksum((char *)child, mp->m_sb.sb_blocksize, XFS_BTREE_LBLOCK_CRC_OFF))))) {
+			libxfs_putbuf(bp); continue;
+		}
 		if (level == 1) {
 			process_bmbt_leaf(ctx, child, agno, 0, owner_ino);
 		} else {
@@ -258,6 +253,9 @@ recover_bmbt_process(recovery_context_t *ctx,
 	 * long-form header (bb_u.l.bb_owner).  This lets the recovered
 	 * extents be cross-referenced to a specific inode without
 	 * Correlator guessing. */
+	if (magic == XFS_BMAP_CRC_MAGIC && (ctx->flags & RECOV_FLAG_STRICT_VERIFY) &&
+	    (memcmp(&block->bb_u.l.bb_uuid, &ctx->mp->m_sb.sb_meta_uuid, sizeof(uuid_t)) ||
+	     !xfs_verify_cksum((char *)block, ctx->mp->m_sb.sb_blocksize, XFS_BTREE_LBLOCK_CRC_OFF))) return 0;
 	if (magic == XFS_BMAP_CRC_MAGIC)
 		owner_ino = be64_to_cpu(block->bb_u.l.bb_owner);
 

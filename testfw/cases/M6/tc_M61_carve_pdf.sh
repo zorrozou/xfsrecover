@@ -60,12 +60,13 @@ carved=$(sudo find "$CASE_OUT/RECOVER/files" -name "carve_*pdf*" -type f 2>/dev/
 if [ -z "$carved" ]; then
     log "FAIL: no PDF carved"; case_done 1; exit 1
 fi
-csize=$(sudo stat -c %s "$carved")
-log "carved file size = $csize bytes (expecting ≥ 12288)"
-
-if [ "$csize" -lt 12288 ]; then
-    log "FAIL: carve only produced single block; multi-block follower not working"
-    case_done 1; exit 1
-fi
-log "PASS: multi-block PDF carving (size=$csize)"
+# The carving boundary includes %%EOF, not arbitrary trailing padding/newline.
+sudo python3 - "$carved" /tmp/m61_pdf.bin <<'PYTEST'
+import sys
+from pathlib import Path
+expected = Path(sys.argv[2]).read_bytes().split(b"%%EOF", 1)[0] + b"%%EOF"
+actual = Path(sys.argv[1]).read_bytes()
+assert len(expected) > 8192 and actual == expected, (len(actual), len(expected))
+PYTEST
+log "PASS: multi-block PDF carving, exact bytes through EOF marker"
 case_done 0

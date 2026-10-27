@@ -245,9 +245,33 @@ test_json_fwrite(void)
 		CHECK(*p >= 0x20 || *p == '\0');
 }
 
+static void test_output_links(void)
+{
+	char base[] = "/tmp/xfsrecover-links-XXXXXX", source[512], linkpath[512], nested[1024];
+	CHECK(mkdtemp(base) != NULL);
+	snprintf(source, sizeof(source), "%s/source", base);
+	snprintf(linkpath, sizeof(linkpath), "%s/link", base);
+	int fd = recover_open_output(source, 0600);
+	CHECK(fd >= 0);
+	CHECK(write_all(fd, "ORIGINAL", 8) == 8); close(fd);
+	CHECK(link(source, linkpath) == 0);
+	CHECK(recover_open_output(linkpath, 0600) < 0);
+	unlink(linkpath);
+	CHECK(symlink(source, linkpath) == 0);
+	CHECK(recover_open_output(linkpath, 0600) < 0);
+	unlink(linkpath);
+	CHECK(symlink(base, linkpath) == 0);
+	snprintf(nested, sizeof(nested), "%s/escaped", linkpath);
+	CHECK(mkdir_p(nested, 0700) < 0);
+	char bytes[8]; fd = open(source, O_RDONLY);
+	CHECK(read(fd, bytes, 8) == 8 && !memcmp(bytes, "ORIGINAL", 8)); close(fd);
+	unlink(linkpath); unlink(source); rmdir(base);
+}
+
 int
 main(void)
 {
+	test_output_links();
 	test_path_segment_safe();
 	test_mkdir_p_basic();
 	test_mkdir_p_injection();

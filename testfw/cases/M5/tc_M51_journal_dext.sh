@@ -87,7 +87,7 @@ print(f'  total matching ino=$INO_VAR : {len(hits)}')
 " 2>&1 | tee -a "$CASE_LOG"
 
 # 在 RECOVER/files/ 中查找内容匹配的文件
-log "searching for sha256 match (any file in RECOVER/files/)..."
+log "searching for MD5 match (any channel; C4-specific checks are in M9)..."
 match=0
 for f in $(sudo find "$CASE_OUT/RECOVER/files" -type f 2>/dev/null); do
     rsize=$(sudo stat -c %s "$f" 2>/dev/null || echo 0)
@@ -102,7 +102,7 @@ for f in $(sudo find "$CASE_OUT/RECOVER/files" -type f 2>/dev/null); do
 done
 
 if [ "$match" -eq 1 ]; then
-    log "PASS: journal DEXT path produced sha256-matching recovery"
+    log "PASS: a recovery channel produced MD5-matching content (does not prove C4)"
     case_done 0
 else
     log "FAIL: no recovered file matches original md5"

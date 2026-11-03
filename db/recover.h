@@ -204,6 +204,9 @@ typedef struct {
 	const char      *rtdevice_path;
 	int             device_fd;
 	int             rtdev_fd;     /* D4: realtime device (-T), -1 if none */
+	int             logdev_fd;    /* external log device (-L), -1 if none */
+	const char      *logdevice_path;
+	int             log_fd;       /* fd the journal is read from */
 	char            *output_dir;
 	int             flags;
 #define RECOV_FLAG_HAS_RMAPBT    (1 << 0)
@@ -346,6 +349,8 @@ int walk_extents_btree(recovery_context_t *ctx, recovered_inode_t *ri,
 		      struct xfs_dinode *dip);
 void recover_dir_inode_names(recovery_context_t *ctx, struct xfs_dinode *dip,
 			     xfs_ino_t ino);
+void recover_sf_dir_parse(recovery_context_t *ctx, xfs_ino_t dir_ino,
+			  const void *fork, int fork_size, int historical);
 int recover_inode_local(recovery_context_t *ctx,
 			recovered_inode_t *ri,
 			struct xfs_dinode *dip);

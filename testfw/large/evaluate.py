@@ -74,17 +74,25 @@ def main():
         parts = r.split("/")
         return "/".join(parts[-2:])
     used_outputs = set()
+    # tree path per inode-attributed output (duplicate-content files share a
+    # hash, so the path is judged on the output carrying the file's inode)
+    tree_of = {}
+    for i, e in enumerate(entries):
+        if e.get("ino") in by_ino and e.get("tree"):
+            tree_of.setdefault(e["ino"], e["tree"])
     for r in lost:
         size, h, ino = gt[r]
         if h in by_hash:
             status[r] = "EXACT"
-            for i in by_hash[h]:
-                used_outputs.add(i)
-                t = entries[i].get("tree", "")
-                if entries[i].get("ino") == ino and t and (t + "\0").endswith("/" + r + "\0"):
-                    path_ok += 1; name_ok += 1; break
-                if t and (t + "\0").endswith("/" + tail2(r) + "\0"):
-                    name_ok += 1; break
+            used_outputs.update(by_hash[h])
+            t = tree_of.get(ino, "")
+            if not t:
+                t = next((entries[i].get("tree", "") for i in by_hash[h]
+                          if entries[i].get("tree")), "")
+            if t and (t + "\0").endswith("/" + r + "\0"):
+                path_ok += 1; name_ok += 1
+            elif t and (t + "\0").endswith("/" + tail2(r) + "\0"):
+                name_ok += 1
     # inode-attributed outputs for remaining files
     prefix_jobs = []
     for i, e in enumerate(entries):

@@ -19,22 +19,73 @@ struct journal_inode_snapshot {
 static void journal_inject_inode(recovery_context_t *, struct journal_inode_snapshot *);
 
 #define LOG_MAX_TRANSACTIONS 128
-#define LOG_MAX_TX_BYTES (16U * 1024 * 1024)
-#define LOG_MAX_REGIONS 65536
+/* Only inode items are kept (other items are counted and dropped as they
+ * stream past), so these bound inode payload, not transaction size. */
+#define LOG_MAX_TX_BYTES (256U * 1024 * 1024)
+#define LOG_MAX_REGION   (4U * 1024 * 1024)
+#define LOG_MAX_REGIONS  (1U << 20)
 struct log_region { char *data; uint32_t len; };
 struct log_transaction {
     uint32_t tid;
     int used, continued, nr, cap;
     size_t bytes;
-    struct log_region *regions;
+    struct log_region *regions;      /* [0] trans header, then inode items */
+    struct log_region pend;          /* region being assembled */
+    int has_pend, bad, keep;
+    uint32_t nregions, items, remaining;
 };
-struct log_record { size_t pos; uint64_t lsn; };
+struct log_record { uint64_t pos; uint64_t lsn; };
 
 static void free_transaction(struct log_transaction *tx)
 {
     for (int i = 0; i < tx->nr; i++) free(tx->regions[i].data);
     free(tx->regions);
+    free(tx->pend.data);
     memset(tx, 0, sizeof(*tx));
+}
+
+static int keep_region(struct log_transaction *tx, struct log_region *r)
+{
+    if (tx->nr == tx->cap) {
+        int cap = tx->cap ? tx->cap * 2 : 32;
+        void *p = realloc(tx->regions, cap * sizeof(*tx->regions));
+        if (!p) return -1;
+        tx->regions = p; tx->cap = cap;
+    }
+    tx->regions[tx->nr++] = *r;
+    *r = (struct log_region){0};
+    return 0;
+}
+
+/* A region is complete: classify it.  Region 0 is the transaction header;
+ * afterwards each item starts with a format region giving its type and
+ * region count.  Only inode items are retained. */
+static int finish_region(struct log_transaction *tx)
+{
+    struct log_region *r = &tx->pend;
+    int keep = 0;
+    tx->has_pend = 0;
+    if (tx->nregions++ == 0) {
+        keep = 1;
+    } else if (tx->remaining == 0) {
+        uint16_t type, count;
+        if (r->len < 4) { tx->bad = 1; goto drop; }
+        memcpy(&type, r->data, 2); memcpy(&count, r->data + 2, 2);
+        if (!count) { tx->bad = 1; goto drop; }
+        tx->items++;
+        tx->remaining = count - 1;
+        tx->keep = keep = type == XFS_LI_INODE && count >= 2;
+    } else {
+        tx->remaining--;
+        keep = tx->keep;
+    }
+    if (keep)
+        return keep_region(tx, r);
+drop:
+    tx->bytes -= r->len;
+    free(r->data);
+    *r = (struct log_region){0};
+    return 0;
 }
 
 static int append_region(struct log_transaction *tx, const char *data,
@@ -44,17 +95,13 @@ static int append_region(struct log_transaction *tx, const char *data,
     if (continuation != tx->continued || len > LOG_MAX_TX_BYTES - tx->bytes)
         return -1;
     if (!continuation) {
-        if (tx->nr == LOG_MAX_REGIONS) return -1;
-        if (tx->nr == tx->cap) {
-            int cap = tx->cap ? tx->cap * 2 : 32;
-            void *p = realloc(tx->regions, cap * sizeof(*tx->regions));
-            if (!p) return -1;
-            tx->regions = p; tx->cap = cap;
-        }
-        tx->regions[tx->nr++] = (struct log_region){0};
+        if (tx->has_pend && finish_region(tx)) return -1;
+        if (tx->nregions >= LOG_MAX_REGIONS) return -1;
+        tx->has_pend = 1;
     }
-    if (!tx->nr) return -1;
-    struct log_region *r = &tx->regions[tx->nr - 1];
+    if (!tx->has_pend) return -1;
+    struct log_region *r = &tx->pend;
+    if (len > LOG_MAX_REGION - r->len) return -1;
     char *p = realloc(r->data, r->len + len + 1);
     if (!p) return -1;
     r->data = p;
@@ -68,23 +115,15 @@ static int append_region(struct log_transaction *tx, const char *data,
 static void commit_transaction(recovery_context_t *ctx, FILE *report,
                                struct log_transaction *tx, uint64_t lsn)
 {
-    if (tx->continued || tx->nr < 1 ||
+    if (tx->continued || (tx->has_pend && finish_region(tx)) || tx->bad ||
+        tx->remaining || tx->nr < 1 ||
         tx->regions[0].len < sizeof(xfs_trans_header_t)) return;
     xfs_trans_header_t th;
     memcpy(&th, tx->regions[0].data, sizeof(th));
     if (th.th_magic != XFS_TRANS_HEADER_MAGIC) return;
-    /* Validate all item boundaries before accepting any candidate. */
-    unsigned int items = 0;
-    for (int n = 1; n < tx->nr; items++) {
-        uint16_t count;
-        if (tx->regions[n].len < 4) return;
-        memcpy(&count, tx->regions[n].data + 2, 2);
-        if (!count || count > tx->nr - n) return;
-        n += count;
-    }
     /* CIL checkpoints record the number of iovecs here, whereas older
      * transaction headers count items. Neither includes the trans header. */
-    if (th.th_num_items != items && th.th_num_items != (unsigned)(tx->nr - 1)) return;
+    if (th.th_num_items != tx->items && th.th_num_items != tx->nregions - 1) return;
     for (int n = 1; n < tx->nr; ) {
         struct log_region *r = &tx->regions[n];
         uint16_t type, count;
@@ -144,6 +183,12 @@ static void commit_transaction(recovery_context_t *ctx, FILE *report,
             }
             if (S_ISREG(snap.di_mode) && snap.di_size > 0)
                 recover_evidence_size(ctx, snap.ino, snap.di_gen, snap.di_size, lsn);
+            /* A logged short-form directory keeps the names of entries
+             * whose directory inode has since been freed and zeroed. */
+            if (S_ISDIR(snap.di_mode) && snap.has_ddata &&
+                snap.di_format == XFS_DINODE_FMT_LOCAL)
+                recover_sf_dir_parse(ctx, snap.ino, snap.ddata,
+                                     (int)min(snap.di_size, (uint64_t)snap.ddata_size), 1);
             fprintf(report, "committed inode=%llu gen=%u lsn=%llx data=%u mode=%o format=%d kind=%d size=%llu\n",
                     (unsigned long long)snap.ino, snap.di_gen,
                     (unsigned long long)lsn, snap.dext_size + snap.ddata_size,
@@ -182,7 +227,7 @@ static void process_log_ops(recovery_context_t *ctx, FILE *report,
         } else if (tx && bytes) {
             size_t memory = 0;
             for (int j = 0; j < LOG_MAX_TRANSACTIONS; j++) memory += transactions[j].bytes;
-            if (memory + bytes > 128U * 1024 * 1024) { free_transaction(tx); pos += bytes; continue; }
+            if (memory + bytes > 512U * 1024 * 1024) { free_transaction(tx); pos += bytes; continue; }
             if (op.oh_flags & ~(XLOG_CONTINUE_TRANS | XLOG_WAS_CONT_TRANS | XLOG_END_TRANS) ||
                 append_region(tx, data + pos, bytes, op.oh_flags))
                 free_transaction(tx);
@@ -197,12 +242,19 @@ static int record_compare(const void *a, const void *b)
     return ra->lsn < rb->lsn ? -1 : ra->lsn > rb->lsn;
 }
 
-static void ring_copy(char *dst, const char *ring, size_t size, size_t pos, size_t len)
+/* Read len bytes at ring offset pos of the log [off, off + size),
+ * continuing at the start of the log when the end is reached. */
+static int ring_read(int fd, char *dst, uint64_t off, uint64_t size,
+                     uint64_t pos, size_t len)
 {
     pos %= size;
-    size_t first = min(len, size - pos);
-    memcpy(dst, ring + pos, first);
-    if (first < len) memcpy(dst + first, ring, len - first);
+    size_t first = min((uint64_t)len, size - pos);
+    if (pread(fd, dst, first, (off_t)(off + pos)) != (ssize_t)first)
+        return -1;
+    if (first < len && pread(fd, dst + first, len - first, (off_t)off) !=
+        (ssize_t)(len - first))
+        return -1;
+    return 0;
 }
 
 static __le32 journal_checksum(char *header, const char *data, uint32_t bytes, int version)
@@ -215,48 +267,67 @@ static __le32 journal_checksum(char *header, const char *data, uint32_t bytes, i
     return xfs_end_cksum(crc32c(crc, data, bytes));
 }
 
+#define LOG_SCAN_WINDOW (16U * 1024 * 1024)
+
+/* Two passes over the log [off, off + len): first find every record header
+ * (one 512-byte sector each), then process the records in LSN order,
+ * reading each one from the device.  Memory is bounded by the number of
+ * records, not the log size, so multi-GiB logs are scanned completely. */
 static int scan_journal_window(recovery_context_t *ctx, FILE *report,
                                off_t off, size_t len, const char *label)
 {
     (void)label;
-    if (len < BBSIZE || len > 512ULL * 1024 * 1024) {
-        fprintf(stderr, "journal size unsupported (limit 512 MiB): %zu\n", len);
+    int fd = ctx->log_fd;
+    if (len < BBSIZE || len % BBSIZE)
         return -1;
-    }
-    char *ring = malloc(len);
-    struct log_record *records = calloc(len / BBSIZE, sizeof(*records));
+    char *win = malloc(LOG_SCAN_WINDOW);
     struct log_transaction *transactions = calloc(LOG_MAX_TRANSACTIONS, sizeof(*transactions));
-    if (!ring || !records || !transactions) {
-        free(ring); free(records); free(transactions); return -1;
+    struct log_record *records = NULL;
+    size_t nr = 0, cap = 0;
+    int ret = -1;
+    if (!win || !transactions)
+        goto done;
+    for (uint64_t base = 0; base < len; base += LOG_SCAN_WINDOW) {
+        size_t want = min((uint64_t)LOG_SCAN_WINDOW, len - base);
+        if (pread(fd, win, want, off + base) != (ssize_t)want)
+            goto done;
+        for (size_t pos = 0; pos + BBSIZE <= want; pos += BBSIZE) {
+            xlog_rec_header_t h;
+            memcpy(&h, win + pos, sizeof(h));
+            if (be32_to_cpu(h.h_magicno) != XLOG_HEADER_MAGIC_NUM ||
+                be32_to_cpu(h.h_fmt) != XLOG_FMT ||
+                memcmp(&h.h_fs_uuid, &ctx->mp->m_sb.sb_uuid, sizeof(uuid_t))) continue;
+            uint32_t bytes = be32_to_cpu(h.h_len), version = be32_to_cpu(h.h_version);
+            uint32_t size = be32_to_cpu(h.h_size);
+            if (!bytes || bytes > 256 * 1024 || (version != 1 && version != 2) ||
+                (version == 2 && (!size || size > 256 * 1024))) continue;
+            if (nr == cap) {
+                size_t c = cap ? cap * 2 : 4096;
+                void *p = realloc(records, c * sizeof(*records));
+                if (!p) goto done;
+                records = p; cap = c;
+            }
+            records[nr++] = (struct log_record){ base + pos, be64_to_cpu(h.h_lsn) };
+        }
     }
-    ssize_t got = pread(ctx->device_fd, ring, len, off);
-    int nr = 0;
-    if (got != (ssize_t)len) goto done;
-    for (size_t pos = 0; pos + BBSIZE <= len; pos += BBSIZE) {
-        xlog_rec_header_t h;
-        memcpy(&h, ring + pos, sizeof(h));
-        if (be32_to_cpu(h.h_magicno) != XLOG_HEADER_MAGIC_NUM ||
-            be32_to_cpu(h.h_fmt) != XLOG_FMT ||
-            memcmp(&h.h_fs_uuid, &ctx->mp->m_sb.sb_uuid, sizeof(uuid_t))) continue;
-        uint32_t bytes = be32_to_cpu(h.h_len), version = be32_to_cpu(h.h_version);
-        uint32_t size = be32_to_cpu(h.h_size);
-        if (!bytes || bytes > 256 * 1024 || (version != 1 && version != 2) ||
-            (version == 2 && (!size || size > 256 * 1024))) continue;
-        records[nr++] = (struct log_record){pos, be64_to_cpu(h.h_lsn)};
-    }
+    free(win);
+    win = NULL;
     qsort(records, nr, sizeof(*records), record_compare);
-    for (int i = 0; i < nr; i++) {
+    for (size_t i = 0; i < nr; i++) {
         xlog_rec_header_t h;
-        memcpy(&h, ring + records[i].pos, sizeof(h));
+        if (ring_read(fd, (char *)&h, off, len, records[i].pos, sizeof(h)))
+            continue;
         uint32_t bytes = be32_to_cpu(h.h_len), size = be32_to_cpu(h.h_size);
         size_t headers = be32_to_cpu(h.h_version) == 2 ?
             max(1U, (size + XLOG_HEADER_CYCLE_SIZE - 1) / XLOG_HEADER_CYCLE_SIZE) : 1;
         size_t header_bytes = headers * BBSIZE;
         if (header_bytes + bytes > len || bytes > headers * XLOG_HEADER_CYCLE_SIZE) continue;
         char *header = malloc(header_bytes), *data = malloc(bytes);
-        if (!header || !data) { free(header); free(data); continue; }
-        ring_copy(header, ring, len, records[i].pos, header_bytes);
-        ring_copy(data, ring, len, records[i].pos + header_bytes, bytes);
+        if (!header || !data ||
+            ring_read(fd, header, off, len, records[i].pos, header_bytes) ||
+            ring_read(fd, data, off, len, records[i].pos + header_bytes, bytes)) {
+            free(header); free(data); continue;
+        }
         if ((h.h_crc || xfs_sb_version_hascrc(&ctx->mp->m_sb)) &&
             h.h_crc != journal_checksum(header, data, bytes, be32_to_cpu(h.h_version))) {
             ctx->stats.crc_mismatches++;
@@ -277,17 +348,20 @@ static int scan_journal_window(recovery_context_t *ctx, FILE *report,
         process_log_ops(ctx, report, transactions, data, bytes,
                         be32_to_cpu(h.h_num_logops), records[i].lsn);
         free(header); free(data);
+        if (i % 1024 == 0)
+            recover_progress(ctx, "  journal record %zu / %zu", i + 1, nr);
     }
+    ret = (int)min(nr, (size_t)INT_MAX);
 done:
-    for (int i = 0; i < LOG_MAX_TRANSACTIONS; i++) free_transaction(&transactions[i]);
-    free(transactions); free(records); free(ring);
-    return got == (ssize_t)len ? nr : -1;
+    if (transactions)
+        for (int i = 0; i < LOG_MAX_TRANSACTIONS; i++) free_transaction(&transactions[i]);
+    free(transactions); free(records); free(win);
+    return ret;
 }
 
 /* Keep committed candidates separated by inode generation. A bounded set of
  * recent snapshots allows choosing a payload before a later core-only delete.
  * These are salvage versions; no source metadata is ever replayed or modified. */
-#define MAX_JINJ_INO       65536
 #define MAX_JINJ_PER_INO   8
 struct jinj_snap_buf {
 	uint32_t di_gen, di_nlink;
@@ -310,29 +384,80 @@ struct jinj_bucket {
 	int       nsnaps;
 	struct jinj_snap_buf snaps[MAX_JINJ_PER_INO];
 };
-static struct jinj_bucket jinj_buckets[MAX_JINJ_INO];
-static uint32_t jinj_index[MAX_JINJ_INO * 2];
+/* One bucket per (inode, generation) seen in committed log items; open
+ * addressing index of bucket number + 1, grown at 50% load. */
+static struct jinj_bucket *jinj_buckets;
+static size_t jinj_bucket_cap;
+static uint32_t *jinj_index;
+static size_t jinj_index_cap;
 static int jinj_bucket_n = 0;
 static size_t jinj_payload_bytes;
-#define MAX_JINJ_PAYLOAD (128U * 1024 * 1024)
+#define MAX_JINJ_PAYLOAD (1024ULL * 1024 * 1024)
+
+static size_t
+jinj_slot(xfs_ino_t ino, uint32_t generation, size_t cap)
+{
+	uint64_t h = ino ^ ((uint64_t)generation << 32);
+	h ^= h >> 33; h *= 0xff51afd7ed558ccdULL; h ^= h >> 33;
+	return h & (cap - 1);
+}
+
+static int
+jinj_reindex(size_t cap)
+{
+	uint32_t *idx = calloc(cap, sizeof(*idx));
+	if (!idx)
+		return -1;
+	for (int b = 0; b < jinj_bucket_n; b++) {
+		size_t slot = jinj_slot(jinj_buckets[b].ino, jinj_buckets[b].generation, cap);
+		while (idx[slot])
+			slot = (slot + 1) & (cap - 1);
+		idx[slot] = b + 1;
+	}
+	free(jinj_index);
+	jinj_index = idx;
+	jinj_index_cap = cap;
+	return 0;
+}
 
 static struct jinj_bucket *
 jinj_bucket_find_or_alloc(xfs_ino_t ino, uint32_t generation)
 {
-	uint64_t h = ino ^ ((uint64_t)generation << 32);
-	h ^= h >> 33; h *= 0xff51afd7ed558ccdULL; h ^= h >> 33;
-	size_t slot = h & (MAX_JINJ_INO * 2 - 1);
+	if ((size_t)jinj_bucket_n * 2 >= jinj_index_cap &&
+	    jinj_reindex(jinj_index_cap ? jinj_index_cap * 2 : 4096))
+		return NULL;
+	size_t slot = jinj_slot(ino, generation, jinj_index_cap);
 	while (jinj_index[slot]) {
 		struct jinj_bucket *b = &jinj_buckets[jinj_index[slot] - 1];
 		if (b->ino == ino && b->generation == generation) return b;
-		slot = (slot + 1) & (MAX_JINJ_INO * 2 - 1);
+		slot = (slot + 1) & (jinj_index_cap - 1);
 	}
-	if (jinj_bucket_n >= MAX_JINJ_INO) return NULL;
+	if ((size_t)jinj_bucket_n == jinj_bucket_cap) {
+		size_t cap = jinj_bucket_cap ? jinj_bucket_cap * 2 : 1024;
+		void *p = realloc(jinj_buckets, cap * sizeof(*jinj_buckets));
+		if (!p) return NULL;
+		jinj_buckets = p;
+		jinj_bucket_cap = cap;
+	}
 	struct jinj_bucket *b = &jinj_buckets[jinj_bucket_n];
 	memset(b, 0, sizeof(*b));
 	b->ino = ino; b->generation = generation;
 	jinj_index[slot] = ++jinj_bucket_n;
 	return b;
+}
+
+static struct jinj_bucket *
+jinj_bucket_find(xfs_ino_t ino, uint32_t generation)
+{
+	if (!jinj_index_cap)
+		return NULL;
+	size_t slot = jinj_slot(ino, generation, jinj_index_cap);
+	while (jinj_index[slot]) {
+		struct jinj_bucket *b = &jinj_buckets[jinj_index[slot] - 1];
+		if (b->ino == ino && b->generation == generation) return b;
+		slot = (slot + 1) & (jinj_index_cap - 1);
+	}
+	return NULL;
 }
 
 static void
@@ -341,7 +466,7 @@ journal_inject_inode(recovery_context_t *ctx,
 {
 	if (snap->ino == 0) return;
 	if ((uint64_t)snap->dext_size + snap->ddata_size > MAX_JINJ_PAYLOAD - jinj_payload_bytes) {
-		fprintf(stderr, "journal candidate payload limit (128 MiB) reached; candidate skipped\n");
+		fprintf(stderr, "journal candidate payload limit (1 GiB) reached; candidate skipped\n");
 		return;
 	}
 	(void)ctx;
@@ -542,7 +667,7 @@ journal_revoke_unlinked(recovery_context_t *ctx)
 		revoked++;
 		/* Emit the pre-unlink incarnation: the journal payload if it is
 		 * newer than the disk inode, otherwise the disk inode itself. */
-		struct jinj_bucket *pre = jinj_bucket_find_or_alloc(ino, live_gen);
+		struct jinj_bucket *pre = jinj_bucket_find(ino, live_gen);
 		int newer = 0;
 		for (int k = pre ? pre->nsnaps - 1 : -1; k >= 0; k--)
 			if (pre->snaps[k].di_mode && (pre->snaps[k].has_dext || pre->snaps[k].has_ddata) &&
@@ -611,7 +736,9 @@ journal_resolve_snapshots(recovery_context_t *ctx)
 	}
 	jinj_bucket_n = 0;
 	jinj_payload_bytes = 0;
-	memset(jinj_index, 0, sizeof(jinj_index));
+	free(jinj_buckets); free(jinj_index);
+	jinj_buckets = NULL; jinj_index = NULL;
+	jinj_bucket_cap = jinj_index_cap = 0;
 }
 
 
@@ -621,13 +748,21 @@ recover_journal_scan(recovery_context_t *ctx)
 {
     struct xfs_mount *mp = ctx->mp;
     uint64_t linear;
-    if (!mp->m_sb.sb_logstart && mp->m_sb.sb_logblocks) {
-        fprintf(stderr, "external journal unsupported: skipping log salvage\n");
-        return 0;
-    }
     if (!mp->m_sb.sb_logblocks) return 0;
-    if (!recover_extent_device_block(mp, mp->m_sb.sb_logstart,
-                                    mp->m_sb.sb_logblocks, 0, &linear)) return -1;
+    if ((uint64_t)mp->m_sb.sb_logblocks * mp->m_sb.sb_blocksize > SIZE_MAX) return -1;
+    if (!mp->m_sb.sb_logstart) {
+        /* external log: the whole log device, starting at offset 0 */
+        if (ctx->logdev_fd < 0) {
+            fprintf(stderr, "external journal: pass its device with -L to salvage it\n");
+            return 0;
+        }
+        ctx->log_fd = ctx->logdev_fd;
+        linear = 0;
+    } else {
+        ctx->log_fd = ctx->device_fd;
+        if (!recover_extent_device_block(mp, mp->m_sb.sb_logstart,
+                                        mp->m_sb.sb_logblocks, 0, &linear)) return -1;
+    }
     char path[4096];
     snprintf(path, sizeof(path), "%s/journal_scan.txt", ctx->output_dir);
     FILE *f = recover_fopen_output(path);

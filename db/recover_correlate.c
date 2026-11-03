@@ -232,6 +232,8 @@ recover_output_init(recovery_context_t *ctx)
 	if (stat(path, &dest) || fstat(ctx->device_fd, &source)) return -1;
 	if ((S_ISBLK(source.st_mode) && source.st_rdev == dest.st_dev) ||
 	    (ctx->rtdev_fd >= 0 && !fstat(ctx->rtdev_fd, &source) &&
+	     S_ISBLK(source.st_mode) && source.st_rdev == dest.st_dev) ||
+	    (ctx->logdev_fd >= 0 && !fstat(ctx->logdev_fd, &source) &&
 	     S_ISBLK(source.st_mode) && source.st_rdev == dest.st_dev)) {
 		fprintf(stderr, "output directory is on a recovery source device; refusing writes\n");
 		return -1;
@@ -253,7 +255,7 @@ recover_output_init(recovery_context_t *ctx)
 		return -1;
 	}
 	char *output_path = realpath(ctx->output_dir, NULL);
-	const char *sources[] = { ctx->device_path, ctx->rtdevice_path };
+	const char *sources[] = { ctx->device_path, ctx->rtdevice_path, ctx->logdevice_path };
 	for (size_t i = 0; i < sizeof(sources) / sizeof(sources[0]); i++) {
 		char *source_path = sources[i] ? realpath(sources[i], NULL) : NULL;
 		if (source_path && output_path &&

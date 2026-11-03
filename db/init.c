@@ -256,7 +256,7 @@ int main(int argc, char **argv)
 		int extra_flags = 0;
 		int argi;
 		const char *output_dir_arg = NULL;
-		const char *rtdev_arg = NULL;
+		const char *rtdev_arg = NULL, *logdev_arg = NULL;
 		uint64_t max_mib = 0;
 	uint32_t raw_agcount = 0, raw_blocksize = 0, raw_inodesize = 0;
 	int raw_mode = 0, raw_mode_backup = 0;
@@ -282,6 +282,7 @@ int main(int argc, char **argv)
 			"  -o <dir>     output directory (default: ./RECOVER)\n"
 			"  -M <MiB>     cap recovered output to <MiB> mebibytes (default: unlimited)\n"
 			"  -T <rtdev>   realtime device path (to recover realtime inodes' extents)\n"
+			"  -L <logdev>  external log device (to salvage an external journal)\n"
 			"  -F           force: attempt recovery even when the SB magic is invalid\n"
 			"               (reformatted / foreign FS / SB corrupted). Runs only the\n"
 			"               physical scans (G2+G4) over the whole device.\n"
@@ -343,6 +344,13 @@ int main(int argc, char **argv)
 				fprintf(stderr, "-M: invalid size (must be > 0 MiB)\n");
 				exit(2);
 			}
+		}
+		else if (!strcmp(a, "-L")) {
+			if (argi + 1 >= argc) {
+				fprintf(stderr, "-L requires an argument (log device)\n");
+				exit(2);
+			}
+			logdev_arg = argv[++argi];
 		}
 		else if (!strcmp(a, "-T")) {
 			if (argi + 1 >= argc) {
@@ -605,6 +613,15 @@ have_sb:
 			perror("open(device)");
 			exit(1);
 		}
+		rctx.logdevice_path = logdev_arg;
+		rctx.logdev_fd = -1;
+		if (logdev_arg) {
+			rctx.logdev_fd = open(logdev_arg, O_RDONLY);
+			if (rctx.logdev_fd < 0) {
+				perror("open(logdev)");
+				exit(1);
+			}
+		}
 		/* D4: realtime device (-T) for recovering rt inodes' extents. */
 		rctx.rtdev_fd = -1;
 		if (rtdev_arg) {
@@ -636,6 +653,8 @@ have_sb:
 		close(rctx.device_fd);
 		if (rctx.rtdev_fd >= 0)
 			close(rctx.rtdev_fd);
+		if (rctx.logdev_fd >= 0)
+			close(rctx.logdev_fd);
 		recover_context_free(&rctx);
 	}
 

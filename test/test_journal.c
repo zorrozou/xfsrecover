@@ -27,6 +27,11 @@ int recover_inode_reread(recovery_context_t *ctx, xfs_ino_t ino) { (void)ctx; (v
 void recover_evidence_size(recovery_context_t *ctx, xfs_ino_t ino, uint32_t gen,
 			   uint64_t size, uint64_t lsn)
 { (void)ctx; (void)ino; (void)gen; (void)size; (void)lsn; }
+void recover_sf_dir_parse(recovery_context_t *ctx, xfs_ino_t dir_ino,
+			  const void *fork, int fork_size, int historical)
+{ (void)ctx; (void)dir_ino; (void)fork; (void)fork_size; (void)historical; }
+void recover_progress(recovery_context_t *ctx, const char *fmt, ...)
+{ (void)ctx; (void)fmt; }
 int manifest_add_file(recovery_context_t *ctx, int type, xfs_ino_t ino,
                      const char *name, const char *path, uint64_t size)
 { (void)ctx; (void)type; (void)ino; (void)name; (void)path; (void)size; return 0; }
@@ -73,7 +78,7 @@ static void clear_snapshots(void)
             free(jinj_buckets[b].snaps[n].ddata);
         }
     jinj_bucket_n = 0; jinj_payload_bytes = 0;
-    memset(jinj_index, 0, sizeof(jinj_index));
+    memset(jinj_index, 0, jinj_index_cap * sizeof(*jinj_index));
 }
 int main(void)
 {
@@ -150,7 +155,7 @@ int main(void)
     mp.m_sb.sb_versionnum = XFS_SB_VERSION_5;
     ctx.flags = RECOV_FLAG_STRICT_VERIFY;
     FILE *image = tmpfile(); assert(image);
-    ctx.device_fd = fileno(image);
+    ctx.device_fd = ctx.log_fd = fileno(image);
     assert(ftruncate(ctx.device_fd, 128 * 1024) == 0);
     assert(pwrite(ctx.device_fd, header, 512, 128 * 1024 - 512) == 512);
     assert(pwrite(ctx.device_fd, header + 512, 512, 0) == 512);
@@ -165,6 +170,32 @@ int main(void)
     assert(pwrite(ctx.device_fd, &poison, 1, 512 + 100) == 1);
     assert(scan_journal_window(&ctx, report, 0, 128 * 1024, "bad-crc") == 1);
     assert(jinj_bucket_n == 0 && ctx.stats.crc_mismatches == 1);
+    /* No log size limit: the same record at the end of a 640 MiB log
+     * (beyond the old 512 MiB cut-off), wrapping to its start. */
+    clear_snapshots();
+    assert(pwrite(ctx.device_fd, ops + 100, 1, 512 + 100) == 1);   /* undo the poison */
+    {
+        uint64_t big = 640ULL << 20;
+        char *copy = malloc(used); assert(copy);
+        assert(pread(ctx.device_fd, copy, used, 512) == (ssize_t)used);
+        assert(ftruncate(ctx.device_fd, 0) == 0 && ftruncate(ctx.device_fd, big) == 0);
+        assert(pwrite(ctx.device_fd, header, 512, big - 512) == 512);
+        assert(pwrite(ctx.device_fd, header + 512, 512, 0) == 512);
+        assert(pwrite(ctx.device_fd, copy, used, 512) == (ssize_t)used);
+        free(copy);
+        assert(scan_journal_window(&ctx, report, 0, big, "big") == 1);
+        assert(jinj_bucket_n == 1);
+        assert(jinj_bucket_find(123, 9) && !jinj_bucket_find(123, 10));
+        clear_snapshots();
+        /* a log that is not sector sized is rejected */
+        assert(scan_journal_window(&ctx, report, 0, big - 7, "odd") == -1);
+    }
+    /* many candidate buckets: the index grows instead of dropping */
+    for (uint32_t i = 1; i <= 20000; i++)
+        assert(jinj_bucket_find_or_alloc(1000 + i, 1));
+    assert(jinj_bucket_n == 20000 && jinj_bucket_find(1000 + 777, 1)->ino == 1777);
+    journal_resolve_snapshots(&ctx);   /* frees everything */
+    assert(jinj_bucket_n == 0);
     for (int i = 0; i < LOG_MAX_TRANSACTIONS; i++) free_transaction(&transactions[i]);
     fclose(image); fclose(report);
     puts("journal commit, transaction isolation, generations, fragments, wrap, extended headers: PASS");

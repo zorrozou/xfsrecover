@@ -414,6 +414,52 @@ is_sb_metadata_inode(struct xfs_mount *mp, xfs_ino_t ino, uint16_t mode)
 	       (64 >> sb->sb_inopblog) + 1;
 }
 
+/* Parse a short-form (inline) directory of inode dir_ino: entries become
+ * name records with dir_ino as parent.  historical: the data comes from an
+ * old copy (journal), so its names never displace current ones.
+ *   hdr: u8 count, u8 i8count, parent[4 or 8]
+ *   entry: u8 namelen, u8 offset[2], name[namelen], [u8 ftype], ino[4|8] */
+void
+recover_sf_dir_parse(recovery_context_t *ctx, xfs_ino_t dir_ino,
+		     const void *fork, int fork_size, int historical)
+{
+	const uint8_t *f = fork;
+	if (fork_size < 6)
+		return;
+	uint8_t count = f[0], i8count = f[1];
+	int hdr_size = i8count == 0 ? 6 : 10;
+	int ino_sz = i8count == 0 ? 4 : 8;
+	/* R3: filetype byte is gated on sb FTYPE, not CRC — a V4+ftype fs
+	 * has filetype-bearing sf-dir entries. */
+	int ft = xfs_sb_version_hasftype(&ctx->mp->m_sb) ? 1 : 0;
+	if (fork_size < hdr_size)
+		return;
+	const uint8_t *p = f + hdr_size, *end = f + fork_size;
+	for (int i = 0; i < count; i++) {
+		if (p + 3 > end)
+			break;
+		uint8_t namelen = p[0];
+		if (namelen == 0 || p + 3 + namelen + ft + ino_sz > end)
+			break;
+		xfs_ino_t child = 0;
+		for (int b = 0; b < ino_sz; b++)
+			child = (child << 8) | p[3 + namelen + ft + b];
+		if (!memchr(p + 3, '/', namelen) && !memchr(p + 3, 0, namelen)) {
+			int r = historical ?
+				recover_dir_add_deleted(ctx, child, dir_ino,
+					(const char *)p + 3, namelen) :
+				recover_dir_add_entry(ctx, child, dir_ino,
+					(const char *)p + 3, namelen);
+			if (r)
+				break;
+		}
+		p += 3 + namelen + ft + ino_sz;
+	}
+	if (ctx->flags & RECOV_FLAG_VERBOSE)
+		printf("  C1: sf-dir ino=%llu count=%d%s\n", (unsigned long long)dir_ino,
+			count, historical ? " (journal)" : "");
+}
+
 /* ─── Public API ─── */
 
 /* Collect the names held by a directory inode: short-form entries, or the
@@ -627,80 +673,7 @@ recover_inode_local_semantic(recovery_context_t *ctx, recovered_inode_t *ri,
 	uint16_t type = mode & S_IFMT;
 
 	if (type == S_IFDIR) {
-		/* xfs_dir2_sf_hdr {count, i8count, parent[8]} */
-		uint8_t count, i8count;
-		int hdr_size, i;
-		uint8_t *p;
-
-		if (fork_size < 6) return 1;
-		count   = ((uint8_t *)fork_ptr)[0];
-		i8count = ((uint8_t *)fork_ptr)[1];
-		hdr_size = (i8count == 0) ? 6 : 10;
-		if (fork_size < hdr_size) return 1;
-		if (count == 0)
-			return 1;  /* empty dir, no entries */
-
-		/* Parent inode is the next 4 or 8 bytes after count/i8count.
-		 * Stored big-endian. */
-		xfs_ino_t parent_ino;
-		if (i8count == 0) {
-			parent_ino = ((uint64_t)((uint8_t *)fork_ptr)[2] << 24)
-				   | ((uint64_t)((uint8_t *)fork_ptr)[3] << 16)
-				   | ((uint64_t)((uint8_t *)fork_ptr)[4] <<  8)
-				   |  (uint64_t)((uint8_t *)fork_ptr)[5];
-		} else {
-			parent_ino = 0;
-			for (int b = 0; b < 8; b++)
-				parent_ino = (parent_ino << 8) |
-					((uint8_t *)fork_ptr)[2 + b];
-		}
-
-		ri->parent_ino = parent_ino;
-
-		/* Walk entries.  Each entry:
-		 *   u8 namelen
-		 *   u8 offset[2]
-		 *   u8 name[namelen]
-		 *   u8 filetype  (V3 / V5 only — ftype=1 in superblock)
-		 *   u8 ino[4 or 8]   (depends on i8count)
-		 */
-		/* R3: filetype byte is gated on sb FTYPE, not CRC — a V4+ftype
-		 * fs has filetype-bearing sf-dir entries. */
-		int v3_ftype = xfs_sb_version_hasftype(&ctx->mp->m_sb) ? 1 : 0;
-		int ino_sz = (i8count == 0) ? 4 : 8;
-		p = (uint8_t *)fork_ptr + hdr_size;
-		uint8_t *end = (uint8_t *)fork_ptr + fork_size;
-
-		for (i = 0; i < count; i++) {
-			uint8_t namelen;
-			char namebuf[256];
-			xfs_ino_t child_ino;
-
-			if (p + 3 > end) break;
-			namelen = p[0];
-			if (namelen == 0 || namelen > 255) break;
-			if (p + 3 + namelen + (v3_ftype?1:0) + ino_sz > end) break;
-
-			memcpy(namebuf, p + 3, namelen);
-			namebuf[namelen] = '\0';
-
-			uint8_t *ino_p = p + 3 + namelen + (v3_ftype?1:0);
-			child_ino = 0;
-			for (int b = 0; b < ino_sz; b++)
-				child_ino = (child_ino << 8) | ino_p[b];
-
-			/* Parent of these entries is THIS directory inode. */
-			if (recover_dir_add_entry(ctx, child_ino, ri->ino,
-						  namebuf, namelen))
-				break;
-
-			p += 3 + namelen + (v3_ftype?1:0) + ino_sz;
-		}
-
-		if (ctx->flags & RECOV_FLAG_VERBOSE)
-			printf("  C1: sf-dir ino=%llu parent=%llu count=%d\n",
-				(unsigned long long)ri->ino,
-				(unsigned long long)parent_ino, count);
+		recover_sf_dir_parse(ctx, ri->ino, fork_ptr, fork_size, 0);
 		return 1;
 	}
 

@@ -56,16 +56,17 @@ rm_subset)
 	python3 - "$GT" "$MNT/$ROOT" "$RUN/lost.list" <<'PY'
 import random, os, sys
 gt, root, out = sys.argv[1:4]
-rels = [l.split("\t")[0] for l in open(gt, encoding="utf-8", errors="surrogateescape") if l.split("\t")[1] != "-1"]
+rels = [l.split("\t")[0] for l in open(gt, encoding="utf-8", errors="surrogateescape", newline="\n")
+        if l.split("\t")[1] != "-1"]
 random.Random(42).shuffle(rels)
 pick = sorted(rels[: len(rels) // 10])
-with open(out, "w", encoding="utf-8", errors="surrogateescape") as f:
+with open(out, "w", encoding="utf-8", errors="surrogateescape", newline="\n") as f:
     for r in pick: f.write(r + "\n")
 PY
 	sudo python3 -c '
 import os,sys
 root=sys.argv[1]
-for l in open(sys.argv[2], encoding="utf-8", errors="surrogateescape"):
+for l in open(sys.argv[2], encoding="utf-8", errors="surrogateescape", newline="\n"):
     try: os.unlink(os.path.join(root, l.rstrip("\n")))
     except OSError: pass' "$MNT/$ROOT" "$RUN/lost.list"
 	sudo mkdir -p "$MNT/newdata"

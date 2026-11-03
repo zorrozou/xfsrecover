@@ -37,11 +37,12 @@ dir3_data_entsize(int namelen)
 }
 
 /* Store a name mapping for later correlation.
- * parent_ino: the dir inode that owned this block (V5 dir3 only),
- * 0 if unknown (V4 / no owner). */
-static int
-dir_add_name(recovery_context_t *ctx, xfs_ino_t ino, char *name, int namelen,
-	     xfs_ino_t parent_ino)
+ * parent_ino: the dir inode that owned this block (V5 dir3 / short-form),
+ * 0 if unknown (V4 / no owner).  The first name seen for an inode stays the
+ * indexed one; later names are kept for completeness. */
+int
+recover_dir_add_entry(recovery_context_t *ctx, xfs_ino_t ino,
+		      xfs_ino_t parent_ino, const char *name, int namelen)
 {
 	if (ctx->dir_entry_count >= ctx->dir_entry_cap) {
 		int newcap = ctx->dir_entry_cap ? ctx->dir_entry_cap * 2 : 256;
@@ -53,15 +54,17 @@ dir_add_name(recovery_context_t *ctx, xfs_ino_t ino, char *name, int namelen,
 		ctx->dir_entry_cap = newcap;
 	}
 
+	char *copy = malloc(namelen + 1);
+	if (!copy)
+		return -1;
+	memcpy(copy, name, namelen);
+	copy[namelen] = '\0';
 	ctx->dir_entries[ctx->dir_entry_count].ino = ino;
 	ctx->dir_entries[ctx->dir_entry_count].parent_ino = parent_ino;
-	ctx->dir_entries[ctx->dir_entry_count].name = malloc(namelen + 1);
-	if (!ctx->dir_entries[ctx->dir_entry_count].name)
-		return -1;
-	memcpy(ctx->dir_entries[ctx->dir_entry_count].name, name, namelen);
-	ctx->dir_entries[ctx->dir_entry_count].name[namelen] = '\0';
+	ctx->dir_entries[ctx->dir_entry_count].name = copy;
 	ctx->dir_entry_count++;
-
+	if (!ino_lsn_map_lookup(&ctx->dir_index, ino, NULL))
+		ino_lsn_map_insert(&ctx->dir_index, ino, ctx->dir_entry_count);
 	return 0;
 }
 
@@ -152,10 +155,8 @@ recover_dir_process(recovery_context_t *ctx, void *buf,
 		    !memchr(entry->name, 0, entry->namelen)) {
 			xfs_ino_t ino = be64_to_cpu(entry->inumber);
 			if (ino > 0) {
-				dir_add_name(ctx, ino,
-					     (char *)entry->name,
-					     entry->namelen,
-					     parent_ino);
+				recover_dir_add_entry(ctx, ino, parent_ino,
+					(char *)entry->name, entry->namelen);
 				count++;
 			}
 		}

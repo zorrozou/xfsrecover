@@ -17,18 +17,18 @@
 # Sets up DEV (a loopback unless DEV_BIG/DEV_TINY overridden), MNT, OUT.
 inject_init() {
 	INJ_CASE="${1:-inj}"
-	TOOL=${TOOL:-/mnt/work/xfs_recover/build/db/xfsrecover}
+	TOOL=${TOOL:-${XFSR_BASE:-/mnt/work}/xfs_recover/build/db/xfsrecover}
 	# Default to a fresh 1 GiB loopback (Pass 3 reads every free block,
 	# so big devices are impractically slow for injection cases).
 	if [ -z "${DEV:-}" ]; then
-		INJ_IMG=${INJ_IMG:-/mnt/work/inj_${INJ_CASE}.img}
+		INJ_IMG=${INJ_IMG:-${XFSR_BASE:-/mnt/work}/inj_${INJ_CASE}.img}
 		truncate -s ${INJ_SIZE_MB:-1024}M "$INJ_IMG"
 		DEV=$(sudo losetup -f --show "$INJ_IMG")
 		INJ_LOOP="$DEV"
 		sudo blockdev --setrw "$DEV"
 	fi
-	MNT=${MNT:-/mnt/work/inj_mnt}
-	OUT=${OUT:-/mnt/work/recover_out/${INJ_CASE}}
+	MNT=${MNT:-${XFSR_BASE:-/mnt/work}/inj_mnt}
+	OUT=${OUT:-${XFSR_BASE:-/mnt/work}/recover_out/${INJ_CASE}}
 	sudo rm -rf "$OUT"; mkdir -p "$OUT" "$MNT"
 }
 
@@ -98,4 +98,44 @@ inj_assert_3level_bmbt() {
 	nxt=$(sudo xfs_db -r -c "inode $ino" -c "p core.nextents" "$DEV" 2>/dev/null | awk '{print $3}')
 	[ "${nxt:-0}" -gt 5020 ] || { echo "FAIL: need >5020 extents for 3-level BMBT, got $nxt"; return 1; }
 	return 0
+}
+
+# inj_stale_copy <file-on-$MNT> <fake-ino|-> [--nrext64]
+#   Captures the file's dinode, deletes the file (its blocks become free but
+#   keep their data), then plants the captured dinode — with fake-ino as di_ino
+#   — in the second-to-last block of AG 0, which a nearly empty fs never uses.
+#   Leaves the fs unmounted.  Sets INJ_STALE_SHA to the original content hash.
+inj_stale_copy() {
+	local f="$1" fake="$2"; shift 2
+	local ino py
+	py="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/stale_copy.py"
+	ino=$(stat -c %i "$f")
+	INJ_STALE_SHA=$(sha256sum "$f" | cut -c1-64)
+	local name=${f#$MNT/}
+	sync; sudo umount "$MNT"
+	sudo python3 "$py" capture "$DEV" "$ino" "$OUT/stale_dinode.bin"
+	sudo mount -o noatime "$DEV" "$MNT"
+	rm -f "$MNT/$name"; sync; sleep 1
+	sudo umount "$MNT"
+	local agblocks bsize
+	agblocks=$(sudo xfs_db -r -c "sb 0" -c "p agblocks" "$DEV" | awk '{print $3}')
+	bsize=$(sudo xfs_db -r -c "sb 0" -c "p blocksize" "$DEV" | awk '{print $3}')
+	INJ_STALE_BYTE=$(( (agblocks - 2) * bsize ))
+	sudo python3 "$py" plant "$DEV" "$OUT/stale_dinode.bin" "$fake" "$INJ_STALE_BYTE" "$@"
+	echo "[inj] stale copy of ino $ino (deleted) planted at byte $INJ_STALE_BYTE as ino $fake"
+}
+
+# inj_zero_all_sbs <dev>: destroy the magic of the primary AND every backup
+# superblock, so no XFS geometry survives on the device.
+inj_zero_all_sbs() {
+	# Geometry fields of the primary SB survive a damaged magic: read them raw.
+	sudo python3 - "$1" <<'PY'
+import struct, sys
+with open(sys.argv[1], "r+b") as f:
+    sb = f.read(512)
+    bs = struct.unpack_from(">I", sb, 4)[0]
+    agb, agc = struct.unpack_from(">II", sb, 84)
+    for a in range(agc):
+        f.seek(a * agb * bs); f.write(b"\0\0\0\0")
+PY
 }

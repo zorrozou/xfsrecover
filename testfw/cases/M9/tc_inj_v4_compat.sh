@@ -13,9 +13,9 @@
 set -eu
 . "$(dirname "$0")/../../inject/inject_common.sh"
 
-TOOL=${TOOL:-/mnt/work/xfs_recover/build/db/xfsrecover}
-MNT=/mnt/work/inj_v4_mnt
-IMG=/mnt/work/inj_v4.img
+TOOL=${TOOL:-${XFSR_BASE:-/mnt/work}/xfs_recover/build/db/xfsrecover}
+MNT=${XFSR_BASE:-/mnt/work}/inj_v4_mnt
+IMG=${XFSR_BASE:-/mnt/work}/inj_v4.img
 sudo mkdir -p "$MNT"
 sudo rm -f "$IMG"; truncate -s 512M "$IMG"
 LO=$(sudo losetup -f --show "$IMG")
@@ -36,7 +36,7 @@ sudo rm -rf "$MNT/d"
 sudo sync
 sudo umount "$MNT"
 
-OUT=/mnt/work/recover_out/inj_v4; sudo rm -rf "$OUT"; mkdir -p "$OUT"
+OUT=${XFSR_BASE:-/mnt/work}/recover_out/inj_v4; sudo rm -rf "$OUT"; mkdir -p "$OUT"
 sudo "$TOOL" -q -r -s -P -X -o "$OUT/RECOVER" "$LO" >"$OUT/log" 2>&1
 RC=$?
 echo "rc=$RC"

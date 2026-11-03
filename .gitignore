@@ -20,3 +20,6 @@ RECOVER/
 /libfrog/crc32selftest
 /libfrog/crc32table.h
 /libfrog/gen_crc32table
+
+# python bytecode from test helpers
+__pycache__/

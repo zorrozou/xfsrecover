@@ -33,9 +33,9 @@ else
 fi
 [ "$_dev_ok" = 1 ] || { echo "device $DEV not allowed"; exit 99; }
 
-TOOL=${TOOL:-/mnt/work/xfs_recover/build/db/xfsrecover}
-MNT=${TARGET_MNT:-/mnt/work/target_m32}
-OUT=${OUT:-${RECOVER_BASE:-/mnt/work/recover_out}/M32}
+TOOL=${TOOL:-${XFSR_BASE:-/mnt/work}/xfs_recover/build/db/xfsrecover}
+MNT=${TARGET_MNT:-${XFSR_BASE:-/mnt/work}/target_m32}
+OUT=${OUT:-${RECOVER_BASE:-${XFSR_BASE:-/mnt/work}/recover_out}/M32}
 NFILES=${NFILES:-60000}
 # xfsrecover runs as root, so its RECOVER/ output is root-owned; use sudo
 # to clean a previous run's output (a plain rm -rf fails with EACCES and,

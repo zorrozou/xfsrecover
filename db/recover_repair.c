@@ -249,9 +249,12 @@ recover_repair_rmap_to_bmbt(recovery_context_t *ctx)
 		struct rmap_owner_bucket *ob = &buckets[i];
 		if (ob->nseg == 0) continue;
 
-		if (inode_already_recovered(ctx, ob->ino)) {
+		/* A live owner's data is reachable through its own inode; RMAP
+		 * rebuilds are only for inodes that are gone or unreadable. */
+		if (recover_is_live(ctx, ob->ino, NULL) ||
+		    inode_already_recovered(ctx, ob->ino)) {
 			if (ctx->flags & RECOV_FLAG_VERBOSE)
-				printf("  G1: ino=%llu already recovered, skip\n",
+				printf("  G1: ino=%llu live or already recovered, skip\n",
 					(unsigned long long)ob->ino);
 			continue;
 		}
@@ -269,21 +272,17 @@ recover_repair_rmap_to_bmbt(recovery_context_t *ctx)
 		ri->extents   = calloc(ob->nseg, sizeof(*ri->extents));
 		if (!ri->extents) { free(ri); continue; }
 
-		uint64_t end_blocks = 0;
 		for (int s = 0; s < ob->nseg; s++) {
 			ri->extents[ri->n_extents].startoff   = ob->segs[s].fileoff;
 			ri->extents[ri->n_extents].startblock = ob->segs[s].startblock;
 			ri->extents[ri->n_extents].blockcount = ob->segs[s].blockcount;
 			ri->extents[ri->n_extents].flag       = ob->segs[s].flags;
 			ri->n_extents++;
-			uint64_t end = ob->segs[s].fileoff + ob->segs[s].blockcount;
-			if (end > end_blocks) end_blocks = end;
 		}
 		ri->nextents  = ri->n_extents;
-		/* No authoritative size from RMAP — output the block-aligned
-		 * superset.  Downstream tools can truncate if metadata gives
-		 * a real size later. */
-		ri->di_size   = end_blocks * mp->m_sb.sb_blocksize;
+		/* No authoritative size from RMAP: bound it by the last non-zero
+		 * byte of the written extents (manifest: size_estimated). */
+		ri->di_size   = recover_estimate_eof(ctx, ri);
 
 		if (ctx->flags & RECOV_FLAG_VERBOSE)
 			printf("  G1: rebuilt ino=%llu nseg=%d size=%llu\n",

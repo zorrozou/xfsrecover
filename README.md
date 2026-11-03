@@ -2,7 +2,7 @@
 
 恢复 XFS 文件系统上误删除或元数据损坏的文件。8 遍扫描 × 7 个恢复通道，元数据路径与物理兜底层层互补——只要 inode 字段 / journal commit / RMAP / 物理 byte 残留至少一个完整，删除或损坏的文件就有机会恢复。
 
-> 2026-10 正确性审查、修复依据与验证范围见 [`docs/audit-2026-10.md`](docs/audit-2026-10.md)。旧测试报告是历史数据，不代表当前版本的恢复保证。
+> 2026-10 正确性审查、修复依据与验证范围见 [`docs/audit-2026-10.md`](docs/audit-2026-10.md)。2026-11 迭代（真实大盘、多种丢失场景）的规划与逐步进展见 [`docs/plan-2026-11.md`](docs/plan-2026-11.md)、[`docs/progress-2026-11.md`](docs/progress-2026-11.md)。旧测试报告是历史数据，不代表当前版本的恢复保证。
 >
 > 详细的恢复召回率见 [`docs/recovery-results.md`](docs/recovery-results.md)；技术架构见 [`docs/architecture.md`](docs/architecture.md)。
 
@@ -36,16 +36,18 @@
 
 ```
 Pass 1   AG 头部 (AGF + AGI + AGFL)
-Pass 2   inobt walk → C1 inode 恢复 + sparse holemask
-Pass 3   BNO 自由空间扫描 → magic dispatch 到 C2/C3/C6/C7
-Pass 4   rmapbt walk → C5 + 孤儿 BMBT/INODE dispatch
+Pass 2   inobt walk → C1 inode 恢复 + 存活 inode 登记；空闲槽位中未清理的 dinode 留待 Pass 7
+Pass 3   一次顺序扫描空闲空间（bnobt 空闲区 + AGFL；bnobt 损坏的 AG 整体纳入；raw 模式为整盘）
+         同时完成：元数据 magic 分派（C2/C3/C7）、dinode 副本收集、签名命中记录、非零段记录
+Pass 4   rmapbt walk → C5 + 非存活 owner 的孤儿 BMBT 分派
 Pass 4.5 refcountbt walk → reflink 共享段 + CoW staging
-Pass 5   journal scan → cycle data 还原 + CIL 解码 → 注入 C1
-         + M11 按 inode generation 和提交 LSN 选择独立候选（不覆盖盘上版本）
-Pass 6   RMAP→BMBT extent 重建 → 兜底拯救物理损坏 inode (G1)
-Pass 7   全盘 dinode magic 扫描 → 捞 inobt-forgotten + journal 残留 (G2)
-Pass 8   全盘连续非 0 段聚合 → photorec 风格兜底，无签名约束 (G4)
+Pass 5   journal scan → 已提交事务 → C4；日志中晚于盘上刷写的 unlink 使"看似存活"的 inode 按已删除处理
+Pass 6   RMAP→BMBT extent 重建 → 只针对 inode 不存活/不可读的 owner (G1)
+Pass 7   dinode 副本（空闲空间、空闲槽位、日志区）→ 只保留仍在空闲空间中的 extent (G2)
+Pass 8   签名雕刻 (C6) + 空闲空间非零段 (G4)：在所有 inode 通道认领块之后发射，不重复输出
 ```
+
+存活文件（已分配且有链接的 inode）默认不会被任何通道导出；文件系统无法挂载时用 `-A` 导出全部文件。
 
 ### 元数据归属与 reflink 感知
 
@@ -71,14 +73,15 @@ sudo ./build/db/xfsrecover [options] <device>
 
 | 选项 | 说明 |
 |---|---|
-| `-r` | 扫描 freed inode 槽位（dirty FS 上提升召回率） |
+| `-r` | 兼容保留：空闲 inode 槽位现在总是会检查 |
+| `-A` | 抢救模式：同时导出存活文件（含真实路径），用于无法挂载的损坏文件系统；主超级块失效时自动开启 |
 | `-s` | 严格元数据校验（CRC、UUID、inode/owner、结构边界） |
 | `-q` | 安静模式（抑制 per-block VERBOSE） |
 | `-J` | 跳过 journal scan (Pass 5) |
 | `-R` | 已有同 generation 的 C1 结果时，不额外输出更新的 journal 候选 |
-| `-P` | 跳过全盘 dinode magic 扫描 (Pass 7 / G2) |
-| `-X` | 跳过连续段聚合扫描 (Pass 8 / G4) |
-| `-F` | force：SB magic 非法时仍跑物理扫描（重格式化 / 异种 FS / SB 损坏） |
+| `-P` | 跳过陈旧 dinode 副本处理 (Pass 7 / G2) |
+| `-X` | 跳过空闲空间非零段输出 (Pass 8 / G4) |
+| `-F` | force：主超级块非法且找不到备份超级块时，以伪造几何跑物理扫描 |
 | `-a/-b/-i` | raw 模式几何覆盖（agcount / blocksize / inode size，配合 `-F`） |
 | `-T <rtdev>` | realtime 设备路径（恢复 rt inode extent） |
 | `-M <MiB>` | 限制复制的数据字节数（稀疏逻辑大小、清单和诊断文本不计入） |
@@ -86,20 +89,24 @@ sudo ./build/db/xfsrecover [options] <device>
 | `-N` | 不读/写 `.checkpoint`（当前重启均重建扫描状态） |
 | `-h / -V` | 帮助 / 版本 |
 
+**超级块损坏/重新格式化**：主超级块非法时，工具先按 mkfs 的默认几何规则在各 AG 起点查找备份超级块（必要时在前 64 GiB 内顺序查找）。找到且设备上没有其他文件系统签名时，用备份超级块跑完整的结构化恢复并自动开启 `-A`；设备已被格式化为其他文件系统（libblkid 识别 ext4/btrfs 等）时，用原 XFS 几何做物理扫描。
+
+**退出码**：0 成功；1 无法开始（参数、设备或超级块问题）；2 已完成扫描但有输出错误（如输出盘写满），结果不完整。
+
 ### 推荐参数
 
 ```bash
-# 一般场景（默认含 G2/G4 全盘兜底）
-sudo ./build/db/xfsrecover -q -r -s /dev/sdb1
+# 误删除（默认只导出已删除/丢失的文件，不复制存活文件）
+sudo ./build/db/xfsrecover -q -o /path/to/out /dev/sdb1
 
-# 指定输出目录；中断后重跑会重新扫描并重建完整清单
-sudo ./build/db/xfsrecover -q -r -s -o /path/to/out /dev/sdb1
+# 文件系统损坏、无法挂载：导出全部文件（含真实路径）
+sudo ./build/db/xfsrecover -q -A -o /path/to/out /dev/sdb1
 
-# 快速模式（跳过 G2+G4 物理扫描，仅当确信没经过 clean rm + clean umount 时）
-sudo ./build/db/xfsrecover -q -r -s -P -X /dev/sdb1
+# 快速模式（跳过 G2 与 G4）
+sudo ./build/db/xfsrecover -q -P -X -o /path/to/out /dev/sdb1
 
-# SB 损坏 / 重格式化 / 异种 FS
-sudo ./build/db/xfsrecover -q -F /dev/sdb1
+# 超级块损坏 / 重格式化：先直接运行；找不到备份超级块时再加 -F
+sudo ./build/db/xfsrecover -q -o /path/to/out /dev/sdb1
 ```
 
 源设备以只读方式打开；输出应位于独立文件系统。工具拒绝输出到源块设备承载的文件系统，或把源镜像放在输出目录中。恢复文件使用私有权限创建。
@@ -115,7 +122,7 @@ RECOVER/
 ├── xattr/             C7 xattr leaf + remote 值
 ├── cow_blocks/        CoW staging 段 dump
 ├── tree/              合成的目录树（软链到 files/...）
-├── raw/               G4 物理段聚合输出（seg_AG{n}_off{startblk}_len{N}.bin）
+├── raw/               G4 空闲空间中未被其他通道认领的非零段（seg_AG{n}_off{agbno}_len{N}.bin）
 ├── manifest.json      统一恢复清单（ino / type / size / path / channel stats）
 ├── refcount_dump.txt  reflink 共享段 + CoW 段
 ├── rmap_dump.txt      C5 RMAP 反向映射

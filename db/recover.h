@@ -21,7 +21,7 @@ enum {
 
 static inline const char *del_tier_name(int tier) {
 	switch (tier) {
-	case DEL_NONE:      return "none";
+	case DEL_NONE:      return "live";
 	case DEL_LOW:       return "low";
 	case DEL_MEDIUM:    return "medium";
 	case DEL_HIGH:      return "high";
@@ -126,6 +126,33 @@ struct ino_lsn_map {
 	size_t count;
 };
 
+/* Sparse bitmap over linear data-device blocks.  Chunks of
+ * CLAIM_CHUNK_BLOCKS bits are allocated on first use, so memory follows
+ * the claimed footprint rather than the device size. */
+#define CLAIM_CHUNK_SHIFT  20
+#define CLAIM_CHUNK_BLOCKS (1ULL << CLAIM_CHUNK_SHIFT)
+struct block_bitmap {
+	uint64_t  nblocks;
+	uint64_t **chunks;
+	size_t    nchunks;
+};
+
+/* A linear data-device block range [start, start + len). */
+struct block_range { uint64_t start, len; };
+struct range_list {
+	struct block_range *r;
+	size_t n, cap;
+};
+
+/* Carving hit recorded during the free-space sweep and emitted after all
+ * metadata channels have claimed their blocks.  avail = blocks remaining
+ * in the free region that contains start (carving never crosses it). */
+struct carve_hit { uint64_t start, avail; int sig; };
+
+/* Dinode found by the sweep (or in a free inobt slot: home = 1); processed
+ * in Pass 7 once C1/C4/C5, the live set and free space are known. */
+struct dinode_hit { uint64_t byteoff; char *raw; int home; };
+
 /* ─── Recovery context (the "master struct") ─── */
 typedef struct {
 	struct xfs_mount *mp;
@@ -139,7 +166,7 @@ typedef struct {
 #define RECOV_FLAG_HAS_JOURNAL   (1 << 1)
 #define RECOV_FLAG_VERBOSE       (1 << 2)
 #define RECOV_FLAG_NO_CARVE      (1 << 3)
-#define RECOV_FLAG_SCAN_FREED    (1 << 4)  /* M1: also scan freed inode slots */
+/* (1 << 4) was RECOV_FLAG_SCAN_FREED: freed inobt slots are always examined */
 #define RECOV_FLAG_STRICT_VERIFY (1 << 5)  /* M1: reject inodes failing dinode_verify_fast */
 #define RECOV_FLAG_NO_JOURNAL    (1 << 6)  /* M2: skip journal scan (debug/M5) */
 #define RECOV_FLAG_HAS_REFLINK   (1 << 7)  /* M7: refcount btree present */
@@ -150,6 +177,10 @@ typedef struct {
 #define RECOV_FLAG_RAW_SCAN      (1 << 12) /* R1: raw/force mode — SB invalid or foreign FS;
 					    * skip structured Pass 1-6, run only G2+G4
 					    * over the whole device with fabricated geometry. */
+#define RECOV_FLAG_SALVAGE_ALL   (1 << 14) /* -A: also export live files (damaged,
+					    * unmountable filesystem) */
+#define RECOV_FLAG_RAW_TRUSTED_SB (1 << 13) /* raw scan, but the geometry and UUID
+					     * come from a surviving backup SB */
 
 	/* collected during Pass 1 */
 	struct {
@@ -181,18 +212,27 @@ typedef struct {
 	} *dir_entries;
 	int             dir_entry_count;
 	int             dir_entry_cap;
+	/* ino -> index+1 of its first dir_entries[] record (O(1) lookups). */
+	struct ino_lsn_map dir_index;
 
-	/* M6 — claimed (startblock, len) interval set, used to dedup
-	 * across C1/C2/C6 so the same physical region isn't recovered
-	 * multiple times.  owner is the claiming inode (0 = unknown, for
-	 * C2/C6) so that B4 can release a superseded C1 inode's claims. */
-	struct claimed_extent {
-		xfs_fsblock_t start;
-		xfs_filblks_t len;
-		xfs_ino_t      owner;
-	} *claimed;
-	int             claimed_count;
-	int             claimed_cap;
+	/* M6 — claimed linear data-device blocks, used to dedup across
+	 * channels so the same physical region isn't recovered twice. */
+	struct block_bitmap claims;
+
+	/* Inodes that Pass 2 found allocated and in use: ino -> generation.
+	 * Physical and metadata backstops must not re-export live files. */
+	struct ino_lsn_map live_inos;
+
+	/* Space the physical channels examine: free extents from the bnobt
+	 * (or whole AGs whose free-space metadata is unreadable, or the whole
+	 * device in raw mode).  Sorted by start after Pass 3. */
+	struct range_list scan_space;
+	/* Non-zero runs seen inside scan_space (G4 candidates). */
+	struct range_list segments;
+	struct carve_hit *carve_hits;
+	size_t          carve_hit_count, carve_hit_cap;
+	struct dinode_hit *dinode_hits;
+	size_t          dinode_hit_count, dinode_hit_cap;
 	/* M8 — checkpoint state.  Each completed pass is recorded so
 	 * that a restart can skip ahead.  passes_done is a bitmap of
 	 * pass indices (0..7).  start_time captures when the *current
@@ -226,23 +266,18 @@ typedef struct {
 	 * main()'s memset; freed via ino_lsn_map_free. */
 	struct ino_lsn_map recovered_inos;
 
-	/* D7 — finer-grained resume: next AG to process within Pass 3 (the
-	 * slow per-AG free-space scan).  Persisted in .checkpoint so a crash
-	 * mid-Pass-3 resumes at the last completed AG instead of AG 0. */
-	uint32_t cp_pass3_ag;
-
 	/* D5 — set of inode owners that have data-fork rmap records, for the
 	 * post-recovery consistency cross-check (orphaned extents: rmap maps
-	 * an inode's data but the inode itself was not recovered). */
-	xfs_ino_t *rmap_owners;
-	int      rmap_owner_count;
-	int      rmap_owner_cap;
+	 * an inode's data but the inode itself was neither live nor recovered). */
+	struct ino_lsn_map rmap_owners;
 } recovery_context_t;
 
 /* ─── API ─── */
 
 /* recover_scan.c — main entry point */
 int run_recovery(recovery_context_t *ctx);
+/* Sequentially examine every range of ctx->scan_space (Pass 3 / raw). */
+int recover_sweep_space(recovery_context_t *ctx);
 
 /* recover_inode.c — C1 inode classification + extent walk */
 int recover_inode_process(recovery_context_t *ctx,
@@ -250,13 +285,13 @@ int recover_inode_process(recovery_context_t *ctx,
 			  xfs_ino_t ino,
 			  xfs_agnumber_t agno,
 			  uint32_t ag_offset,
-			  uint32_t inode_index);
-int recover_inode_walk_extents(recovery_context_t *ctx,
-			       recovered_inode_t *ri,
-			       struct xfs_dinode *dip);
+			  uint32_t inode_index,
+			  int slot_free);
 /* G2 physscan BTREE support (exposed from recover_inode.c). */
 int walk_extents_btree(recovery_context_t *ctx, recovered_inode_t *ri,
 		      struct xfs_dinode *dip);
+void recover_dir_inode_names(recovery_context_t *ctx, struct xfs_dinode *dip,
+			     xfs_ino_t ino);
 int recover_inode_local(recovery_context_t *ctx,
 			recovered_inode_t *ri,
 			struct xfs_dinode *dip);
@@ -270,6 +305,8 @@ int recover_bmbt_process(recovery_context_t *ctx,
 /* recover_dir.c — C3 orphan directory block processing */
 int recover_dir_process(recovery_context_t *ctx, void *buf,
 			xfs_agnumber_t agno, xfs_agblock_t agbno);
+int recover_dir_add_entry(recovery_context_t *ctx, xfs_ino_t ino,
+			  xfs_ino_t parent_ino, const char *name, int namelen);
 
 /* recover_rmap.c — C5 RMAP btree walk (Pass 4) */
 int recover_rmap_walk(recovery_context_t *ctx);
@@ -280,15 +317,25 @@ int recover_refcount_walk(recovery_context_t *ctx);
 /* recover_repair.c — M9/G1 RMAP→BMBT extent reconstruction (B5: dedup'd). */
 int recover_repair_rmap_to_bmbt(recovery_context_t *ctx);
 
-/* recover_physscan.c — G2 full-device dinode magic scan (Pass 7) */
+/* recover_physscan.c — G2: process dinodes found by the sweep + log region (Pass 7) */
 int recover_phys_scan(recovery_context_t *ctx);
+/* Sweep helper: remember a plausible dinode at device byte offset byteoff. */
+void recover_dinode_hit(recovery_context_t *ctx, const void *dip, uint64_t byteoff);
+/* Free inobt slot that still holds an uncleared dinode (stale cluster). */
+void recover_dinode_home_hit(recovery_context_t *ctx, const void *dip, xfs_ino_t ino);
+/* Blocks from blk that are known free (whole device in raw mode), capped
+ * at len; 0 if blk itself is allocated.  Valid after Pass 3. */
+uint64_t recover_free_run(recovery_context_t *ctx, uint64_t blk, uint64_t len);
 
-/* recover_segscan.c — G4 continuous non-zero segment aggregation (Pass 8) */
+/* recover_segscan.c — G4: emit non-zero free-space runs not claimed by any
+ * other channel (Pass 8). */
 int recover_seg_scan(recovery_context_t *ctx);
 
-/* recover_carve.c — C6 file signature carving */
-int recover_carve_check(recovery_context_t *ctx, void *buf,
-		xfs_agnumber_t agno, xfs_agblock_t agbno);
+/* recover_carve.c — C6 file signature carving.  The sweep records hits via
+ * recover_carve_match(); recover_carve_emit_all() writes them after every
+ * metadata channel has claimed its blocks. */
+int recover_carve_match(const void *buf, int bsize);
+int recover_carve_emit_all(recovery_context_t *ctx);
 
 /* recover_attr.c — C7 symlink + xattr recovery */
 int recover_symlink_process(recovery_context_t *ctx, void *buf,
@@ -307,29 +354,48 @@ int recover_output_inode(recovery_context_t *ctx, recovered_inode_t *ri);
 int recover_bmdr_walk(recovery_context_t *ctx, recovered_inode_t *ri,
 		struct xfs_bmdr_block *root, int fork_size);
 int recover_write_inode_data(recovery_context_t *ctx, recovered_inode_t *ri, int fd);
+uint64_t recover_estimate_eof(recovery_context_t *ctx, const recovered_inode_t *ri);
 int recover_output_finish(recovery_context_t *ctx);
 int manifest_add_file(recovery_context_t *ctx, int type,
 		xfs_ino_t ino, const char *name, const char *path, uint64_t size);
 const char *dir_lookup_name(recovery_context_t *ctx, xfs_ino_t ino);
 
-/* M6 — claim a LINEAR data-device block region; returns 1 if newly claimed,
- * 0 if any overlap with previously claimed regions (caller should skip).
- * owner is the claiming inode (0 = unknown, e.g. C2/C6). */
+/* M6 — claims over LINEAR data-device blocks.
+ * recover_claim_extent: returns 1 and claims the range if no block of it was
+ *   claimed before, else 0 (nothing changes).  owner is informational.
+ * recover_claim_force: claims the range unconditionally (authoritative
+ *   inode-based output wins over earlier heuristic claims).
+ * recover_block_claimed: 1 if blk is claimed. */
 int recover_claim_extent(recovery_context_t *ctx,
 		xfs_fsblock_t start, xfs_filblks_t len, xfs_ino_t owner);
+void recover_claim_force(recovery_context_t *ctx, uint64_t start, uint64_t len);
+void recover_unclaim_extent(recovery_context_t *ctx, uint64_t start, uint64_t len);
+int recover_block_claimed(recovery_context_t *ctx, uint64_t blk);
 
-/* B4 — release all claims owned by ino (used when a journal replay
- * supersedes a C1 inode whose old extent map should no longer block
- * C2/C6 from recovering those regions). */
-void recover_unclaim_ino(recovery_context_t *ctx, xfs_ino_t ino);
+/* recover_space.c — pure block-set helpers (libc only, unit-tested). */
+int  bitmap_init(struct block_bitmap *bm, uint64_t nblocks);
+void bitmap_free(struct block_bitmap *bm);
+int  bitmap_test_any(const struct block_bitmap *bm, uint64_t start, uint64_t len);
+int  bitmap_set(struct block_bitmap *bm, uint64_t start, uint64_t len);
+void bitmap_clear(struct block_bitmap *bm, uint64_t start, uint64_t len);
+int  range_list_add(struct range_list *rl, uint64_t start, uint64_t len);
+void range_list_normalize(struct range_list *rl);  /* sort + merge overlaps */
+void range_list_free(struct range_list *rl);
+
+/* Live-inode registry filled by Pass 2. */
+void recover_live_record(recovery_context_t *ctx, xfs_ino_t ino, uint32_t gen);
+int  recover_is_live(recovery_context_t *ctx, xfs_ino_t ino, uint32_t *gen);
+/* The journal proves this "live" disk inode was unlinked afterwards. */
+void recover_live_revoke(recovery_context_t *ctx, xfs_ino_t ino);
+/* Re-read an on-disk inode and recover it as deleted (journal-unlinked). */
+int  recover_inode_reread(recovery_context_t *ctx, xfs_ino_t ino);
+#define SLOT_ALLOCATED        0
+#define SLOT_FREE             1
+#define SLOT_JOURNAL_UNLINKED 2
 
 /* M8 — progress + checkpoint (recover_correlate.c). */
 void recover_progress(recovery_context_t *ctx, const char *fmt, ...);
 void recover_pass_done(recovery_context_t *ctx, int pass_idx);
-/* D7: persist intra-pass progress (Pass 3 next-AG) without marking the
- * pass complete, so a crash resumes mid-pass. */
-void recover_checkpoint_progress(recovery_context_t *ctx, int pass_idx,
-				  uint32_t ag);
 int  recover_checkpoint_load(recovery_context_t *ctx);
 void recover_checkpoint_clear(recovery_context_t *ctx);
 /* F6: install SIGINT/SIGTERM handlers for graceful checkpoint-and-exit. */
@@ -346,11 +412,6 @@ void recover_disk_lsn_record(recovery_context_t *ctx,
 		xfs_ino_t ino, uint64_t di_lsn);
 int  recover_disk_lsn_lookup(recovery_context_t *ctx,
 		xfs_ino_t ino, uint64_t *out_lsn);
-/* Re-emit a recovered inode that was previously output by Pass 2 but
- * is now superseded by a journal replay (LSN newer).  Removes the old
- * manifest entry for this ino (type C1) and re-runs the C1 output path. */
-int  recover_replace_inode(recovery_context_t *ctx, recovered_inode_t *ri);
-
 /* shared buffer helper */
 struct xfs_buf *read_meta_buf(struct xfs_mount *mp, xfs_daddr_t daddr, int nbbs);
 
@@ -363,7 +424,13 @@ struct xfs_buf *read_meta_buf(struct xfs_mount *mp, xfs_daddr_t daddr, int nbbs)
  *   "..", and any name containing '/'). */
 int  mkdir_p(const char *path, mode_t mode);
 int recover_open_output(const char *path, mode_t mode);
+/* Count of output-side failures (open/write/rename/close) in this run, and a
+ * flag set once the output filesystem reported ENOSPC/EDQUOT. */
+extern unsigned long recover_output_errors;
+extern int recover_output_full;
+void recover_note_output_error(int err);
 FILE *recover_fopen_output(const char *path);
+int recover_fclose_output(FILE *f);
 int  path_segment_safe(const char *name);
 /* B8: write s to fp with JSON string escaping (caller emits the quotes). */
 void json_fwrite(FILE *fp, const char *s);
@@ -379,6 +446,7 @@ void ino_lsn_map_insert(struct ino_lsn_map *m, uint64_t ino, uint64_t lsn);
 int  ino_lsn_map_lookup(const struct ino_lsn_map *m, uint64_t ino, uint64_t *out);
 /* F3: O(1) test for whether <ino> has already been emitted to the manifest. */
 int  recover_ino_already_output(recovery_context_t *ctx, xfs_ino_t ino);
+int  recover_ino_gen_output(recovery_context_t *ctx, xfs_ino_t ino, uint32_t gen);
 
 /* B5: returns 1 once the recovered-output quota (ctx->max_output_bytes)
  * has been reached; 0 when unlimited or not yet reached.  Channels poll
@@ -387,6 +455,8 @@ int recover_quota_exceeded(recovery_context_t *ctx);
 
 /* D5: record an inode owner seen in the rmap btree (data-fork extents). */
 void rmap_owner_record(recovery_context_t *ctx, xfs_ino_t ino);
+/* Release every per-run allocation held by the context. */
+void recover_context_free(recovery_context_t *ctx);
 
 /* B6: verify the CRC of a V5 metadata block (or returns 1 for v2 / unknown
  * magics that carry no CRC).  magic = 4-byte field at offset 0; magic8 =

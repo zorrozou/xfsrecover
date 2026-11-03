@@ -13,8 +13,8 @@
 set -eu
 . "$(dirname "$0")/../../inject/inject_common.sh"
 
-TOOL=${TOOL:-/mnt/work/xfs_recover/build/db/xfsrecover}
-IMG=/mnt/work/inj_seg.img
+TOOL=${TOOL:-${XFSR_BASE:-/mnt/work}/xfs_recover/build/db/xfsrecover}
+IMG=${XFSR_BASE:-/mnt/work}/inj_seg.img
 sudo rm -f "$IMG"
 truncate -s 512M "$IMG"
 LO=$(sudo losetup -f --show "$IMG")
@@ -25,7 +25,7 @@ NEW=$(( 512 * 1024 * 1024 - 2048 ))
 truncate -s "$NEW" "$IMG"
 LO=$(sudo losetup -f --show "$IMG")
 
-OUT=/mnt/work/recover_out/inj_seg; sudo rm -rf "$OUT"; mkdir -p "$OUT"
+OUT=${XFSR_BASE:-/mnt/work}/recover_out/inj_seg; sudo rm -rf "$OUT"; mkdir -p "$OUT"
 # Pass 8 (segscan) must run: -P skips phys scan, but NOT segscan.
 timeout 90 sudo "$TOOL" -q -r -s -P -o "$OUT/RECOVER" "$LO" > "$OUT/recover.log" 2>&1
 rc=$?

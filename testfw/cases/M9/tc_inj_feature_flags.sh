@@ -10,8 +10,8 @@
 set -eu
 . "$(dirname "$0")/../../inject/inject_common.sh"
 
-TOOL=${TOOL:-/mnt/work/xfs_recover/build/db/xfsrecover}
-IMG=/mnt/work/inj_feat.img
+TOOL=${TOOL:-${XFSR_BASE:-/mnt/work}/xfs_recover/build/db/xfsrecover}
+IMG=${XFSR_BASE:-/mnt/work}/inj_feat.img
 sudo rm -f "$IMG"; truncate -s 1G "$IMG"
 LO=$(sudo losetup -f --show "$IMG")
 
@@ -26,17 +26,30 @@ echo "$log" | grep -q "^SB features:" && check 1 1 "default fs: feature report p
 echo "$log" | grep -q "NREXT64" && check 1 1 "default fs: NREXT64 decoded" || check 0 1 "default fs: NREXT64 decoded"
 echo "$log" | grep -q "WARNING: unknown" && check 0 1 "default fs: no unknown-feature warning" || check 1 1 "default fs: no unknown-feature warning"
 
-# 2. Set a truly-unknown incompat bit (0x10) via xfs_db: tool must WARN and
-#    still exit 0 (graceful degrade, no crash).
+# 2. Set a truly-unknown incompat bit (bit 31) via xfs_db: tool must WARN and
+#    still exit 0 (graceful degrade, no crash).  NEEDSREPAIR (0x10) is a known
+#    bit and must be reported as damage, not as unknown.
 sudo mkfs.xfs -f "$LO" >/dev/null 2>&1
-sudo xfs_db -x -c "sb 0" -c "write features_incompat 0x1b" "$LO" >/dev/null 2>&1
-sudo rm -rf /mnt/work/recover_out/inj_feat; mkdir -p /mnt/work/recover_out/inj_feat
-sudo rm -f /mnt/work/feat_unknown.log
-sudo "$TOOL" -q -N -P -X -o /mnt/work/recover_out/inj_feat/RECOVER "$LO" > /mnt/work/feat_unknown.log 2>&1
+# xfs_db's write verifier rejects unknown bits: patch the primary SB and
+# recompute its CRC directly (sb_features_incompat @216, sb_crc @224).
+sudo env INJ_PYDIR="$(cd "$(dirname "$0")/../../inject" && pwd)" python3 - "$LO" <<'PY'
+import os, sys, struct
+sys.dont_write_bytecode = True; sys.path.insert(0, os.environ["INJ_PYDIR"]); from xfs_crc import fix_crc
+with open(sys.argv[1], "r+b") as f:
+    sb = bytearray(f.read(512))
+    v = struct.unpack_from(">I", sb, 216)[0] | 0x80000010
+    struct.pack_into(">I", sb, 216, v)
+    fix_crc(sb, 224)
+    f.seek(0); f.write(sb)
+PY
+sudo rm -rf ${XFSR_BASE:-/mnt/work}/recover_out/inj_feat; mkdir -p ${XFSR_BASE:-/mnt/work}/recover_out/inj_feat
+sudo rm -f ${XFSR_BASE:-/mnt/work}/feat_unknown.log
+sudo "$TOOL" -q -N -P -X -o ${XFSR_BASE:-/mnt/work}/recover_out/inj_feat/RECOVER "$LO" > ${XFSR_BASE:-/mnt/work}/feat_unknown.log 2>&1
 rc=$?
-log=$(cat /mnt/work/feat_unknown.log)
+log=$(cat ${XFSR_BASE:-/mnt/work}/feat_unknown.log)
 check 0 $rc "unknown-incompat fs: tool exits cleanly (rc=0)"
-echo "$log" | grep -q "WARNING: unknown incompat bits 0x10" && check 1 1 "unknown-incompat fs: warning printed" || check 0 1 "unknown-incompat fs: warning printed"
+echo "$log" | grep -q "WARNING: unknown incompat bits 0x80000000" && check 1 1 "unknown-incompat fs: warning printed" || check 0 1 "unknown-incompat fs: warning printed"
+echo "$log" | grep -q "NEEDSREPAIR set" && check 1 1 "NEEDSREPAIR reported as damage" || check 0 1 "NEEDSREPAIR reported as damage"
 
 sudo losetup -d "$LO" 2>/dev/null || true
 sudo rm -f "$IMG"

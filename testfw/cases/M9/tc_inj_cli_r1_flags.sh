@@ -8,8 +8,8 @@
 set -eu
 . "$(dirname "$0")/../../inject/inject_common.sh"
 
-TOOL=${TOOL:-/mnt/work/xfs_recover/build/db/xfsrecover}
-IMG=/mnt/work/inj_cli_r1.img
+TOOL=${TOOL:-${XFSR_BASE:-/mnt/work}/xfs_recover/build/db/xfsrecover}
+IMG=${XFSR_BASE:-/mnt/work}/inj_cli_r1.img
 sudo rm -f "$IMG"; truncate -s 512M "$IMG"
 LO=$(sudo losetup -f --show "$IMG")
 sudo mkfs.xfs -f "$LO" >/dev/null 2>&1
@@ -31,7 +31,7 @@ done
 
 # --- valid -a/-b/-i with -F on a bad-SB image → raw mode, rc=0 ---
 sudo dd if=/dev/zero of="$LO" bs=1 count=4 conv=notrunc 2>/dev/null
-OUT=/mnt/work/recover_out/inj_cli_r1; sudo rm -rf "$OUT"; mkdir -p "$OUT"
+OUT=${XFSR_BASE:-/mnt/work}/recover_out/inj_cli_r1; sudo rm -rf "$OUT"; mkdir -p "$OUT"
 rc=0
 sudo "$TOOL" -q -F -a 1 -b 4096 -i 256 -o "$OUT/RECOVER" "$LO" >/dev/null 2>&1 || rc=$?
 check 0 $rc "raw mode -F -a 1 -b 4096 -i 256 → rc=0"

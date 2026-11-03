@@ -63,9 +63,9 @@ struct.pack_into(">Q", xat, 48, 12345)              # owner
 # LOCAL entry: name "myattr" (6), value 4 bytes -> name_local at block bottom
 #   name_local: valuelen(2) namelen(1) nameval[] ; sizeof = 4 (nameval[1])
 local_name = b"myattr"
-local_rec = struct.pack(">HB", 4, len(local_name)) + local_name  # valuelen,namelen,name
-# bounds check in code: nameidx + sizeof(name_local)=4 + namelen <= bsize
-local_idx = bsize - 4 - len(local_name)
+local_rec = struct.pack(">HB", 4, len(local_name)) + local_name + b"VALU"  # valuelen,namelen,name,value
+# bounds check in code: nameidx + 3 + namelen + valuelen <= bsize
+local_idx = bsize - len(local_rec)
 # REMOTE entry: name "bigattr" (7)
 #   name_remote: valueblk(4) valuelen(4) namelen(1) name[] ; sizeof = 10
 remote_name = b"bigattr"
@@ -88,7 +88,7 @@ with open(dev, "r+b") as f:
 print("[inj] crafted symlink + attr-leaf blocks")
 PY
 
-OUT=/mnt/work/recover_out/inj_attr_craft
+OUT=${XFSR_BASE:-/mnt/work}/recover_out/inj_attr_craft
 sudo rm -rf "$OUT"; mkdir -p "$OUT"
 INJ_RC=0
 # NO -s (crafted blocks have bad CRC; strict would skip).  -P -X for speed.

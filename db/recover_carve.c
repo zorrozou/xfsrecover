@@ -24,9 +24,9 @@
  *   - lucene : Lucene/ES segment files (CODEC_MAGIC 0x3fd76c17). Covers
  *              Elasticsearch/Lucene .cfs/.cfe/.si/.liv/.fdt/... dropped by
  *              `DELETE`/shard relocation.  Self-contained segment → cap only.
- *   - innodb : MySQL/InnoDB tablespace .ibd page 0.  Detected by the FSP
- *              header (FSP_NOT_UNUSED@42==0 + plausible FSP_SIZE@46); total
- *              extent computed from FSP_SIZE * innodb_page_size.
+ *   - innodb : MySQL/InnoDB tablespace .ibd page 0.  Detected by the FIL
+ *              page type FSP_HDR and the duplicated space id; total extent
+ *              computed from FSP_SIZE * page size (from the FSP flags).
  *   - pgwal  : PostgreSQL WAL segment (xlp_magic 0xD110 @0).  16 MB segment.
  *   - pgheap : PostgreSQL heap/main-fork page (pd_pagesize_version 0x2004 LE
  *              @18 + sane pd_lower/pd_upper).  Heuristic; identifies 8K pages.
@@ -183,17 +183,16 @@ sqlite_total_blocks(const uint8_t *h, int fs_bsize)
 	return (int)((total_bytes + fs_bsize - 1) / fs_bsize);
 }
 
-/* InnoDB .ibd page 0.  fil_page_t is 38 bytes (FIL_PAGE_DATA); the FSP header
- * follows:
- *   @38 FSP_SPACE_ID (4 BE)
- *   @42 FSP_NOT_USED (4)        — must be 0
- *   @46 FSP_SIZE      (4 BE)    — total pages in the tablespace
- * The magic prefilter already checked @42..45 == 0.  Here we confirm page 0
- * (fil_page_offset@0 == 0) and a plausible FSP_SIZE. */
-#define INNODB_FIL_PAGE_DATA   38
-#define INNODB_FSP_NOT_USED    (INNODB_FIL_PAGE_DATA + 4)   /* 42 */
-#define INNODB_FSP_SIZE        (INNODB_FIL_PAGE_DATA + 8)   /* 46 */
-#define INNODB_PAGE_SIZE       16384   /* default page size; can be 4K..64K */
+/* InnoDB .ibd page 0 (FIL header + FSP header):
+ *   @0  FIL_PAGE_SPACE_OR_CHKSUM — checksum on every modern tablespace
+ *   @4  FIL_PAGE_OFFSET   (4 BE) — page number, 0 for the FSP_HDR page
+ *   @24 FIL_PAGE_TYPE     (2 BE) — FIL_PAGE_TYPE_FSP_HDR = 8
+ *   @34 FIL_PAGE_SPACE_ID (4 BE) — repeated at FSP_SPACE_ID @38
+ *   @42 FSP_NOT_USED (0)  @46 FSP_SIZE (pages)  @54 FSP_SPACE_FLAGS
+ * The page size comes from the flags: MariaDB full_crc32 tablespaces set
+ * the marker bit 4 and keep log2(size/512) in bits 0-3; the classic format
+ * keeps it in bits 6-9 (0 = 16 KiB). */
+#define INNODB_FSP_SIZE        46
 
 static uint32_t
 be32_at(const uint8_t *b, int off)
@@ -202,22 +201,33 @@ be32_at(const uint8_t *b, int off)
 	       ((uint32_t)b[off+2] << 8) | b[off+3];
 }
 
+static uint32_t
+innodb_page_size(const uint8_t *b)
+{
+	uint32_t flags = be32_at(b, 54);
+	uint32_t ssize = (flags & 0x10) ? (flags & 0xf) : ((flags >> 6) & 0xf);
+	return ssize ? 512U << ssize : 16384;
+}
+
 static int
 innodb_validate(const uint8_t *b, int bsize)
 {
-	if (bsize < INNODB_FSP_SIZE + 4) return 0;
-	if (be32_at(b, 0) != 0) return 0;            /* page 0 */
+	if (bsize < 64) return 0;
+	if (be32_at(b, 4) != 0) return 0;                    /* page 0 */
+	if (((b[24] << 8) | b[25]) != 8) return 0;            /* FSP_HDR */
+	if (be32_at(b, 34) != be32_at(b, 38)) return 0;       /* space id */
+	uint32_t page = innodb_page_size(b);
 	uint32_t fsp_size = be32_at(b, INNODB_FSP_SIZE);
-	/* 1 page .. 64 GB (16M pages * 4K) — carve scope sanity */
-	if (fsp_size == 0 || fsp_size > 16U*1024*1024) return 0;
+	if (page < 4096 || page > 65536) return 0;
+	/* 1 page .. 64 GiB — carve scope sanity */
+	if (fsp_size == 0 || (uint64_t)fsp_size * page > (64ULL << 30)) return 0;
 	return 1;
 }
 
 static int
 innodb_total_blocks(const uint8_t *h, int fs_bsize)
 {
-	uint32_t fsp_size = be32_at(h, INNODB_FSP_SIZE);
-	uint64_t bytes = (uint64_t)fsp_size * INNODB_PAGE_SIZE;
+	uint64_t bytes = (uint64_t)be32_at(h, INNODB_FSP_SIZE) * innodb_page_size(h);
 	return (int)((bytes + fs_bsize - 1) / fs_bsize);
 }
 
@@ -371,7 +381,7 @@ static const file_sig_t signatures[] = {
 	{ "rpm",   (const uint8_t *)"\xed\xab\xee\xdb", 4, 0, 65536, rpm_validate, NULL, NULL, NULL, NULL }, /* RPM package lead */
 	/* R2 — database signatures */
 	{ "lucene",(const uint8_t *)"\x3f\xd7\x6c\x17", 4, 0, 8192, NULL, NULL, NULL }, /* Lucene/ES segment */
-	{ "innodb",(const uint8_t *)"\x00\x00\x00\x00", 4, INNODB_FSP_NOT_USED, 65536,
+	{ "innodb",(const uint8_t *)"\x00\x08", 2, 24, 4194304,
 		innodb_validate, innodb_total_blocks, NULL },                        /* MySQL .ibd page0 */
 	{ "pgwal", (const uint8_t *)"\xd1", 1, 1, 4096, pgwal_validate, NULL, NULL }, /* PostgreSQL WAL (0xD1xx family) */
 	{ "pgheap",(const uint8_t *)"\x04\x20", 2, 18, 4096, pgheap_validate, NULL, NULL }, /* PG heap page */
@@ -380,120 +390,134 @@ static const file_sig_t signatures[] = {
 
 /* ─── Public entry ─── */
 
+/* Index of the first signature that matches the block, or -1. */
 int
-recover_carve_check(recovery_context_t *ctx, void *buf,
-		     xfs_agnumber_t agno, xfs_agblock_t agbno)
+recover_carve_match(const void *buf, int bsize)
 {
-	struct xfs_mount *mp = ctx->mp;
-	const file_sig_t *sig;
-	const uint8_t *data = (const uint8_t *)buf;
-	char outpath[4096];
-	int bsize = mp->m_sb.sb_blocksize;
-	int outfd;
-
-	if (ctx->flags & RECOV_FLAG_NO_CARVE)
-		return 0;
-
-	for (sig = signatures; sig->name; sig++) {
-		if (memcmp(data + sig->offset, sig->magic, sig->mlen) != 0)
+	const uint8_t *data = buf;
+	for (int i = 0; signatures[i].name; i++) {
+		const file_sig_t *sig = &signatures[i];
+		if (sig->offset + sig->mlen > bsize ||
+		    memcmp(data + sig->offset, sig->magic, sig->mlen) != 0)
 			continue;
-
 		/* Optional deeper validation beyond the magic prefilter. */
 		if (sig->validate && !sig->validate(data, bsize))
 			continue;
+		return i;
+	}
+	return -1;
+}
 
-		/* B5: respect the output quota — stop carving. */
-		if (recover_quota_exceeded(ctx))
-			return 0;
+/* Write one carve candidate.  The length is bounded by the format (exact
+ * size / terminator / cap), by the free region that contained the header,
+ * and by the first block another channel already recovered. */
+static int
+carve_emit(recovery_context_t *ctx, const struct carve_hit *hit,
+	   uint64_t next_hit)
+{
+	struct xfs_mount *mp = ctx->mp;
+	const file_sig_t *sig = &signatures[hit->sig];
+	int bsize = mp->m_sb.sb_blocksize;
+	uint64_t base_fsb = hit->start;
+	xfs_agnumber_t agno = base_fsb / mp->m_sb.sb_agblocks;
+	xfs_agblock_t agbno = base_fsb % mp->m_sb.sb_agblocks;
+	char relpath[512], outpath[4096], mname[256];
 
-		/* M6 dedup: if THIS block is already claimed by C1/C2 we
-		 * skip carving — the file's owner inode wins.  Note that
-		 * carving is best-effort across many blocks so we only
-		 * check the starting block here. */
-		{
-			xfs_fsblock_t fsb =
-				(xfs_fsblock_t)agno * mp->m_sb.sb_agblocks + agbno;
-			if (!recover_claim_extent(ctx, fsb, 1, 0)) {
-				if (ctx->flags & RECOV_FLAG_VERBOSE)
-					printf("  C6: skip carve (claimed) "
-						"%s @ag=%u agbno=%u\n",
-						sig->name, agno, agbno);
-				return 0;
-			}
-		}
-
-		/* Match found — open output file (filename uses ag/agbno
-		 * since carving doesn't know the original ino). */
-		snprintf(outpath, sizeof(outpath),
-			"%s/files/carve_%u_%u_%s.%s",
-			ctx->output_dir, agno, agbno,
-			sig->name, sig->name);
-
-		outfd = recover_open_output(outpath, 0644);
-		if (outfd < 0) {
-			perror("open carve output");
-			continue;
-		}
-
-		uint64_t base_fsb = (uint64_t)agno * mp->m_sb.sb_agblocks + agbno;
-		uint64_t total_bytes = 0;
-		int blocks_written = 0, partial = 0;
-		uint64_t exact = sig->exact_bytes ? sig->exact_bytes(data) : 0;
-		if (sig->length_fn) exact = sig->length_fn(ctx, base_fsb, bsize);
-		int target = sig->total_blocks ? sig->total_blocks(data, bsize) : 0;
-		uint64_t limit = (uint64_t)max(sig->max_blocks, 1) * bsize;
-		if (target > 0) limit = min(limit, (uint64_t)target * bsize);
-		if (exact) limit = min(limit, exact);
-		if (base_fsb >= mp->m_sb.sb_dblocks) { close(outfd); unlink(outpath); return 0; }
-		limit = min(limit, (mp->m_sb.sb_dblocks - base_fsb) * bsize);
-		if (ctx->max_output_bytes) {
-			uint64_t left = ctx->max_output_bytes - ctx->stats.bytes_recovered;
-			if (limit > left) { limit = left; partial = 1; }
-		}
-		char *cbuf = malloc(bsize);
-		if (!cbuf) { close(outfd); unlink(outpath); return -1; }
-		while (total_bytes < limit) {
-			size_t want = min((uint64_t)bsize, limit - total_bytes);
-			const void *source = data;
-			if (blocks_written) {
-				ssize_t got = pread(ctx->device_fd, cbuf, want,
-					base_fsb * bsize + total_bytes);
-				if (got != (ssize_t)want) { partial = 1; break; }
-				source = cbuf;
-			}
-			int end = sig->term_fn ? sig->term_fn(source, want) : 0;
-			if (end > 0 && end <= want) want = end;
-			if (write_all(outfd, source, want) < 0) { partial = 1; break; }
-			total_bytes += want; blocks_written++;
-			if (end > 0) break;
-		}
-		free(cbuf);
-		if (close(outfd)) partial = 1;
-		if (exact && total_bytes < exact) partial = 1;
-
-		ctx->stats.chan[CHAN_C6]++;
-		ctx->stats.blocks_recovered += blocks_written;
-
-		/* Register in unified manifest */
-		{
-			char relpath[512];
-			char mname[256];
-			snprintf(relpath, sizeof(relpath), "files/carve_%u_%u_%s.%s",
-				agno, agbno, sig->name, sig->name);
-			snprintf(mname, sizeof(mname), "carve_%u_%u_%s",
-				agno, agbno, sig->name);
-			manifest_add_file(ctx, RECOV_TYPE_C6, 0, mname, relpath, total_bytes);
-		}
-		if (ctx->file_tail) ctx->file_tail->partial = partial;
-		ctx->stats.bytes_recovered += total_bytes;
-
+	/* B5: respect the output quota — stop carving. */
+	if (recover_quota_exceeded(ctx) || base_fsb >= mp->m_sb.sb_dblocks)
+		return 0;
+	uint64_t avail = 0;
+	while (avail < hit->avail && !recover_block_claimed(ctx, base_fsb + avail))
+		avail++;
+	if (!avail) {
 		if (ctx->flags & RECOV_FLAG_VERBOSE)
-			printf("  C6: carved %s at ag=%u agbno=%u blocks=%d (%llu bytes)\n",
-				sig->name, agno, agbno, blocks_written,
-				(unsigned long long)total_bytes);
-
-		return 1;  /* one match per block */
+			printf("  C6: skip carve (claimed) %s @ag=%u agbno=%u\n",
+				sig->name, agno, agbno);
+		return 0;
 	}
 
-	return 0;
+	char *cbuf = malloc(bsize);
+	if (!cbuf)
+		return -1;
+	if (pread(ctx->device_fd, cbuf, bsize, (off_t)base_fsb * bsize) != bsize) {
+		free(cbuf);
+		return -1;
+	}
+
+	snprintf(relpath, sizeof(relpath), "files/carve_%u_%u_%s.%s",
+		agno, agbno, sig->name, sig->name);
+	snprintf(outpath, sizeof(outpath), "%s/%s", ctx->output_dir, relpath);
+	int outfd = recover_open_output(outpath, 0644);
+	if (outfd < 0) {
+		free(cbuf);
+		return -1;
+	}
+
+	uint64_t total_bytes = 0;
+	int blocks_written = 0, partial = 0;
+	uint64_t exact = sig->exact_bytes ? sig->exact_bytes((uint8_t *)cbuf) : 0;
+	if (sig->length_fn) exact = sig->length_fn(ctx, base_fsb, bsize);
+	int target = sig->total_blocks ? sig->total_blocks((uint8_t *)cbuf, bsize) : 0;
+	uint64_t limit = (uint64_t)max(sig->max_blocks, 1) * bsize;
+	if (target > 0) limit = min(limit, (uint64_t)target * bsize);
+	if (exact) limit = min(limit, exact);
+	/* Without a declared length, the next block-aligned header found by
+	 * the sweep marks where this (unterminated) file stopped. */
+	if (!exact && target <= 0 && next_hit > base_fsb &&
+	    limit > (next_hit - base_fsb) * bsize)
+		limit = (next_hit - base_fsb) * bsize;
+	if (limit > avail * bsize) {
+		limit = avail * bsize;
+		/* the format says the file continues past free/unclaimed space */
+		if (exact || target > 0) partial = 1;
+	}
+	if (ctx->max_output_bytes) {
+		uint64_t left = ctx->max_output_bytes - ctx->stats.bytes_recovered;
+		if (limit > left) { limit = left; partial = 1; }
+	}
+	while (total_bytes < limit) {
+		size_t want = min((uint64_t)bsize, limit - total_bytes);
+		if (blocks_written) {
+			ssize_t got = pread(ctx->device_fd, cbuf, want,
+				base_fsb * bsize + total_bytes);
+			if (got != (ssize_t)want) { partial = 1; break; }
+		}
+		int end = sig->term_fn ? sig->term_fn((uint8_t *)cbuf, want) : 0;
+		if (end > 0 && (size_t)end <= want) want = end;
+		if (write_all(outfd, cbuf, want) < 0) { partial = 1; break; }
+		total_bytes += want; blocks_written++;
+		if (end > 0) break;
+	}
+	free(cbuf);
+	if (close(outfd)) partial = 1;
+	if (exact && total_bytes < exact) partial = 1;
+
+	ctx->stats.chan[CHAN_C6]++;
+	ctx->stats.blocks_recovered += blocks_written;
+	snprintf(mname, sizeof(mname), "carve_%u_%u_%s", agno, agbno, sig->name);
+	manifest_add_file(ctx, RECOV_TYPE_C6, 0, mname, relpath, total_bytes);
+	ctx->file_tail->partial = partial;
+	ctx->stats.bytes_recovered += total_bytes;
+	recover_claim_force(ctx, base_fsb, max(blocks_written, 1));
+
+	if (ctx->flags & RECOV_FLAG_VERBOSE)
+		printf("  C6: carved %s at ag=%u agbno=%u blocks=%d (%llu bytes)\n",
+			sig->name, agno, agbno, blocks_written,
+			(unsigned long long)total_bytes);
+	return 1;
+}
+
+int
+recover_carve_emit_all(recovery_context_t *ctx)
+{
+	int n = 0;
+	for (size_t i = 0; i < ctx->carve_hit_count; i++) {
+		uint64_t next = i + 1 < ctx->carve_hit_count ?
+			ctx->carve_hits[i + 1].start : 0;
+		if (carve_emit(ctx, &ctx->carve_hits[i], next) > 0)
+			n++;
+		recover_progress(ctx, "  carving %zu / %zu", i + 1,
+			ctx->carve_hit_count);
+	}
+	return n;
 }

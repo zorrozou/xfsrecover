@@ -57,7 +57,7 @@ CAPPED=$(get_bytes_recovered "$OUT")
 echo "[inj] capped bytes_recovered=$CAPPED"
 
 # Uncapped run for comparison.
-OUT2=/mnt/work/recover_out/inj_b5_uncapped
+OUT2=${XFSR_BASE:-/mnt/work}/recover_out/inj_b5_uncapped
 RC2=$(run_recover_with_cap "" "$OUT2")
 echo "[inj] uncapped rc=$RC2"
 [ "$RC2" -eq 0 ] || { echo "FAIL: uncapped run crashed (rc=$RC2)"; tail -15 "$OUT2/recover.log"; exit 1; }

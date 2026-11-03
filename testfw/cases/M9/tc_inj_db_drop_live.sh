@@ -10,9 +10,9 @@
 set -eu
 . "$(dirname "$0")/../../inject/inject_common.sh"
 
-TOOL=${TOOL:-/mnt/work/xfs_recover/build/db/xfsrecover}
-IMG=/mnt/work/inj_dblive.img
-DBFS=/mnt/work/inj_dblive_mnt
+TOOL=${TOOL:-${XFSR_BASE:-/mnt/work}/xfs_recover/build/db/xfsrecover}
+IMG=${XFSR_BASE:-/mnt/work}/inj_dblive.img
+DBFS=${XFSR_BASE:-/mnt/work}/inj_dblive_mnt
 SOCK=/tmp/r10.sock
 PIDF=/tmp/r10.pid
 MARKER="R10_DROPLIVE_MARKER_$(date +%s)_$$"
@@ -41,7 +41,9 @@ python3 -c "
 m='$MARKER'
 print('USE r10db; INSERT INTO t VALUES ' + ','.join('(%d,\\'%s_%d\\')' % (i, m, i) for i in range(1,2001)) + ';')
 " | sudo mysql -S "$SOCK"
-sudo mysql -S "$SOCK" -e "USE r10db; FLUSH TABLES t;"
+# FOR EXPORT forces InnoDB to write the table's dirty pages into t.ibd;
+# plain FLUSH TABLES may leave the rows only in the (live) redo log.
+sudo mysql -S "$SOCK" -e "USE r10db; FLUSH TABLES t FOR EXPORT; UNLOCK TABLES;"
 echo "[r10] marker=$MARKER"
 
 echo "[r10] DROP TABLE while mariadbd running..."
@@ -52,7 +54,7 @@ sudo mysqladmin -S "$SOCK" shutdown 2>/dev/null || sudo pkill -9 mariadbd
 sleep 2
 sudo umount "$DBFS"
 
-OUT=/mnt/work/recover_out/inj_dblive; sudo rm -rf "$OUT"; mkdir -p "$OUT"
+OUT=${XFSR_BASE:-/mnt/work}/recover_out/inj_dblive; sudo rm -rf "$OUT"; mkdir -p "$OUT"
 echo "[r10] run xfsrecover (carve InnoDB)..."
 sudo "$TOOL" -q -s -P -X -o "$OUT/RECOVER" "$LO" >"$OUT/log" 2>&1 || true
 

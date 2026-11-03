@@ -1,0 +1,122 @@
+#!/usr/bin/env python3
+"""Grade an xfsrecover output directory against ground truth.
+
+Ground truth TSV (gt_hash.py): relpath, size, sha256, ino — inode numbers of
+the master copy, which thin snapshots share, so inode-attributed outputs can
+be checked directly.
+
+Per lost original file:
+  EXACT    some output has identical size + SHA-256
+  PREFIX   an output attributed to the same inode starts with the exact
+           original bytes (size estimated, e.g. block-rounded)
+  PARTIAL  an output attributed to the same inode exists but differs
+  MISS     nothing
+PATH_OK: the manifest "tree" path of the matching output ends with the
+original relative path (counted for EXACT/PREFIX by-inode matches).
+Junk: output bytes that match no original at all.
+
+usage: evaluate.py GT.tsv LOST.list OUTDIR [--json out.json]
+LOST.list: relpaths (one per line) that the scenario destroyed; "-" = all.
+"""
+import hashlib, json, os, sys
+from concurrent.futures import ThreadPoolExecutor
+
+def sha(path, limit=None):
+    d = hashlib.sha256(); left = limit
+    with open(path, "rb") as f:
+        while True:
+            n = 1 << 20 if left is None else min(1 << 20, left)
+            if n == 0: break
+            b = f.read(n)
+            if not b: break
+            d.update(b)
+            if left is not None: left -= len(b)
+    return d.hexdigest()
+
+def main():
+    gt_path, lost_path, outdir = sys.argv[1:4]
+    jout = sys.argv[sys.argv.index("--json") + 1] if "--json" in sys.argv else None
+    gt = {}
+    for line in open(gt_path, encoding="utf-8", errors="surrogateescape"):
+        rel, size, h, ino = line.rstrip("\n").split("\t")
+        if int(size) >= 0: gt[rel] = (int(size), h, int(ino))
+    if lost_path == "-":
+        lost = set(gt)
+    else:
+        lost = {l.rstrip("\n") for l in open(lost_path, encoding="utf-8", errors="surrogateescape")} & set(gt)
+    by_ino = {gt[r][2]: r for r in lost}
+
+    man = json.load(open(os.path.join(outdir, "manifest.json")))
+    entries = [e for e in man["entries"] if os.path.isfile(os.path.join(outdir, e["file"]))]
+    paths = [os.path.join(outdir, e["file"]) for e in entries]
+    seen = set(paths)
+    for sub in ("files", "raw", "cow_blocks"):
+        root = os.path.join(outdir, sub)
+        for dp, dn, fn in os.walk(root):
+            for n in fn:
+                p = os.path.join(dp, n)
+                if p not in seen and not os.path.islink(p):
+                    paths.append(p); seen.add(p)
+                    entries.append({"file": os.path.relpath(p, outdir), "type": "?"})
+    with ThreadPoolExecutor(8) as ex:
+        sizes = [os.path.getsize(p) for p in paths]
+        hashes = list(ex.map(sha, paths, chunksize=16))
+    by_hash = {}
+    for i, h in enumerate(hashes):
+        by_hash.setdefault(h, []).append(i)
+
+    want = {}  # sha -> list of lost relpaths
+    for r in lost:
+        want.setdefault(gt[r][1], []).append(r)
+    status, path_ok = {}, 0
+    used_outputs = set()
+    for r in lost:
+        size, h, ino = gt[r]
+        if h in by_hash:
+            status[r] = "EXACT"
+            for i in by_hash[h]:
+                used_outputs.add(i)
+                t = entries[i].get("tree", "")
+                if entries[i].get("ino") == ino and t and (t + "\0").endswith("/" + r + "\0"):
+                    path_ok += 1; break
+    # inode-attributed outputs for remaining files
+    prefix_jobs = []
+    for i, e in enumerate(entries):
+        ino = e.get("ino")
+        r = by_ino.get(ino)
+        if r is None: continue
+        used_outputs.add(i)
+        if status.get(r) == "EXACT": continue
+        if sizes[i] >= gt[r][0]: prefix_jobs.append((r, i))
+        else: status.setdefault(r, "PARTIAL")
+    with ThreadPoolExecutor(8) as ex:
+        res = list(ex.map(lambda j: sha(paths[j[1]], gt[j[0]][0]) == gt[j[0]][1], prefix_jobs))
+    for (r, i), ok in zip(prefix_jobs, res):
+        if ok and status.get(r) != "EXACT":
+            status[r] = "PREFIX"
+            t = entries[i].get("tree", "")
+            if t and (t + "\0").endswith("/" + r + "\0"): path_ok += 1
+        elif not ok:
+            status.setdefault(r, "PARTIAL")
+    counts = {k: 0 for k in ("EXACT", "PREFIX", "PARTIAL", "MISS")}
+    bytes_ok = bytes_lost = 0
+    for r in lost:
+        s = status.get(r, "MISS"); counts[s] += 1
+        bytes_lost += gt[r][0]
+        if s in ("EXACT", "PREFIX"): bytes_ok += gt[r][0]
+    junk = sum(sizes[i] for i in range(len(paths)) if i not in used_outputs)
+    total_out = sum(sizes)
+    n = max(len(lost), 1)
+    rep = {"lost_files": len(lost), "lost_bytes": bytes_lost, **counts,
+           "file_recall_exact": round(counts["EXACT"] / n, 4),
+           "file_recall_usable": round((counts["EXACT"] + counts["PREFIX"]) / n, 4),
+           "byte_recall_usable": round(bytes_ok / max(bytes_lost, 1), 4),
+           "path_ok": path_ok, "output_files": len(paths), "output_bytes": total_out,
+           "unattributed_output_bytes": junk}
+    print(json.dumps(rep, indent=1))
+    if jout:
+        json.dump({"summary": rep, "status": {r: status.get(r, "MISS") for r in sorted(lost)}},
+                  open(jout, "w"), indent=0)
+
+if __name__ == "__main__":
+    main()

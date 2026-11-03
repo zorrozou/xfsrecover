@@ -18,6 +18,10 @@ fi
 [ "$_dev_ok" = 1 ] || { echo "device $DEV not allowed (ALLOWED_DEVS=${ALLOWED_DEVS:-<unset>})"; exit 99; }
 
 MNT=${TARGET_MNT:-/mnt/test_vdb3}
+# Needs room for 2 x 4 GiB + 2 x 1 GiB files plus sparse/fragmented sets.
+need=$((16 * 1024 * 1024 * 1024))
+have=$(sudo blockdev --getsize64 "$DEV" 2>/dev/null || echo 0)
+[ "$have" -ge "$need" ] || { echo "SKIP: $DEV is $have bytes, need >= $need"; exit 77; }
 WORK_BASE=${WORK:-/mnt/work}
 WORK=$WORK_BASE/recover_out/vdb3-G4f-v3
 TS=$(date +%Y%m%d_%H%M%S)

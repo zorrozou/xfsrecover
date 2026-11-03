@@ -1,14 +1,14 @@
 /*
  * XFS Data Recovery — Unified Scan Engine
  *
- * Implements the 5-pass I/O architecture:
- *   Pass 1: AG headers (AGF + AGI + AGFL) — collect roots, scan freelist
- *   Pass 2: Inode B+tree walk — C1 inode classification + extent recovery
- *   Pass 3: Free space scan + magic dispatch (Phase 2+, stub for now)
- *   Pass 4: RMAP B+tree walk (Phase 4)
- *   Pass 5: Journal scan (Phase 5)
- *
- * Phase 1 implements Pass 1 + Pass 2.  Later phases add the rest.
+ * Pass layout:
+ *   Pass 1: AG headers (AGF + AGI + AGFL) — collect roots and the freelist
+ *   Pass 2: Inode B+tree walk — C1 classification, live-inode registry
+ *   Pass 3: one sequential sweep of free space (whole device in raw mode):
+ *           metadata magic dispatch, dinode collection, carve hits, G4 runs
+ *   Pass 4: RMAP B+tree walk (C5)       Pass 4.5: refcount btree
+ *   Pass 5: Journal scan (C4)           Pass 6: RMAP -> BMBT rebuild
+ *   Pass 7: stale dinode copies (G2)    Pass 8: carving + G4 emission
  */
 #include "libxfs.h"
 #include "recover.h"
@@ -23,8 +23,6 @@
 static int pass1_ag_headers(recovery_context_t *ctx);
 static int pass2_inode_btree(recovery_context_t *ctx);
 static int pass3_free_space(recovery_context_t *ctx);
-static int walk_bno_tree(recovery_context_t *ctx, xfs_agnumber_t agno,
-			  xfs_agblock_t root, int nlevels);
 static void process_free_block(recovery_context_t *ctx, void *buf,
 				xfs_agnumber_t agno, xfs_agblock_t agbno);
 
@@ -119,7 +117,11 @@ process_inobt_leaf(recovery_context_t *ctx, xfs_agnumber_t agno,
 		struct xfs_inobt_rec_incore irec;
 		xfs_inobt_btrec_to_irec(mp,
 			(union xfs_btree_rec *)XFS_INOBT_REC_ADDR(mp, block, i + 1), &irec);
-		if (irec.ir_startino % XFS_INODES_PER_CHUNK) continue;
+		/* Chunks are aligned to sb_inoalignmt, which can be smaller than
+		 * a chunk (V4, align=0): only require that the chunk lies inside
+		 * the AG.  The per-block reads below re-check every address. */
+		if ((uint64_t)XFS_AGINO_TO_AGBNO(mp, irec.ir_startino) >= mp->m_sb.sb_agblocks)
+			continue;
 		/* A 64-inode chunk can occupy only part of a large filesystem
 		 * block. Use inode offsets rather than truncating chunk/block size. */
 		for (int slot = 0; slot < XFS_INODES_PER_CHUNK; ) {
@@ -135,12 +137,21 @@ process_inobt_leaf(recovery_context_t *ctx, xfs_agnumber_t agno,
 				for (int j = 0; j < count; j++) {
 					int index = slot + j;
 					if (irec.ir_holemask & (1U << (index / XFS_INODES_PER_HOLEMASK_BIT))) continue;
-					if ((irec.ir_free & (1ULL << index)) &&
-					    !(ctx->flags & RECOV_FLAG_SCAN_FREED)) continue;
+					struct xfs_dinode *dip = (struct xfs_dinode *)
+						((char *)buf + (first + j) * isize);
+					/* Free slot: an invalidated cluster keeps the
+					 * pre-delete dinode; examine it in Pass 7. */
+					if (irec.ir_free & (1ULL << index)) {
+						if (be16_to_cpu(dip->di_magic) == XFS_DINODE_MAGIC &&
+						    (dip->di_mode || dinode_get_nextents(dip)))
+							recover_dinode_home_hit(ctx, dip,
+								XFS_AGINO_TO_INO(mp, agno, agino + j));
+						continue;
+					}
 					ctx->stats.inodes_total++;
-					recover_inode_process(ctx,
-						(struct xfs_dinode *)((char *)buf + (first + j) * isize),
-						XFS_AGINO_TO_INO(mp, agno, agino + j), agno, agbno, first + j);
+					recover_inode_process(ctx, dip,
+						XFS_AGINO_TO_INO(mp, agno, agino + j), agno, agbno, first + j,
+						SLOT_ALLOCATED);
 				}
 				free(buf);
 			}
@@ -208,6 +219,30 @@ walk_inobt_block(recovery_context_t *ctx, xfs_agnumber_t agno,
 	}
 }
 
+/* Recover one on-disk inode as deleted after the journal showed that it
+ * was unlinked after its last flush (see journal_revoke_unlinked). */
+int
+recover_inode_reread(recovery_context_t *ctx, xfs_ino_t ino)
+{
+	struct xfs_mount *mp = ctx->mp;
+	xfs_agnumber_t agno = XFS_INO_TO_AGNO(mp, ino);
+	xfs_agblock_t agbno = XFS_INO_TO_AGBNO(mp, ino);
+	int bsize = mp->m_sb.sb_blocksize, off = XFS_INO_TO_OFFSET(mp, ino);
+	uint64_t linear;
+
+	if (agno >= mp->m_sb.sb_agcount ||
+	    !recover_extent_device_block(mp, XFS_AGB_TO_FSB(mp, agno, agbno), 1, 0, &linear))
+		return -1;
+	char *buf = read_inode_chunk(ctx, linear * (bsize / BBSIZE), bsize);
+	if (!buf)
+		return -1;
+	int ret = recover_inode_process(ctx,
+		(struct xfs_dinode *)(buf + off * mp->m_sb.sb_inodesize), ino, agno,
+		agbno, off, SLOT_JOURNAL_UNLINKED);
+	free(buf);
+	return ret;
+}
+
 /* ─── Main entry point ─── */
 
 int
@@ -233,11 +268,16 @@ run_recovery(recovery_context_t *ctx)
 	 * Only the physical backstops run: G2 (Pass 7) + G4 (Pass 8). */
 	if (ctx->flags & RECOV_FLAG_RAW_SCAN) {
 		recover_progress(ctx, "RAW mode: skipping Pass 1-6 (no valid XFS SB)");
+		recover_progress(ctx, "Pass 3: whole-device sweep (raw)");
+		range_list_add(&ctx->scan_space, 0, ctx->mp->m_sb.sb_dblocks);
+		recover_sweep_space(ctx);
 		if (!(ctx->flags & RECOV_FLAG_NO_PHYSSCAN) && !(done & (1u << 8))) {
 			recover_progress(ctx, "Pass 7: full-device dinode magic scan (G2, raw)");
 			recover_phys_scan(ctx);
 			recover_pass_done(ctx, 8);
 		}
+		recover_progress(ctx, "Pass 8: signature carving (C6, raw)");
+		recover_carve_emit_all(ctx);
 		if (!(ctx->flags & RECOV_FLAG_NO_SEGSCAN) && !(done & (1u << 9))) {
 			recover_progress(ctx, "Pass 8: continuous-segment aggregation (G4, raw)");
 			recover_seg_scan(ctx);
@@ -333,16 +373,14 @@ run_recovery(recovery_context_t *ctx)
 		}
 	}
 
-	/* Pass 7: G2 — full-device sequential dinode magic scan.
-	 * Catches inode copies the structured passes missed:
-	 *   - journal physical region (INODE-CORE buffer dumps)
-	 *   - inobt-forgotten chunks (chunk released after rm but bytes survived)
-	 *   - mkfs/old-fs residue with valid magic+UUID
-	 * O(device_size) but I/O-bound; ~1-2 min/100GB on sequential reads.
+	/* Pass 7: G2 — stale dinode copies collected by the Pass 3 sweep
+	 * (free space) plus the internal log region.  Catches inode copies the
+	 * structured passes missed: freed chunks whose blocks were returned to
+	 * free space, log-resident inode buffers, old-fs residue.
 	 * Skipped if RECOV_FLAG_NO_PHYSSCAN set. */
 	if (!(ctx->flags & RECOV_FLAG_NO_PHYSSCAN)) {
 		if (!(done & (1u << 8))) {
-			recover_progress(ctx, "Pass 7: full-device dinode magic scan (G2)");
+			recover_progress(ctx, "Pass 7: stale dinode copies (G2)");
 			recover_phys_scan(ctx);
 			recover_pass_done(ctx, 8);
 		} else {
@@ -350,16 +388,15 @@ run_recovery(recovery_context_t *ctx)
 		}
 	}
 
-	/* Pass 8: G4 — continuous non-zero segment aggregation scan.
-	 * Sweeps the entire device with bulk pread (4 MB chunks), tracks
-	 * runs of non-zero blocks, and emits each run as a raw segment file.
-	 * No signature filtering — any data the user might want.
-	 * Segment break: 16 consecutive zero blocks (tolerates sparse holes).
-	 * Per-segment cap: 256 MB.  Min: 4 KB.
-	 * Skipped if RECOV_FLAG_NO_SEGSCAN set. */
+	/* Pass 8: signature carving (C6) and G4 raw segments — both from the
+	 * Pass 3 sweep, emitted only now so that blocks recovered by any
+	 * inode-based channel are excluded.  Live files are never in scope:
+	 * the sweep covers free space only. */
+	recover_progress(ctx, "Pass 8: signature carving (C6)");
+	recover_carve_emit_all(ctx);
 	if (!(ctx->flags & RECOV_FLAG_NO_SEGSCAN)) {
 		if (!(done & (1u << 9))) {
-			recover_progress(ctx, "Pass 8: continuous-segment aggregation (G4)");
+			recover_progress(ctx, "Pass 8: free-space segment aggregation (G4)");
 			recover_seg_scan(ctx);
 			recover_pass_done(ctx, 9);
 		} else {
@@ -442,56 +479,34 @@ pass1_ag_headers(recovery_context_t *ctx)
 				ctx->ag_info[agno].bno_root,
 				ctx->ag_info[agno].cnt_root);
 
-		/* M2/B1: scan AGFL — the freelist holds blocks that have
-		 * been released from btrees but not yet returned to the
-		 * BNO tree.  These often contain orphan BMBT/dir/symlink/attr
-		 * blocks recently belonging to deleted files.  Magic-dispatch
-		 * each one through process_free_block (defined below). */
+		/* M2/B1: AGFL blocks were released from btrees but not yet
+		 * returned to the bnobt.  They often hold orphan BMBT/dir/rmap
+		 * blocks of deleted files, so the Pass 3 sweep visits them. */
 		{
-			struct xfs_buf *agfl_bp;
-			xfs_daddr_t agfl_daddr;
-			__be32 *agfl_bno;
-			int agfl_size, hits = 0;
-			int bsize = mp->m_sb.sb_blocksize;
-			void *pbuf;
-
-			agfl_daddr = XFS_AG_DADDR(mp, agno, XFS_AGFL_DADDR(mp));
-			agfl_bp = read_meta_buf(mp, agfl_daddr,
+			struct xfs_buf *agfl_bp = read_meta_buf(mp,
+				XFS_AG_DADDR(mp, agno, XFS_AGFL_DADDR(mp)),
 				XFS_FSS_TO_BB(mp, 1));
 			if (agfl_bp) {
-				/* V5 AGFL has CRC header at the start; pre-V5 starts at offset 0.
-				 * The bno array is at offsetof(xfs_agfl, agfl_bno) for V5.
-				 */
-				int has_crc = xfs_sb_version_hascrc(&mp->m_sb);
-				int hdr_off = has_crc ?
+				/* V5 AGFL has a CRC header; the bno array follows it. */
+				int hdr_off = xfs_sb_version_hascrc(&mp->m_sb) ?
 					(int)offsetof(struct xfs_agfl, agfl_bno) : 0;
-				agfl_size = (mp->m_sb.sb_sectsize - hdr_off) /
-					(int)sizeof(__be32);
-				agfl_bno = (__be32 *)((char *)agfl_bp->b_addr + hdr_off);
-
+				uint32_t agfl_size = (mp->m_sb.sb_sectsize - hdr_off) /
+					sizeof(__be32);
+				__be32 *agfl_bno = (__be32 *)((char *)agfl_bp->b_addr + hdr_off);
 				uint32_t first = be32_to_cpu(agf->agf_flfirst);
 				uint32_t count = be32_to_cpu(agf->agf_flcount);
+				int hits = 0;
 				if (first >= agfl_size || count > agfl_size) count = 0;
 				for (uint32_t k = 0; k < count; k++) {
 					xfs_agblock_t fbno = be32_to_cpu(agfl_bno[(first + k) % agfl_size]);
-					xfs_daddr_t bdaddr;
-					if (fbno == 0 || fbno == NULLAGBLOCK)
-						continue;
-					/* Bound to AG size to defend against random data */
-					if (fbno >= mp->m_sb.sb_agblocks)
-						continue;
-					bdaddr = XFS_AGB_TO_DADDR(mp, agno, fbno);
-					pbuf = read_inode_chunk(ctx, bdaddr, bsize);
-					if (!pbuf)
-						continue;
-					process_free_block(ctx, pbuf, agno, fbno);
-					free(pbuf);
-					hits++;
+					if (fbno && fbno < mp->m_sb.sb_agblocks &&
+					    !range_list_add(&ctx->scan_space,
+						(uint64_t)agno * mp->m_sb.sb_agblocks + fbno, 1))
+						hits++;
 				}
 				libxfs_putbuf(agfl_bp);
 				if (ctx->flags & RECOV_FLAG_VERBOSE)
-					printf("  AG %u AGFL: scanned %d entries\n",
-						agno, hits);
+					printf("  AG %u AGFL: scanned %d entries\n", agno, hits);
 			}
 		}
 
@@ -710,6 +725,9 @@ recover_crc_ok(void *buf, int bsize, uint32_t magic, uint16_t magic8)
 	return xfs_verify_cksum((char *)buf, (size_t)bsize, off) ? 1 : 0;
 }
 
+/* Dispatch one block from free space / AGFL / raw sweep by its magic.
+ * Metadata parsers that decode block addresses need real geometry, so in
+ * raw mode only self-contained structures (names, symlinks, attrs) run. */
 static void
 process_free_block(recovery_context_t *ctx, void *buf,
 		    xfs_agnumber_t agno, xfs_agblock_t agbno)
@@ -717,6 +735,7 @@ process_free_block(recovery_context_t *ctx, void *buf,
 	uint32_t magic;
 	uint16_t magic8;
 	int bsize = ctx->mp->m_sb.sb_blocksize;
+	int raw = !!(ctx->flags & RECOV_FLAG_RAW_SCAN);
 
 	magic = be32_to_cpu(*(uint32_t *)buf);
 
@@ -741,8 +760,9 @@ process_free_block(recovery_context_t *ctx, void *buf,
 	switch (magic) {
 	case XFS_BMAP_CRC_MAGIC:
 	case XFS_BMAP_MAGIC:
-		recover_bmbt_process(ctx,
-			(struct xfs_btree_block *)buf, agno, agbno);
+		if (!raw)
+			recover_bmbt_process(ctx,
+				(struct xfs_btree_block *)buf, agno, agbno);
 		break;
 	case XFS_DIR2_DATA_MAGIC:
 	case XFS_DIR3_DATA_MAGIC:
@@ -768,151 +788,196 @@ process_free_block(recovery_context_t *ctx, void *buf,
 		if (magic8 == XFS_ATTR3_LEAF_MAGIC ||
 		    magic8 == XFS_ATTR_LEAF_MAGIC)
 			recover_attr_leaf_process(ctx, buf, agno, agbno);
-		else if (recognize_dir3_node(ctx, buf, agno, agbno, magic8))
-			/* handled */;
 		else
-			recover_carve_check(ctx, buf, agno, agbno);
+			recognize_dir3_node(ctx, buf, agno, agbno, magic8);
 		break;
 	}
 }
 
-/*
- * Walk the BNO (block number) free-space B+tree for a single AG.
- * Iterates every free block and calls process_free_block for each.
- */
+/* ─── Pass 3: free-space sweep ─── */
+
+/* Collect the free extents of one AG's bnobt into ctx->scan_space.
+ * Returns 0 on success, -1 if the tree could not be walked completely. */
 static int
-walk_bno_tree(recovery_context_t *ctx, xfs_agnumber_t agno,
-	       xfs_agblock_t root, int nlevels)
+collect_bno_tree(recovery_context_t *ctx, xfs_agnumber_t agno,
+		 xfs_agblock_t root, int level)
 {
 	struct xfs_mount *mp = ctx->mp;
 	struct xfs_btree_block *block;
 	struct xfs_buf *bp;
-	xfs_daddr_t daddr;
-	int i, nrecs;
-	int bsize = mp->m_sb.sb_blocksize;
-	void *buf;
-	uint64_t block_count = 0, skip_count = 0;
+	int i, nrecs, ret = 0;
 
-	if (root == 0 || nlevels == 0)
-		return 0;
 	/* B3b: a corrupt AGF nlevels could drive pathological recursion. */
-	if (nlevels < 0 || nlevels > RECOV_BTREE_MAXLEVEL)
-		return 0;
-
-	daddr = XFS_AGB_TO_DADDR(mp, agno, root);
-	/* btree root blocks are 1 fsblock, not 1 sector: XFS_FSS_TO_BB
-	 * reads only 512 B on a 512 B-sector fs, leaving the key/pointer
-	 * arrays past offset 512 unread (OOB -> garbage/zero, crashes on
-	 * multi-level btrees).  Use m_bsize = XFS_FSB_TO_BB(mp,1). */
-	bp = read_meta_buf(mp, daddr, mp->m_bsize);
+	if (level < 0 || level >= RECOV_BTREE_MAXLEVEL ||
+	    !btree_agbino_in_ag(mp, root))
+		return -1;
+	/* btree blocks are 1 fsblock, not 1 sector: XFS_FSS_TO_BB would read
+	 * only 512 B on a 512 B-sector fs.  Use m_bsize = XFS_FSB_TO_BB(mp,1). */
+	bp = read_meta_buf(mp, XFS_AGB_TO_DADDR(mp, agno, root), mp->m_bsize);
 	if (!bp)
 		return -1;
-
 	block = bp->b_addr;
 	uint32_t magic = be32_to_cpu(block->bb_magic);
-	if (be16_to_cpu(block->bb_level) != nlevels - 1 ||
+	if (be16_to_cpu(block->bb_level) != level ||
 	    (magic != XFS_ABTB_MAGIC && magic != XFS_ABTB_CRC_MAGIC) ||
 	    (magic == XFS_ABTB_CRC_MAGIC && !recover_short_btree_valid(ctx, block, agno))) {
 		libxfs_putbuf(bp);
 		return -1;
 	}
 
-	if (be16_to_cpu(block->bb_level) == 0) {
-		/* Leaf — process free extent records */
-		nrecs = be16_to_cpu(block->bb_numrecs);
+	nrecs = be16_to_cpu(block->bb_numrecs);
+	if (level == 0) {
 		nrecs = btree_clamp_numrecs(nrecs,
 			xfs_allocbt_maxrecs(mp, mp->m_sb.sb_blocksize, 1));
-
-		/* C1: batch-read contiguous free extents.  A free extent
-		 * (start,len) is contiguous on disk, so read up to 4 MiB at
-		 * once (one pread per batch) instead of one pread per block —
-		 * a big syscall reduction on fragmented free space. */
-		int batch_blocks = (4 * 1024 * 1024) / bsize;
-		if (batch_blocks < 1) batch_blocks = 1;
-		char *batch = malloc((size_t)batch_blocks * bsize);
-		if (!batch) batch_blocks = 0;
-
 		for (i = 0; i < nrecs; i++) {
-			xfs_alloc_rec_t *rec;
-			xfs_agblock_t start, len;
-			xfs_agblock_t blk;
-
-			rec = XFS_ALLOC_REC_ADDR(mp, block, i + 1);
-			start = be32_to_cpu(rec->ar_startblock);
-			len = be32_to_cpu(rec->ar_blockcount);
+			xfs_alloc_rec_t *rec = XFS_ALLOC_REC_ADDR(mp, block, i + 1);
+			xfs_agblock_t start = be32_to_cpu(rec->ar_startblock);
+			xfs_agblock_t len = be32_to_cpu(rec->ar_blockcount);
 			uint64_t linear;
 			if (!recover_extent_device_block(mp, XFS_AGB_TO_FSB(mp, agno, start),
-				len, 0, &linear)) continue;
-
-			for (blk = start; blk < start + len; ) {
-				uint64_t remaining = (uint64_t)(start + len) - blk;
-				int this_batch = remaining < (uint64_t)batch_blocks
-					? (int)remaining : batch_blocks;
-
-				if (batch_blocks > 0) {
-					xfs_daddr_t bdaddr =
-						XFS_AGB_TO_DADDR(mp, agno, blk);
-					ssize_t got = pread(ctx->device_fd,
-						batch, (size_t)this_batch * bsize,
-						(off_t)bdaddr * BBSIZE);
-					int got_blocks = got > 0 ? got / bsize : 0;
-					int b;
-					for (b = 0; b < got_blocks; b++) {
-						block_count++;
-						process_free_block(ctx,
-							batch + (size_t)b * bsize,
-							agno, blk + b);
-						if ((block_count % 10000) == 0 &&
-						    (ctx->flags & RECOV_FLAG_VERBOSE))
-							printf("  P3: scanned %llu free blocks (AG %u)\n",
-								(unsigned long long)block_count, agno);
-					}
-					/* advance by the intended batch; unread
-					 * tail (short read / I/O error) skipped */
-					skip_count += this_batch - got_blocks;
-					blk += this_batch;
-				} else {
-					/* no batch buffer — fall back to per-block */
-					buf = read_inode_chunk(ctx,
-						XFS_AGB_TO_DADDR(mp, agno, blk),
-						bsize);
-					if (!buf) { skip_count++; blk++; continue; }
-					block_count++;
-					process_free_block(ctx, buf, agno, blk);
-					free(buf);
-					blk++;
-				}
-			}
-		}
-		free(batch);
-	} else {
-		/* Internal node — recurse into children */
-		xfs_alloc_ptr_t *pp;
-		nrecs = be16_to_cpu(block->bb_numrecs);
-		nrecs = btree_clamp_numrecs(nrecs,
-			xfs_allocbt_maxrecs(mp, mp->m_sb.sb_blocksize, 0));
-
-		pp = XFS_ALLOC_PTR_ADDR(mp, block, 1,
-				xfs_allocbt_maxrecs(mp, mp->m_sb.sb_blocksize, 0));
-
-		for (i = 0; i < nrecs; i++) {
-			xfs_agblock_t child_blk;
-
-			child_blk = be32_to_cpu(pp[i]);
-			/* B2: skip corrupt child pointers. */
-			if (!btree_agbino_in_ag(mp, child_blk))
+					len, 0, &linear)) {
+				ret = -1;
 				continue;
-			walk_bno_tree(ctx, agno, child_blk, nlevels - 1);
+			}
+			range_list_add(&ctx->scan_space, linear, len);
 		}
+	} else {
+		xfs_alloc_ptr_t *pp;
+		int maxrecs = xfs_allocbt_maxrecs(mp, mp->m_sb.sb_blocksize, 0);
+		nrecs = btree_clamp_numrecs(nrecs, maxrecs);
+		pp = XFS_ALLOC_PTR_ADDR(mp, block, 1, maxrecs);
+		for (i = 0; i < nrecs; i++)
+			if (collect_bno_tree(ctx, agno, be32_to_cpu(pp[i]), level - 1))
+				ret = -1;
 	}
-
 	libxfs_putbuf(bp);
+	return ret;
+}
 
-	if (ctx->flags & RECOV_FLAG_VERBOSE)
-		printf("  P3: AG %u complete — %llu blocks scanned, %llu skipped\n",
-			agno, (unsigned long long)block_count,
-			(unsigned long long)skip_count);
+struct sweep_state {
+	int      seg_active;
+	uint64_t seg_start, seg_end;
+	int      zero_run;
+};
 
+#define SEG_ZERO_GAP 16   /* zero blocks that end a G4 segment */
+
+static void
+seg_flush(recovery_context_t *ctx, struct sweep_state *st)
+{
+	if (st->seg_active)
+		range_list_add(&ctx->segments, st->seg_start,
+			       st->seg_end - st->seg_start);
+	st->seg_active = 0;
+	st->zero_run = 0;
+}
+
+static int
+block_is_zero(const void *buf, int bsize)
+{
+	const uint64_t *p = buf;
+	for (int i = 0; i < bsize / 8; i++)
+		if (p[i])
+			return 0;
+	return 1;
+}
+
+/* Examine one block of scan space: G4 segment tracking, metadata
+ * dispatch, dinode collection (G2) and carving hits (C6).  avail is the
+ * number of blocks from blk to the end of its free region. */
+static void
+sweep_block(recovery_context_t *ctx, struct sweep_state *st, char *buf,
+	    uint64_t blk, uint64_t avail)
+{
+	struct xfs_mount *mp = ctx->mp;
+	int bsize = mp->m_sb.sb_blocksize, isize = mp->m_sb.sb_inodesize;
+
+	if (block_is_zero(buf, bsize)) {
+		if (st->seg_active && ++st->zero_run >= SEG_ZERO_GAP)
+			seg_flush(ctx, st);
+		return;
+	}
+	if (!st->seg_active) {
+		st->seg_active = 1;
+		st->seg_start = blk;
+	}
+	st->seg_end = blk + 1;
+	st->zero_run = 0;
+
+	if (be16_to_cpu(*(__be16 *)buf) == XFS_DINODE_MAGIC) {
+		for (int pos = 0; pos + isize <= bsize; pos += isize)
+			if (be16_to_cpu(*(__be16 *)(buf + pos)) == XFS_DINODE_MAGIC)
+				recover_dinode_hit(ctx, buf + pos,
+					blk * bsize + pos);
+		return;
+	}
+	process_free_block(ctx, buf, blk / mp->m_sb.sb_agblocks,
+			   blk % mp->m_sb.sb_agblocks);
+	int sig = (ctx->flags & RECOV_FLAG_NO_CARVE) ? -1 :
+		recover_carve_match(buf, bsize);
+	if (sig >= 0) {
+		if (ctx->carve_hit_count == ctx->carve_hit_cap) {
+			size_t cap = ctx->carve_hit_cap ? ctx->carve_hit_cap * 2 : 256;
+			void *p = realloc(ctx->carve_hits, cap * sizeof(*ctx->carve_hits));
+			if (!p)
+				return;
+			ctx->carve_hits = p;
+			ctx->carve_hit_cap = cap;
+		}
+		ctx->carve_hits[ctx->carve_hit_count++] =
+			(struct carve_hit){ blk, avail, sig };
+	}
+}
+
+#define SWEEP_BATCH (4 * 1024 * 1024)
+
+/* Read every range of ctx->scan_space sequentially in large batches. */
+int
+recover_sweep_space(recovery_context_t *ctx)
+{
+	struct xfs_mount *mp = ctx->mp;
+	uint64_t bsize = mp->m_sb.sb_blocksize, done = 0, total = 0;
+	uint64_t batch_blocks = SWEEP_BATCH / bsize;
+	char *buf;
+
+	if (!batch_blocks)
+		batch_blocks = 1;
+	buf = malloc(batch_blocks * bsize);
+	if (!buf)
+		return -1;
+	posix_fadvise(ctx->device_fd, 0, 0, POSIX_FADV_SEQUENTIAL);
+	for (size_t i = 0; i < ctx->scan_space.n; i++)
+		total += ctx->scan_space.r[i].len;
+
+	for (size_t i = 0; i < ctx->scan_space.n; i++) {
+		struct sweep_state st = { 0 };
+		uint64_t start = ctx->scan_space.r[i].start;
+		uint64_t end = start + ctx->scan_space.r[i].len;
+		for (uint64_t blk = start; blk < end; ) {
+			uint64_t want = min(batch_blocks, end - blk);
+			ssize_t got;
+			do {
+				got = pread(ctx->device_fd, buf, want * bsize,
+					    (off_t)(blk * bsize));
+			} while (got < 0 && errno == EINTR);
+			uint64_t got_blocks = got > 0 ? (uint64_t)got / bsize : 0;
+			for (uint64_t b = 0; b < got_blocks; b++)
+				sweep_block(ctx, &st, buf + b * bsize, blk + b,
+					    end - blk - b);
+			if (got_blocks < want) {
+				/* unreadable tail: end the segment, skip a block */
+				seg_flush(ctx, &st);
+				got_blocks++;
+			}
+			blk += got_blocks;
+			done += got_blocks;
+			recover_progress(ctx, "  sweep %.1f / %.1f GiB",
+				(double)done * bsize / (1 << 30),
+				(double)total * bsize / (1 << 30));
+		}
+		seg_flush(ctx, &st);
+	}
+	free(buf);
 	return 0;
 }
 
@@ -920,42 +985,31 @@ static int
 pass3_free_space(recovery_context_t *ctx)
 {
 	struct xfs_mount *mp = ctx->mp;
-	xfs_agnumber_t agno, agcount;
-	agcount = mp->m_sb.sb_agcount;
-	if (ctx->flags & RECOV_FLAG_VERBOSE)
-		printf("Pass 3: scanning free space (C2+ magic dispatch)\n");
+	xfs_agnumber_t agno, agcount = mp->m_sb.sb_agcount;
+	uint64_t free_blocks = 0;
 
-	/* D7: resume at the last completed AG within Pass 3. */
-	xfs_agnumber_t start_ag = ctx->cp_pass3_ag;
-	if (start_ag > agcount)
-		start_ag = 0;
-	if (start_ag > 0 && !(ctx->flags & RECOV_FLAG_NO_CHECKPOINT))
-		fprintf(stderr, "Pass 3: resuming at AG %u (checkpoint)\n",
-			(unsigned)start_ag);
+	for (agno = 0; agno < agcount; agno++) {
+		xfs_agblock_t root = ctx->ag_info[agno].bno_root;
+		int nlevels = ctx->ag_info[agno].bno_levels;
+		size_t before = ctx->scan_space.n;
 
-	for (agno = start_ag; agno < agcount; agno++) {
-		xfs_agblock_t root;
-		int nlevels;
-
-		root = ctx->ag_info[agno].bno_root;
-		nlevels = ctx->ag_info[agno].bno_levels;
-
-		if (root == 0 || nlevels == 0) {
-			/* still advance the checkpoint past empty AGs */
-			recover_checkpoint_progress(ctx, 3, agno + 1);
+		if (nlevels > 0 && !collect_bno_tree(ctx, agno, root, nlevels - 1))
 			continue;
-		}
-
-		if (ctx->flags & RECOV_FLAG_VERBOSE)
-			printf("  AG %u BNO: root=%u levels=%d\n",
-				agno, root, nlevels);
-
-		walk_bno_tree(ctx, agno, root, nlevels);
-
-		/* D7: checkpoint progress after each AG so a crash resumes here. */
-		recover_checkpoint_progress(ctx, 3, agno + 1);
+		/* The free-space map of this AG cannot be trusted: sweep the
+		 * whole AG so carving and the physical backstops still see it. */
+		ctx->scan_space.n = before;
+		uint64_t ag_start = (uint64_t)agno * mp->m_sb.sb_agblocks;
+		uint64_t ag_len = min((uint64_t)mp->m_sb.sb_agblocks,
+				      mp->m_sb.sb_dblocks - ag_start);
+		fprintf(stderr, "Pass 3: AG %u free-space btree unreadable; sweeping whole AG\n",
+			agno);
+		range_list_add(&ctx->scan_space, ag_start, ag_len);
 	}
-
-	return 0;
+	range_list_normalize(&ctx->scan_space);
+	for (size_t i = 0; i < ctx->scan_space.n; i++)
+		free_blocks += ctx->scan_space.r[i].len;
+	if (ctx->flags & RECOV_FLAG_VERBOSE)
+		printf("Pass 3: %zu free ranges, %llu blocks\n", ctx->scan_space.n,
+			(unsigned long long)free_blocks);
+	return recover_sweep_space(ctx);
 }
-

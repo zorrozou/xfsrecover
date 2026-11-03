@@ -11,9 +11,9 @@
 set -eu
 . "$(dirname "$0")/../../inject/inject_common.sh"
 
-TOOL=${TOOL:-/mnt/work/xfs_recover/build/db/xfsrecover}
-IMG=/mnt/work/inj_inobt3.img
-MNT=/mnt/work/inj_inobt3_mnt
+TOOL=${TOOL:-${XFSR_BASE:-/mnt/work}/xfs_recover/build/db/xfsrecover}
+IMG=${XFSR_BASE:-/mnt/work}/inj_inobt3.img
+MNT=${XFSR_BASE:-/mnt/work}/inj_inobt3_mnt
 sudo mkdir -p "$MNT"
 sudo rm -f "$IMG"; truncate -s 512M "$IMG"
 LO=$(sudo losetup -f --show "$IMG")
@@ -43,11 +43,11 @@ INT1=$(( AGBLOCKS - 20 ))   # level-1 internal
 INT2=$(( AGBLOCKS - 10 ))   # level-2 new root
 echo "[inj] maxrecs=$MAXRECS ptr_off=$PTR_OFF int1_agbno=$INT1 int2_agbno=$INT2"
 
-python3 - "$LO" "$INT1" "$INT2" "$LEAF_AGbno" "$STARTINO" "$HDR" "$PTR_OFF" "$BSIZE" <<'PY'
+sudo python3 - "$LO" "$INT1" "$INT2" "$LEAF_AGbno" "$STARTINO" "$HDR" "$PTR_OFF" "$BSIZE" <<'PY'
 import sys, struct
 lo = sys.argv[1]
 int1, int2, leaf, startino, hdr, ptr_off, bs = (int(x) for x in sys.argv[2:9])
-INBT = 0x494e4254
+INBT = 0x49414254   # XFS_IBT_MAGIC "IABT" (V4)
 NULLSIB = 0xffffffff  # NULLAGNUMBER? use NULLAGBLOCK = 0xffffffff
 def mkblock(level, child):
     b = bytearray(bs)
@@ -71,7 +71,7 @@ PY
 sudo xfs_db -x -c "agi 0" -c "write root $INT2" -c "write level 3" "$LO" >/dev/null 2>&1
 echo "[inj] AGI root=$INT2 level=3 (3-level inobt)"
 
-OUT=/mnt/work/recover_out/inj_inobt3; sudo rm -rf "$OUT"; mkdir -p "$OUT"
+OUT=${XFSR_BASE:-/mnt/work}/recover_out/inj_inobt3; sudo rm -rf "$OUT"; mkdir -p "$OUT"
 sudo "$TOOL" -q -r -s -P -X -o "$OUT/RECOVER" "$LO" >"$OUT/log" 2>&1 || true
 ITOT=$(grep -oE "Inodes scanned:[[:space:]]+[0-9]+" "$OUT/log" | grep -oE "[0-9]+")
 echo "[inj] inodes_total=$ITOT (expect >= 300)"

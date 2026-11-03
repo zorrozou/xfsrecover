@@ -102,6 +102,12 @@ walk_rmap_tree(recovery_context_t *ctx, xfs_agnumber_t agno,
 			else
 				owner_type = "INODE";
 
+			count++;
+			/* Live files are intact; listing their millions of
+			 * records would bury the evidence that matters. */
+			if (!XFS_RMAP_NON_INODE_OWNER(owner) &&
+			    recover_is_live(ctx, owner, NULL))
+				continue;
 			fprintf(outfd,
 				"  AG %u [%u]: start=%u len=%u "
 				"owner=%llu(%s) off=%llu "
@@ -113,8 +119,6 @@ walk_rmap_tree(recovery_context_t *ctx, xfs_agnumber_t agno,
 				is_attr ? "ATTR " : "",
 				is_bmbt ? "BMBT " : "",
 				is_unwritten ? "UNWRITTEN " : "");
-
-			count++;
 
 			/* D5: collect data-fork rmap owners (real inode, not
 			 * BMBT metadata, not attr fork) for the consistency
@@ -242,7 +246,7 @@ recover_rmap_walk(recovery_context_t *ctx)
 		}
 	}
 
-	fclose(outfd);
+	recover_fclose_output(outfd);
 
 	/* Register in manifest */
 	{

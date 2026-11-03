@@ -2,6 +2,7 @@
 #include "recover.h"
 #include "recover_util.h"
 #include <errno.h>
+#include <fcntl.h>
 #include <unistd.h>
 
 /* The caller supplies a new, empty output file. Return -1 for a partial
@@ -37,7 +38,9 @@ recover_write_inode_data(recovery_context_t *ctx, recovered_inode_t *ri, int fd)
 		errno = ENODEV;
 		return -1;
 	}
-	buf = malloc(bsize);
+	/* Contiguous extents are copied in large reads, not block by block. */
+	uint64_t bufsz = bsize >= (1U << 20) ? bsize : (1U << 20) / bsize * bsize;
+	buf = malloc(bufsz);
 	if (!buf) return -1;
 	for (int i = 0; i < ri->n_extents; i++) {
 		recovered_extent_t *ex = &ri->extents[i];
@@ -59,7 +62,7 @@ recover_write_inode_data(recovery_context_t *ctx, recovered_inode_t *ri, int fd)
 		if (ex->flag == XFS_EXT_UNWRITTEN) continue;
 		if (lseek(fd, fileoff, SEEK_SET) < 0) { partial = 1; break; }
 		for (uint64_t copied = 0; copied < length; ) {
-			size_t len = min(bsize, length - copied);
+			size_t len = min(bufsz, length - copied);
 			ssize_t got;
 			if (ctx->max_output_bytes) {
 				uint64_t used = ctx->stats.bytes_recovered;
@@ -72,22 +75,97 @@ recover_write_inode_data(recovery_context_t *ctx, recovered_inode_t *ri, int fd)
 					partial = 1;
 				}
 			}
+			int dev = ri->is_rt ? ctx->rtdev_fd : ctx->device_fd;
 			do {
-				got = pread(ri->is_rt ? ctx->rtdev_fd : ctx->device_fd,
-					buf, len, linear * bsize + copied);
+				got = pread(dev, buf, len, linear * bsize + copied);
 			} while (got < 0 && errno == EINTR);
-			if (got != (ssize_t)len) { partial = 1; break; }
+			size_t good = len;
+			if (got != (ssize_t)len) {
+				/* Salvage block by block; unreadable blocks stay holes
+				 * and are not counted as recovered. */
+				partial = 1;
+				good = 0;
+				for (size_t b = 0; b < len; b += bsize) {
+					size_t n = min((size_t)bsize, len - b);
+					if (pread(dev, buf + b, n, linear * bsize + copied + b) == (ssize_t)n)
+						good += n;
+					else
+						memset(buf + b, 0, n);
+				}
+			}
 			if (write_all(fd, buf, len) < 0) {
 				free(buf);
 				return -1;
 			}
-			ctx->stats.bytes_recovered += len;
-			ctx->stats.blocks_recovered++;
+			ctx->stats.bytes_recovered += good;
+			ctx->stats.blocks_recovered += (good + bsize - 1) / bsize;
 			copied += len;
 		}
 	}
 	free(buf);
 	if (ftruncate(fd, ri->di_size) < 0) return -1;
+	/* Holes, unwritten extents and skipped ranges must stay holes even on
+	 * output filesystems that preallocate around sequential writes. */
+	uint64_t data_end = 0;
+	for (int i = 0; i <= ri->n_extents; i++) {
+		uint64_t start = i < ri->n_extents ? ri->extents[i].startoff * bsize : ri->di_size;
+		if (i < ri->n_extents && (ri->extents[i].flag != XFS_EXT_NORM ||
+					  ri->extents[i].startoff > INT64_MAX / bsize))
+			continue;
+		if (start > ri->di_size)
+			start = ri->di_size;
+		if (start > data_end)
+			fallocate(fd, FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE,
+				  data_end, start - data_end);
+		if (i < ri->n_extents)
+			data_end = max(data_end, min(ri->di_size,
+				(ri->extents[i].startoff + ri->extents[i].blockcount) * bsize));
+	}
 	if (partial) errno = EIO;
 	return partial ? -1 : 0;
+}
+
+/* Estimate EOF for a mapping without an authoritative size (RMAP rebuild,
+ * reconstructed deleted files).  Unwritten and post-EOF preallocated space
+ * reads as zero, and the page cache zero-fills the EOF block past i_size,
+ * so the last non-zero byte of the last written blocks bounds the size.
+ * Scans back at most 256 blocks; returns the end of the last written
+ * extent if those are all zero (a file that genuinely ends in zeros). */
+uint64_t
+recover_estimate_eof(recovery_context_t *ctx, const recovered_inode_t *ri)
+{
+	uint64_t bsize = ctx->mp->m_sb.sb_blocksize, end = 0;
+	for (int i = 0; i < ri->n_extents; i++)
+		if (ri->extents[i].flag == XFS_EXT_NORM)
+			end = max(end, (uint64_t)(ri->extents[i].startoff +
+					ri->extents[i].blockcount));
+	unsigned char *buf = end ? malloc(bsize) : NULL;
+	if (!buf)
+		return end * bsize;
+	for (uint64_t fb = end, steps = 0; fb-- > 0 && steps < 256; steps++) {
+		uint64_t linear = 0;
+		int mapped = 0;
+		for (int i = 0; i < ri->n_extents && !mapped; i++) {
+			const recovered_extent_t *ex = &ri->extents[i];
+			if (ex->flag == XFS_EXT_NORM && fb >= ex->startoff &&
+			    fb < ex->startoff + ex->blockcount &&
+			    recover_extent_device_block(ctx->mp, ex->startblock,
+				ex->blockcount, ri->is_rt, &linear)) {
+				linear += fb - ex->startoff;
+				mapped = 1;
+			}
+		}
+		if (!mapped || pread(ri->is_rt ? ctx->rtdev_fd : ctx->device_fd, buf,
+				     bsize, linear * bsize) != (ssize_t)bsize)
+			continue;
+		uint64_t used = bsize;
+		while (used && !buf[used - 1])
+			used--;
+		if (used) {
+			free(buf);
+			return fb * bsize + used;
+		}
+	}
+	free(buf);
+	return end * bsize;
 }

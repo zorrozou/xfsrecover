@@ -1,12 +1,12 @@
 /*
- * G2 — Full-device dinode magic scan (Pass 7)
+ * G2 — stale dinode copies (Pass 7)
  *
- * Sequential read of the entire block device, looking for valid XFS dinode
- * magic (0x494E "IN") at every inodesize-aligned boundary inside each block.
- * For each candidate:
+ * The Pass 3 sweep (free space, or the whole device in raw mode) collects
+ * every plausible dinode with a non-empty data fork; the internal log is
+ * scanned here as well.  For each candidate:
  *   1. Verify magic + version + UUID + di_ino self-id (rejects 99% of garbage).
- *   2. Skip if the ino is already in ctx->file_list (Pass 2 / Pass 5 / Pass 6
- *      already recovered it via authoritative metadata).
+ *   2. Skip if the same incarnation (ino + generation) is still live or was
+ *      already recovered by an authoritative channel (Pass 2 / 5 / 6).
  *   3. Otherwise, treat it as a stale-but-readable copy:
  *      - extract extent map (EXTENTS / BTREE / LOCAL via existing C1 code path)
  *      - mark del_tier = DEL_LOW (lowest confidence — bytes might be reused)
@@ -91,7 +91,8 @@ phys_dinode_plausible(recovery_context_t *ctx, struct xfs_dinode *dip,
 		    !xfs_verify_cksum((char *)dip, mp->m_sb.sb_inodesize, XFS_DINODE_CRC_OFF)) {
 			ctx->stats.crc_mismatches++; return 0;
 		}
-		if (!(ctx->flags & RECOV_FLAG_RAW_SCAN) &&
+		if ((!(ctx->flags & RECOV_FLAG_RAW_SCAN) ||
+		     (ctx->flags & RECOV_FLAG_RAW_TRUSTED_SB)) &&
 		    xfs_sb_version_hascrc(&mp->m_sb)) {
 			if (memcmp(&dip->di_uuid, &mp->m_sb.sb_meta_uuid,
 				   sizeof(uuid_t)) != 0 &&
@@ -111,265 +112,304 @@ phys_dinode_plausible(recovery_context_t *ctx, struct xfs_dinode *dip,
 	return 1;
 }
 
-/* Check if this ino is already in the recovered file list (any channel). */
-static int
-phys_already_recovered(recovery_context_t *ctx, xfs_ino_t ino)
+/* Inode number of a dinode found at device byte offset byteoff.  V3 inodes
+ * self-identify; V1/V2 inodes have no di_ino, so derive it from the position
+ * (exact for chunk-resident inodes, deterministic for stray copies). */
+static xfs_ino_t
+phys_dinode_ino(struct xfs_mount *mp, struct xfs_dinode *dip, uint64_t byteoff)
 {
-	/* F3: O(1) hash-set lookup instead of O(file_count) list walk. */
-	return recover_ino_already_output(ctx, ino);
+	if (dip->di_version >= 3)
+		return be64_to_cpu(dip->di_ino);
+	uint64_t bsize = mp->m_sb.sb_blocksize;
+	uint64_t ag_bytes = (uint64_t)mp->m_sb.sb_agblocks * bsize;
+	xfs_agnumber_t agno = byteoff / ag_bytes;
+	uint64_t agbyte = byteoff % ag_bytes;
+	return XFS_AGINO_TO_INO(mp, agno,
+		(xfs_agino_t)(agbyte / bsize) * (bsize / mp->m_sb.sb_inodesize) +
+		(agbyte % bsize) / mp->m_sb.sb_inodesize);
 }
 
-#define PHYS_SCAN_BUFSZ   (4 * 1024 * 1024)   /* 4 MB per pread */
-#define PHYS_REPORT_EVERY (1ULL * 1024 * 1024 * 1024)  /* progress every 1GB */
+/* Sweep callback: keep a private copy of a dinode worth examining later.
+ * Freed inodes with an empty fork are the common case and are dropped. */
+void
+recover_dinode_hit(recovery_context_t *ctx, const void *buf, uint64_t byteoff)
+{
+	struct xfs_dinode *dip = (struct xfs_dinode *)buf;
+	int isize = ctx->mp->m_sb.sb_inodesize;
+
+	if (!phys_dinode_plausible(ctx, dip, 0))
+		return;
+	if (!dinode_get_nextents(dip) &&
+	    !(dip->di_format == XFS_DINODE_FMT_LOCAL && dip->di_size))
+		return;
+	if (ctx->dinode_hit_count == ctx->dinode_hit_cap) {
+		size_t cap = ctx->dinode_hit_cap ? ctx->dinode_hit_cap * 2 : 256;
+		void *p = realloc(ctx->dinode_hits, cap * sizeof(*ctx->dinode_hits));
+		if (!p)
+			return;
+		ctx->dinode_hits = p;
+		ctx->dinode_hit_cap = cap;
+	}
+	char *raw = malloc(isize);
+	if (!raw)
+		return;
+	memcpy(raw, buf, isize);
+	ctx->dinode_hits[ctx->dinode_hit_count++] = (struct dinode_hit){ byteoff, raw, 0 };
+}
+
+/* Free inobt slot: the cluster buffer was invalidated when the inodes were
+ * freed, so the pre-delete dinode can still be on disk.  byteoff encodes the
+ * inode number for home hits (no position-derived ino needed). */
+void
+recover_dinode_home_hit(recovery_context_t *ctx, const void *buf, xfs_ino_t ino)
+{
+	size_t before = ctx->dinode_hit_count;
+	recover_dinode_hit(ctx, buf, ino);
+	if (ctx->dinode_hit_count > before)
+		ctx->dinode_hits[before].home = 1;
+}
+
+uint64_t
+recover_free_run(recovery_context_t *ctx, uint64_t blk, uint64_t len)
+{
+	struct range_list *rl = &ctx->scan_space;
+	size_t lo = 0, hi = rl->n;
+	if (ctx->flags & RECOV_FLAG_RAW_SCAN)
+		return len;
+	while (lo < hi) {
+		size_t mid = (lo + hi) / 2;
+		if (rl->r[mid].start + rl->r[mid].len <= blk)
+			lo = mid + 1;
+		else
+			hi = mid;
+	}
+	if (lo == rl->n || rl->r[lo].start > blk)
+		return 0;
+	return min(len, rl->r[lo].start + rl->r[lo].len - blk);
+}
+
+/* Data of a deleted file can only survive in blocks that are still free:
+ * keep those pieces of each extent, drop the rest (reallocated since the
+ * delete) and mark the mapping incomplete. */
+static void
+phys_keep_free_pieces(recovery_context_t *ctx, recovered_inode_t *ri)
+{
+	struct xfs_mount *mp = ctx->mp;
+	int n = ri->n_extents, out = 0, cap = n;
+	recovered_extent_t *ex = ri->extents, *kept = calloc(cap ? cap : 1, sizeof(*kept));
+	if (!kept)
+		return;
+	for (int i = 0; i < n; i++) {
+		uint64_t linear, off = ex[i].startoff, len = ex[i].blockcount;
+		if (ex[i].flag == XFS_EXT_UNWRITTEN ||
+		    !recover_extent_device_block(mp, ex[i].startblock, len, 0, &linear)) {
+			if (out == cap) break;
+			kept[out++] = ex[i];
+			continue;
+		}
+		while (len) {
+			uint64_t run = recover_free_run(ctx, linear, len);
+			if (run) {
+				if (out == cap) {
+					void *p = realloc(kept, (cap *= 2) * sizeof(*kept));
+					if (!p) { ri->mapping_incomplete = 1; break; }
+					kept = p;
+				}
+				kept[out++] = (recovered_extent_t){ off,
+					XFS_AGB_TO_FSB(mp, linear / mp->m_sb.sb_agblocks,
+						       linear % mp->m_sb.sb_agblocks),
+					run, ex[i].flag };
+			} else {
+				run = 1;
+				ri->mapping_incomplete = 1;
+			}
+			off += run; linear += run; len -= run;
+		}
+	}
+	free(ri->extents);
+	ri->extents = kept;
+	ri->n_extents = out;
+}
+
+/* Newest copy first: V3 di_lsn descending, then device position. */
+static int
+hit_cmp(const void *a, const void *b)
+{
+	const struct dinode_hit *x = a, *y = b;
+	const struct xfs_dinode *dx = (void *)x->raw, *dy = (void *)y->raw;
+	uint64_t lx = dx->di_version == 3 ? be64_to_cpu(dx->di_lsn) : 0;
+	uint64_t ly = dy->di_version == 3 ? be64_to_cpu(dy->di_lsn) : 0;
+	if (lx != ly)
+		return lx > ly ? -1 : 1;
+	return x->byteoff < y->byteoff ? -1 : x->byteoff > y->byteoff;
+}
+
+/* Turn one stale dinode copy into a candidate through the C1 output path.
+ * Returns 1 if a file was emitted. */
+static int
+phys_process_dinode(recovery_context_t *ctx, struct xfs_dinode *dip,
+		    uint64_t byteoff, int home)
+{
+	struct xfs_mount *mp = ctx->mp;
+	uint64_t total_bytes = mp->m_sb.sb_dblocks * (uint64_t)mp->m_sb.sb_blocksize;
+	xfs_ino_t ino = home ? byteoff : phys_dinode_ino(mp, dip, byteoff);
+	uint32_t gen = be32_to_cpu(dip->di_gen), live_gen;
+	int emitted = 0;
+
+	if (ino == 0)
+		return 0;
+	/* The same incarnation is either still live (its data is intact and
+	 * reachable) or already recovered through authoritative metadata. */
+	if ((recover_is_live(ctx, ino, &live_gen) && live_gen == gen) ||
+	    recover_ino_gen_output(ctx, ino, gen))
+		return 0;
+
+	uint16_t di_mode = be16_to_cpu(dip->di_mode);
+	/* A stale directory is evidence for names, not a file to export. */
+	if (S_ISDIR(di_mode)) {
+		recover_dir_inode_names(ctx, dip, ino);
+		return 0;
+	}
+	recovered_inode_t *ri = calloc(1, sizeof(*ri));
+	if (!ri)
+		return 0;
+
+	ri->ino       = ino;
+	ri->generation = gen;
+	ri->di_mode   = di_mode;
+	ri->di_size   = be64_to_cpu(dip->di_size);
+	ri->del_tier  = home ? DEL_HIGH : DEL_LOW;
+	ri->fmt       = dip->di_format;
+	/* R8: NREXT64 inodes keep the count in the 8-byte di_big_nextents. */
+	ri->nextents  = (int)min(dinode_get_nextents(dip), (uint64_t)INT_MAX);
+	ri->is_rt = !!(be16_to_cpu(dip->di_flags) & XFS_DIFLAG_REALTIME);
+	if (dip->di_version == 3)
+		ri->di_lsn = be64_to_cpu(dip->di_lsn);
+
+	if (ri->di_size > total_bytes) {
+		if (ctx->flags & RECOV_FLAG_VERBOSE)
+			printf("  G2: ino=%llu rejected (size=%llu > device)\n",
+			       (unsigned long long)ino,
+			       (unsigned long long)ri->di_size);
+		free(ri);
+		return 0;
+	}
+
+	if (dip->di_format == XFS_DINODE_FMT_EXTENTS) {
+		int nrecs = ri->nextents;
+		int max_recs = XFS_DFORK_MAXEXT(dip, mp, XFS_DATA_FORK);
+		if (nrecs > max_recs) { nrecs = max_recs; ri->mapping_incomplete = 1; }
+		ri->extents = nrecs > 0 ? calloc(nrecs, sizeof(*ri->extents)) : NULL;
+		xfs_bmbt_rec_t *rec = (xfs_bmbt_rec_t *)XFS_DFORK_PTR(dip, XFS_DATA_FORK);
+		for (int i = 0; ri->extents && i < nrecs; i++) {
+			xfs_bmbt_irec_t irec;
+			uint64_t linear;
+			libxfs_bmbt_disk_get_all(&rec[i], &irec);
+			/* Reject impossible values from a stale/garbage copy. */
+			if (!recover_extent_device_block(mp, irec.br_startblock,
+					irec.br_blockcount, ri->is_rt, &linear)) {
+				ri->mapping_incomplete = 1;
+				continue;
+			}
+			ri->extents[ri->n_extents++] = (recovered_extent_t){
+				irec.br_startoff, irec.br_startblock,
+				irec.br_blockcount, irec.br_state };
+		}
+	} else if (dip->di_format == XFS_DINODE_FMT_LOCAL) {
+		int fork_size = XFS_DFORK_SIZE(dip, mp, XFS_DATA_FORK);
+		if (fork_size > 0 && ri->di_size <= (uint64_t)fork_size) {
+			ri->local_data = malloc(ri->di_size);
+			if (ri->local_data) {
+				memcpy(ri->local_data, XFS_DFORK_PTR(dip, XFS_DATA_FORK),
+				       ri->di_size);
+				ri->local_len = ri->di_size;
+			}
+		}
+	} else if (dip->di_format == XFS_DINODE_FMT_BTREE) {
+		/* Large/fragmented files: walk the bmdr root and its blocks. */
+		walk_extents_btree(ctx, ri, dip);
+		int kept = 0;
+		for (int k = 0; k < ri->n_extents; k++) {
+			uint64_t linear;
+			if (!recover_extent_device_block(mp, ri->extents[k].startblock,
+					ri->extents[k].blockcount, ri->is_rt, &linear)) {
+				ri->mapping_incomplete = 1;
+				continue;
+			}
+			ri->extents[kept++] = ri->extents[k];
+		}
+		ri->n_extents = kept;
+	}
+
+	if (!ri->is_rt && ri->n_extents)
+		phys_keep_free_pieces(ctx, ri);
+
+	if (ctx->flags & RECOV_FLAG_VERBOSE)
+		printf("  G2: ino=%llu mode=0%o size=%llu nextents=%d @phys_off=0x%llx\n",
+		       (unsigned long long)ino, (unsigned)di_mode,
+		       (unsigned long long)ri->di_size, ri->n_extents,
+		       (unsigned long long)byteoff);
+
+	if (ri->n_extents > 0 || ri->local_len > 0) {
+		recover_output_inode(ctx, ri);
+		emitted = 1;
+	}
+	free(ri->extents);
+	free(ri->local_data);
+	free(ri);
+	return emitted;
+}
+
+#define PHYS_SCAN_BUFSZ   (4 * 1024 * 1024)
+
+/* The internal log is not free space, but inode buffers logged there keep
+ * on-disk byte order and may be the only surviving copy. */
+static void
+phys_scan_log(recovery_context_t *ctx)
+{
+	struct xfs_mount *mp = ctx->mp;
+	uint64_t bsize = mp->m_sb.sb_blocksize, linear;
+	int isize = mp->m_sb.sb_inodesize;
+
+	if (!mp->m_sb.sb_logstart || !mp->m_sb.sb_logblocks ||
+	    !recover_extent_device_block(mp, mp->m_sb.sb_logstart,
+			mp->m_sb.sb_logblocks, 0, &linear))
+		return;
+	char *buf = malloc(PHYS_SCAN_BUFSZ);
+	if (!buf)
+		return;
+	uint64_t start = linear * bsize, end = start + mp->m_sb.sb_logblocks * bsize;
+	for (uint64_t off = start; off < end; off += PHYS_SCAN_BUFSZ) {
+		size_t want = min((uint64_t)PHYS_SCAN_BUFSZ, end - off);
+		ssize_t n = pread(ctx->device_fd, buf, want, (off_t)off);
+		for (ssize_t pos = 0; pos + isize <= n; pos += isize)
+			if (be16_to_cpu(*(__be16 *)(buf + pos)) == XFS_DINODE_MAGIC)
+				recover_dinode_hit(ctx, buf + pos, off + pos);
+	}
+	free(buf);
+}
 
 int
 recover_phys_scan(recovery_context_t *ctx)
 {
-	struct xfs_mount *mp = ctx->mp;
-	int isize = mp->m_sb.sb_inodesize;
-	int bsize = mp->m_sb.sb_blocksize;
-	uint64_t dblocks = mp->m_sb.sb_dblocks;
-	uint64_t total_bytes = dblocks * (uint64_t)bsize;
-	char *buf;
-	int found = 0, dedup = 0;
+	int found = 0;
 
-	if (isize <= 0 || isize > 4096)
-		return 0;
-	if (PHYS_SCAN_BUFSZ % bsize != 0)
-		return 0;
-
-	buf = malloc(PHYS_SCAN_BUFSZ);
-	if (!buf) return -1;
-
-	/* C4: hint large sequential scan for aggressive readahead. */
-	posix_fadvise(ctx->device_fd, 0, 0, POSIX_FADV_SEQUENTIAL);
-
-	if (ctx->flags & RECOV_FLAG_VERBOSE)
-		printf("Pass 7/G2: scanning %llu GB at isize=%d boundaries\n",
-		       (unsigned long long)(total_bytes >> 30), isize);
-
-	uint64_t off, last_report = 0;
-	for (off = 0; off < total_bytes; off += PHYS_SCAN_BUFSZ) {
-		size_t want = PHYS_SCAN_BUFSZ;
-		if (off + want > total_bytes)
-			want = total_bytes - off;
-
-		ssize_t n = pread(ctx->device_fd, buf, want, (off_t)off);
-		if (n <= 0) {
-			/* I/O error or EOF — skip this chunk */
-			continue;
-		}
-
-		/* Walk every inodesize-aligned slot inside the buffer */
-		for (ssize_t pos = 0; pos + isize <= n; pos += isize) {
-			struct xfs_dinode *dip = (struct xfs_dinode *)(buf + pos);
-
-			if (be16_to_cpu(dip->di_magic) != XFS_DINODE_MAGIC)
-				continue;
-
-			if (!phys_dinode_plausible(ctx, dip, 0))
-				continue;
-
-			xfs_ino_t ino;
-			if (dip->di_version >= 3) {
-				ino = be64_to_cpu(dip->di_ino);
-				if (ino == 0)
-					continue;
-			} else {
-				/* R9: V2 inodes (V4 fs) have NO di_ino field —
-				 * offset 152 is data fork, so be64(dip->di_ino)
-				 * reads garbage.  Derive the ino from the physical
-				 * byte position: correct for chunk-aligned inodes
-				 * (lets phys_already_recovered dedup vs Pass 2),
-				 * synthetic-but-deterministic for stale journal
-				 * copies (which aren't chunk-aligned). */
-				uint64_t byteoff = (uint64_t)off + (uint64_t)pos;
-				uint64_t ag_bytes = (uint64_t)mp->m_sb.sb_agblocks * bsize;
-				xfs_agnumber_t agno = (xfs_agnumber_t)(byteoff / ag_bytes);
-				uint64_t agbyte = byteoff % ag_bytes;
-				xfs_agblock_t agbno = (xfs_agblock_t)(agbyte / bsize);
-				int slot = (int)((agbyte % bsize) / isize);
-				ino = XFS_AGINO_TO_INO(mp, agno,
-					(xfs_agino_t)agbno * (bsize / isize) + slot);
-			}
-
-			if (phys_already_recovered(ctx, ino)) {
-				dedup++;
-				continue;
-			}
-
-			/* Build a recovered_inode_t and run through the
-			 * regular C1 output path.  We mark del_tier=DEL_LOW
-			 * to flag the lower confidence (bytes may be stale). */
-			uint16_t di_mode = be16_to_cpu(dip->di_mode);
-			recovered_inode_t *ri = calloc(1, sizeof(*ri));
-			if (!ri) continue;
-
-			ri->ino       = ino;
-			ri->generation = be32_to_cpu(dip->di_gen);
-			ri->di_mode   = di_mode;
-			ri->di_size   = be64_to_cpu(dip->di_size);
-			ri->del_tier  = DEL_LOW;
-			ri->fmt       = dip->di_format;
-			/* R8: use dinode_get_nextents — NREXT64 inodes store the
-			 * count in the 8-byte di_big_nextents union, not the
-			 * 4-byte di_nextents.  A bare be32_to_cpu(dip->di_nextents)
-			 * read only the low 4 bytes -> wrong count on NREXT64. */
-			ri->nextents  = (int)min(dinode_get_nextents(dip), (uint64_t)INT_MAX);
-			ri->is_rt = !!(be16_to_cpu(dip->di_flags) & XFS_DIFLAG_REALTIME);
-			ri->from_journal = 0;
-
-			if (dip->di_version == 3)
-				ri->di_lsn = be64_to_cpu(dip->di_lsn);
-
-			/* Reuse the inode walking helpers from recover_inode.c.
-			 * For LOCAL: dump inline data. For EXTENTS/BTREE: walk
-			 * extent records and read physical blocks.
-			 *
-			 * Since the helpers are static in recover_inode.c, we
-			 * inline the minimal walk here. */
-			if (dip->di_format == XFS_DINODE_FMT_EXTENTS &&
-			    ri->nextents > 0) {
-				int max_recs = XFS_DFORK_MAXEXT(dip, mp, XFS_DATA_FORK);
-				int nrecs = ri->nextents;
-				if (nrecs > max_recs) { nrecs = max_recs; ri->mapping_incomplete = 1; }
-				if (nrecs > 0) {
-					ri->extents = calloc(nrecs, sizeof(*ri->extents));
-					if (!ri->extents) ri->mapping_incomplete = 1;
-					if (ri->extents) {
-						xfs_bmbt_rec_t *rec =
-							(xfs_bmbt_rec_t *)
-							XFS_DFORK_PTR(dip, XFS_DATA_FORK);
-						for (int i = 0; i < nrecs; i++) {
-							xfs_bmbt_irec_t irec;
-							libxfs_bmbt_disk_get_all(
-								&rec[i], &irec);
-							/* Sanity: reject impossible
-							 * extent values to avoid
-							 * runaway output (saw this
-							 * with garbage RMAP in the
-							 * earlier vdb3 v2 run). */
-							uint64_t linear;
-							if (!recover_extent_device_block(mp,
-								irec.br_startblock, irec.br_blockcount,
-								ri->is_rt, &linear)) {
-								ri->mapping_incomplete = 1; continue;
-							}
-							ri->extents[ri->n_extents].startoff =
-								irec.br_startoff;
-							ri->extents[ri->n_extents].startblock =
-								irec.br_startblock;
-							ri->extents[ri->n_extents].blockcount =
-								irec.br_blockcount;
-							ri->extents[ri->n_extents].flag =
-								irec.br_state;
-							ri->n_extents++;
-						}
-					}
-				}
-			} else if (dip->di_format == XFS_DINODE_FMT_LOCAL) {
-				int fork_size = XFS_DFORK_SIZE(dip, mp, XFS_DATA_FORK);
-				if (fork_size > 0 && ri->di_size <= (uint64_t)fork_size) {
-					fork_size = ri->di_size;
-					ri->local_data = malloc(fork_size);
-					if (ri->local_data) {
-						memcpy(ri->local_data,
-							XFS_DFORK_PTR(dip, XFS_DATA_FORK),
-							fork_size);
-						ri->local_len = fork_size;
-					}
-				}
-			} else if (dip->di_format == XFS_DINODE_FMT_BTREE &&
-				   ri->nextents > 0) {
-				/* G2 BTREE support: walk the bmdr root + external
-				 * BMBT blocks to recover large/fragmented files
-				 * whose extent map is in BTREE form.  Previously
-				 * skipped -> big fragmented files (mp4/dmg/rpm with
-				 * many extents) were lost even though their stale
-				 * dinode copy survived in the journal region. */
-				walk_extents_btree(ctx, ri, dip);
-				/* Filter implausible extents from a possibly-stale/
-				 * corrupt BTREE, mirroring the EXTENTS-path checks. */
-				if (ri->extents && ri->n_extents > 0) {
-					int kept = 0, k;
-					for (k = 0; k < ri->n_extents; k++) {
-						xfs_fsblock_t sb = ri->extents[k].startblock;
-						xfs_filblks_t bc = ri->extents[k].blockcount;
-						uint64_t linear;
-						if (!recover_extent_device_block(mp, sb, bc,
-								ri->is_rt, &linear)) {
-							ri->mapping_incomplete = 1; continue;
-						}
-						if (kept != k)
-							ri->extents[kept] = ri->extents[k];
-						kept++;
-					}
-					ri->n_extents = kept;
-				}
-				/* Cap: a stale inode with an absurd extent count is
-				 * almost certainly corrupt -> drop, don't emit junk. */
-				if (ri->n_extents > 100000) {
-					if (ctx->flags & RECOV_FLAG_VERBOSE)
-						printf("  G2: ino=%llu rejected (btree n_extents=%d)\n",
-						       (unsigned long long)ino, ri->n_extents);
-					free(ri->extents);
-					ri->extents = NULL;
-					ri->n_extents = 0;
-					ri->mapping_incomplete = 1;
-				}
-			}
-
-			/* Sanity bound on di_size: refuse > device size to avoid
-			 * runaway outputs. */
-			if (ri->di_size > total_bytes) {
-				if (ctx->flags & RECOV_FLAG_VERBOSE)
-					printf("  G2: ino=%llu rejected (size=%llu > device)\n",
-					       (unsigned long long)ino,
-					       (unsigned long long)ri->di_size);
-				free(ri->extents);
-				free(ri->local_data);
-				free(ri);
-				continue;
-			}
-
-			if (ctx->flags & RECOV_FLAG_VERBOSE)
-				printf("  G2: ino=%llu mode=0%o size=%llu nextents=%d "
-				       "@phys_off=0x%llx\n",
-				       (unsigned long long)ino,
-				       (unsigned)di_mode,
-				       (unsigned long long)ri->di_size,
-				       ri->n_extents,
-				       (unsigned long long)(off + pos));
-
-			if (ri->n_extents > 0 || ri->local_len > 0) {
-				/* B1: G2 files flow through the C1 output path; count them once
-				 * here (recover_output_inode no longer bumps these). */
-
-
-				recover_output_inode(ctx, ri);
-				found++;
-			}
-
-			free(ri->extents);
-			free(ri->local_data);
-			free(ri->name);
-			free(ri);
-		}
-
-		/* Progress reporting */
-		if (off - last_report >= PHYS_REPORT_EVERY) {
-			recover_progress(ctx, "Pass 7: G2 phys-scan @%.1f GB / %.1f GB (found %d)",
-				(double)off / (1024.0*1024*1024),
-				(double)total_bytes / (1024.0*1024*1024),
-				found);
-			last_report = off;
-		}
+	if (!(ctx->flags & RECOV_FLAG_RAW_SCAN))
+		phys_scan_log(ctx);
+	qsort(ctx->dinode_hits, ctx->dinode_hit_count, sizeof(*ctx->dinode_hits),
+	      hit_cmp);
+	for (size_t i = 0; i < ctx->dinode_hit_count; i++) {
+		found += phys_process_dinode(ctx,
+			(struct xfs_dinode *)ctx->dinode_hits[i].raw,
+			ctx->dinode_hits[i].byteoff, ctx->dinode_hits[i].home);
+		free(ctx->dinode_hits[i].raw);
+		ctx->dinode_hits[i].raw = NULL;
+		recover_progress(ctx, "  G2 %zu / %zu dinode copies (found %d)",
+			i + 1, ctx->dinode_hit_count, found);
 	}
-
-	free(buf);
-
 	if (ctx->flags & RECOV_FLAG_VERBOSE)
-		printf("Pass 7/G2: phys-scan done — %d new inodes, %d already recovered\n",
-		       found, dedup);
+		printf("Pass 7/G2: %zu dinode copies examined, %d new files\n",
+		       ctx->dinode_hit_count, found);
+	ctx->dinode_hit_count = 0;
 	return found;
 }

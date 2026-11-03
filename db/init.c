@@ -15,6 +15,7 @@
 #include "recover.h"
 #include <sys/ioctl.h>
 #include <linux/fs.h>
+#include <blkid/blkid.h>
 
 #define RECOVER_DIR "./RECOVER"
 
@@ -141,6 +142,86 @@ geometry_valid(const struct xfs_sb *sb)
 	       sb->sb_dblocks <= (uint64_t)sb->sb_agcount * sb->sb_agblocks;
 }
 
+/* Type of a filesystem/container signature on the device ("ext4",
+ * "btrfs", ...), or NULL.  Used to tell "XFS superblock damaged" apart from
+ * "device reformatted as something else". */
+static char *
+foreign_signature(const char *dev)
+{
+	blkid_probe pr = blkid_new_probe_from_filename(dev);
+	const char *type = NULL;
+	char *ret = NULL;
+
+	if (!pr)
+		return NULL;
+	blkid_probe_enable_superblocks(pr, 1);
+	blkid_probe_set_superblocks_flags(pr, BLKID_SUBLKS_TYPE);
+	if (blkid_do_safeprobe(pr) == 0 &&
+	    blkid_probe_lookup_value(pr, "TYPE", &type, NULL) == 0 &&
+	    strcmp(type, "xfs"))
+		ret = strdup(type);
+	blkid_free_probe(pr);
+	return ret;
+}
+
+/* Read and validate the superblock copy at byte offset off.  A backup SB
+ * must also sit exactly at the start of one of the AGs it describes. */
+static int
+read_sb_at(int fd, uint64_t off, uint64_t dev_bytes, struct xfs_sb *sb)
+{
+	char raw[512];
+	if (pread(fd, raw, sizeof(raw), (off_t)off) != sizeof(raw) ||
+	    get_unaligned_be32(raw) != XFS_SB_MAGIC)
+		return 0;
+	libxfs_sb_from_disk(sb, (struct xfs_dsb *)raw);
+	if (!geometry_valid(sb) ||
+	    sb->sb_dblocks > dev_bytes / sb->sb_blocksize + 1)
+		return 0;
+	uint64_t ag_bytes = (uint64_t)sb->sb_agblocks * sb->sb_blocksize;
+	return off && off % ag_bytes == 0 && off / ag_bytes < sb->sb_agcount;
+}
+
+/* Find a backup superblock (one sits at the start of every AG).  mkfs
+ * derives the AG size from the device size, so probe the AG starts of the
+ * common agcount/blocksize combinations first, then fall back to a bounded
+ * sequential scan.  Returns 1 and fills *sb / *where on success. */
+static int
+find_backup_sb(int fd, uint64_t dev_bytes, struct xfs_sb *sb, uint64_t *where)
+{
+	static const uint32_t bsizes[] = { 4096, 1024, 2048, 512, 8192, 16384, 32768, 65536 };
+	for (size_t b = 0; b < sizeof(bsizes) / sizeof(bsizes[0]); b++) {
+		uint64_t dblocks = dev_bytes / bsizes[b];
+		for (uint64_t n = 2; n <= 256 && n <= dblocks; n++) {
+			uint64_t base = (dblocks + n - 1) / n;
+			for (int64_t d = -2; d <= 2; d++) {
+				uint64_t off = (base + d) * bsizes[b];
+				if (base + d > 0 && off < dev_bytes &&
+				    read_sb_at(fd, off, dev_bytes, sb)) {
+					*where = off;
+					return 1;
+				}
+			}
+		}
+	}
+	/* Bounded scan: the second AG of filesystems up to ~256 GiB. */
+	uint64_t limit = min(dev_bytes, 64ULL << 30);
+	char *buf = malloc(4 << 20);
+	if (!buf)
+		return 0;
+	for (uint64_t off = 4 << 20; off < limit; off += 4 << 20) {
+		ssize_t n = pread(fd, buf, 4 << 20, (off_t)off);
+		for (ssize_t pos = 0; pos + 512 <= n; pos += 512)
+			if (get_unaligned_be32(buf + pos) == XFS_SB_MAGIC &&
+			    read_sb_at(fd, off + pos, dev_bytes, sb)) {
+				*where = off + pos;
+				free(buf);
+				return 1;
+			}
+	}
+	free(buf);
+	return 0;
+}
+
 /*
  * Module globals.  Kept to the minimum required by main() and by
  * symbols externally referenced through init.h (mp, x, cur_agno,
@@ -178,7 +259,7 @@ int main(int argc, char **argv)
 		const char *rtdev_arg = NULL;
 		uint64_t max_mib = 0;
 	uint32_t raw_agcount = 0, raw_blocksize = 0, raw_inodesize = 0;
-	int raw_mode = 0;
+	int raw_mode = 0, raw_mode_backup = 0;
 
 	/* M8/F6 — argv handling.  Long-form help / version are recognized
 	 * even with no positional device argument. */
@@ -191,7 +272,7 @@ int main(int argc, char **argv)
 			"  xfsrecover [options] <device>\n"
 			"\n"
 			"Options:\n"
-			"  -r           scan freed inode slots (higher recall on dirty FS)\n"
+			"  -r           (default, kept for compatibility) examine freed inode slots\n"
 			"  -s           strict metadata verification (CRC+identity)\n"
 			"  -q           quieter (suppress per-block VERBOSE)\n"
 			"  -J           skip journal scan (Pass 5)\n"
@@ -208,6 +289,9 @@ int main(int argc, char **argv)
 			"  -b <blksz>   raw-mode block size override (with -F, default 4096)\n"
 			"  -i <inosz>   raw-mode inode size override (with -F, default 256)\n"
 			"  -N           do not read/write .checkpoint (restart scan)\n"
+			"  -A           salvage mode: also export live files with their paths\n"
+			"               (damaged / unmountable filesystem; automatic when the\n"
+			"               primary superblock is invalid)\n"
 			"  -h, --help   show this help and exit\n"
 			"  -V, --version show version and exit\n"
 			"\n"
@@ -232,7 +316,7 @@ int main(int argc, char **argv)
 	for (argi = 1; argi < argc; argi++) {
 		const char *a = argv[argi];
 		if (a[0] != '-') break;  /* hit the device positional */
-		if (!strcmp(a, "-r")) extra_flags |= RECOV_FLAG_SCAN_FREED;
+		if (!strcmp(a, "-r")) ; /* freed slots are always examined now */
 		else if (!strcmp(a, "-F")) force = 1;
 		else if (!strcmp(a, "-s")) extra_flags |= RECOV_FLAG_STRICT_VERIFY;
 		else if (!strcmp(a, "-J")) extra_flags |= RECOV_FLAG_NO_JOURNAL;
@@ -240,6 +324,7 @@ int main(int argc, char **argv)
 		else if (!strcmp(a, "-P")) extra_flags |= RECOV_FLAG_NO_PHYSSCAN;
 		else if (!strcmp(a, "-X")) extra_flags |= RECOV_FLAG_NO_SEGSCAN;
 		else if (!strcmp(a, "-N")) extra_flags |= RECOV_FLAG_NO_CHECKPOINT;
+		else if (!strcmp(a, "-A")) extra_flags |= RECOV_FLAG_SALVAGE_ALL;
 		else if (!strcmp(a, "-q")) extra_flags |= 0x10000;  /* quiet sentinel */
 		else if (!strcmp(a, "-o")) {
 			if (argi + 1 >= argc) {
@@ -330,6 +415,46 @@ int main(int argc, char **argv)
         if (sbp->sb_magicnum != XFS_SB_MAGIC || !geometry_valid(sbp)) {
                 fprintf(stderr, _("%s: %s is invalid XFS superblock geometry or magic (magic 0x%08x)\n"),
                         progname, fsdevice, sbp->sb_magicnum);
+                int probe_fd = open(fsdevice, O_RDONLY);
+                uint64_t dev_bytes = probe_fd >= 0 ? device_size_bytes(probe_fd) : 0;
+                struct xfs_sb backup;
+                uint64_t where = 0;
+                int have_backup = dev_bytes &&
+                        find_backup_sb(probe_fd, dev_bytes, &backup, &where);
+                char *foreign = foreign_signature(fsdevice);
+                if (probe_fd >= 0) close(probe_fd);
+                if (have_backup) {
+                        fprintf(stderr, _("%s: backup superblock found at byte %llu (AG %llu): "
+                                "%u AGs x %u blocks, %u-byte blocks, %u-byte inodes\n"),
+                                progname, (unsigned long long)where,
+                                (unsigned long long)(where / ((uint64_t)backup.sb_agblocks *
+                                                              backup.sb_blocksize)),
+                                backup.sb_agcount, backup.sb_agblocks,
+                                backup.sb_blocksize, backup.sb_inodesize);
+                        *sbp = backup;
+                        if (!foreign) {
+                                /* Only the primary copy is damaged: the AG
+                                 * headers and btrees are still XFS. */
+                                fprintf(stderr, _("%s: using the backup superblock for a full structured scan;\n"
+                                        "  the filesystem is unmountable, so live files are exported too (-A)\n"),
+                                        progname);
+                                extra_flags |= RECOV_FLAG_SALVAGE_ALL;
+                                goto have_sb;
+                        }
+                        /* Reformatted: the original geometry drives the
+                         * physical scans; structured passes cannot run. */
+                        fprintf(stderr, _("%s: device now carries a %s signature; "
+                                "raw scan with the original XFS geometry\n"),
+                                progname, foreign);
+                        free(foreign);
+                        raw_mode = 1;
+                        raw_mode_backup = 1;
+                        goto have_sb;
+                }
+                if (foreign)
+                        fprintf(stderr, _("%s: device carries a %s signature and no XFS backup superblock\n"),
+                                progname, foreign);
+                free(foreign);
                 if (!force) {
                         fprintf(stderr, _("Use -F to force a read attempt.\n"));
                         exit(EXIT_FAILURE);
@@ -337,9 +462,6 @@ int main(int argc, char **argv)
                 /* R1: raw/force mode — fabricate minimal geometry so the
                  * physical scans (G2+G4) can sweep the whole device even
                  * when the SB is gone (reformatted / foreign FS). */
-                int probe_fd = open(fsdevice, O_RDONLY);
-                uint64_t dev_bytes = probe_fd >= 0 ? device_size_bytes(probe_fd) : 0;
-                if (probe_fd >= 0) close(probe_fd);
                 if (dev_bytes == 0) {
                         fprintf(stderr, _("%s: cannot determine device size for raw mode\n"),
                                 progname);
@@ -356,6 +478,7 @@ int main(int argc, char **argv)
                         sbp->sb_inodesize, (unsigned long long)sbp->sb_dblocks);
         }
 
+have_sb:
         agcount = sbp->sb_agcount;
         if (raw_mode) {
                 /* R1: skip libxfs_mount entirely — it rejects the fabricated
@@ -418,39 +541,50 @@ int main(int argc, char **argv)
 	printf("inopblock: %u\n", sbp->sb_inopblock);
 	printf("sb_icount: %lu\n", sbp->sb_icount);
 
-	/* R4 — report SB feature flags and warn on truly-unknown features.
-	 *
-	 * The vendored libxfs predates several on-disk features that modern
-	 * kernels/mkfs enable (NREXT64, BIGTIME, INOBTCNT, PROJID32).  The tool
-	 * already handles these (NREXT64 via di_flags2 in dinode_get_nextents;
-	 * the others don't affect recovery parsing), so we decode them by
-	 * hardcoded bit and only WARN on bits outside the vendored + known-modern
-	 * sets — those indicate a fs from a newer kernel (parent-ptr / metadata
-	 * directory / etc.) where parsing may be incomplete. */
+	/* R4 — report SB feature flags and warn on unknown ones.  The vendored
+	 * libxfs predates several on-disk features, so the bits are named here
+	 * (Linux 7.0 xfs_format.h).  impact: 0 = no effect on recovery parsing,
+	 * 1 = handled by this tool, 2 = parsed best-effort (warn). */
 	if (!raw_mode) {
-		uint32_t f2 = sbp->sb_features2;
-		uint32_t ro = sbp->sb_features_ro_compat;
-		uint32_t ic = sbp->sb_features_incompat;
+		static const struct { int word; uint32_t bit; const char *name; int impact; } feats[] = {
+			{ 0, 0x2,   "LAZYSBCOUNT", 0 }, { 0, 0x8,   "ATTR2", 1 },
+			{ 0, 0x10,  "PARENT(v1)", 0 },  { 0, 0x80,  "PROJID32", 0 },
+			{ 0, 0x100, "CRC", 1 },         { 0, 0x200, "FTYPE", 1 },
+			{ 1, 0x1,   "FINOBT", 0 },      { 1, 0x2,   "RMAPBT", 1 },
+			{ 1, 0x4,   "REFLINK", 1 },     { 1, 0x8,   "INOBTCNT", 0 },
+			{ 2, 0x1,   "FTYPE", 1 },       { 2, 0x2,   "SPARSE_INODES", 1 },
+			{ 2, 0x4,   "META_UUID", 1 },   { 2, 0x8,   "BIGTIME", 0 },
+			{ 2, 0x10,  "NEEDSREPAIR", 0 }, { 2, 0x20,  "NREXT64", 1 },
+			{ 2, 0x40,  "EXCHRANGE", 0 },   { 2, 0x80,  "PARENT", 2 },
+			{ 2, 0x100, "METADIR", 2 },     { 2, 0x200, "ZONED", 2 },
+			{ 2, 0x400, "ZONE_GAPS", 2 },
+		};
+		uint32_t words[3] = { sbp->sb_features2, sbp->sb_features_ro_compat,
+				      sbp->sb_features_incompat };
+		static const char *wname[3] = { "features2", "ro_compat", "incompat" };
+		uint32_t known[3] = { 0 };
 		fprintf(stderr,
-			"SB features: version=0x%x features2=0x%x ro_compat=0x%x incompat=0x%x\n",
-			sbp->sb_versionnum, f2, ro, ic);
-		if (ic & 0x20) fprintf(stderr, "  feature: NREXT64 (handled via di_flags2)\n");
-		if (f2 & 0x80)  fprintf(stderr, "  feature: PROJID32\n");
-		if (ro & 0x8)   fprintf(stderr, "  feature: INOBTCNT (handled)\n");
-		if (ic & 0x8)  fprintf(stderr, "  feature: BIGTIME (timestamps not decoded; no recovery impact)\n");
-		if (ic & 0x10)   fprintf(stderr, "  feature: NEEDSREPAIR (known filesystem damage)\n");
-		uint32_t f2_known = XFS_SB_VERSION2_OKBITS | 0x80; /* +NREXT64,PROJID32 */
-		uint32_t ro_known = XFS_SB_FEAT_RO_COMPAT_ALL | 0x8; /* +INOBTCNT,BIGTIME */
-		uint32_t ic_known = XFS_SB_FEAT_INCOMPAT_ALL | 0x38; /* +NEEDSREPAIR */
-		uint32_t f2_unk = f2 & ~f2_known;
-		uint32_t ro_unk = ro & ~ro_known;
-		uint32_t ic_unk = ic & ~ic_known;
-		if (f2_unk)
-			fprintf(stderr, "  WARNING: unknown features2 bits 0x%x (newer-kernel fs; best-effort)\n", f2_unk);
-		if (ro_unk)
-			fprintf(stderr, "  WARNING: unknown ro_compat bits 0x%x (newer-kernel fs; best-effort)\n", ro_unk);
-		if (ic_unk)
-			fprintf(stderr, "  WARNING: unknown incompat bits 0x%x (newer-kernel fs; parsing may be wrong)\n", ic_unk);
+			"SB features: version=0x%x features2=0x%x ro_compat=0x%x incompat=0x%x log_incompat=0x%x\n",
+			sbp->sb_versionnum, words[0], words[1], words[2],
+			sbp->sb_features_log_incompat);
+		for (size_t i = 0; i < sizeof(feats) / sizeof(feats[0]); i++) {
+			known[feats[i].word] |= feats[i].bit;
+			if (!(words[feats[i].word] & feats[i].bit))
+				continue;
+			fprintf(stderr, "  feature: %s%s\n", feats[i].name,
+				feats[i].impact == 2 ? " (best-effort: newer on-disk format)" :
+				feats[i].impact == 1 ? " (handled)" : "");
+		}
+		if (sbp->sb_features2 & 0x10)
+			fprintf(stderr, "  feature: PARENT(v1) bit is obsolete; ignored\n");
+		if (!xfs_sb_version_hascrc(sbp))
+			known[1] = known[2] = 0xffffffff;   /* V4: words unused */
+		for (int w = 0; w < 3; w++)
+			if (words[w] & ~known[w])
+				fprintf(stderr, "  WARNING: unknown %s bits 0x%x (newer-kernel fs; parsing may be incomplete)\n",
+					wname[w], words[w] & ~known[w]);
+		if (sbp->sb_features_incompat & 0x10)
+			fprintf(stderr, "  NOTE: NEEDSREPAIR set — the filesystem is known to be damaged\n");
 	}
 
 	/* ─── Phase 1: New recovery engine ─── */
@@ -489,6 +623,8 @@ int main(int argc, char **argv)
 		/* R1: raw/force mode — physical scan only, skip structured passes. */
 		if (raw_mode) {
 			rctx.flags |= RECOV_FLAG_RAW_SCAN;
+			if (raw_mode_backup)
+				rctx.flags |= RECOV_FLAG_RAW_TRUSTED_SB;
 			rctx.flags |= RECOV_FLAG_NO_JOURNAL;   /* no valid journal area */
 			rctx.flags |= RECOV_FLAG_NO_REPLAY;
 		}
@@ -500,12 +636,15 @@ int main(int argc, char **argv)
 		close(rctx.device_fd);
 		if (rctx.rtdev_fd >= 0)
 			close(rctx.rtdev_fd);
-		free(rctx.ag_info);
-		ino_lsn_map_free(&rctx.disk_lsn);
-		ino_lsn_map_free(&rctx.disk_generation);
-		ino_lsn_map_free(&rctx.recovered_inos);
+		recover_context_free(&rctx);
 	}
 
+	if (!retval && recover_output_errors) {
+		fprintf(stderr, "%s: %lu output errors%s; results are incomplete\n",
+			progname, recover_output_errors,
+			recover_output_full ? " (output filesystem full)" : "");
+		exit(2);
+	}
 	exit(retval ? 1 : 0);
 }
 

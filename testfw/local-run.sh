@@ -108,6 +108,7 @@ export MANIFEST_DIR="$WORK_LOCAL/manifests"
 export RECOVER_BASE="$WORK_LOCAL/recover_out"
 export TARGET_MNT
 export TOOL="$BUILD_DIR/db/xfsrecover"
+export TOOL_FI=${TOOL_FI:-$BUILD_DIR/test/xfsrecover-fi}
 export DEV_TINY DEV_MID DEV_BIG DEV_HUGE DEV_TB
 # Allowlist must include the loop devices (and stay restrictive otherwise).
 export ALLOWED_DEVS="$DEV_TINY $DEV_MID $DEV_BIG $DEV_HUGE $DEV_TB"

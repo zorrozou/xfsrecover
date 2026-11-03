@@ -12,9 +12,9 @@
 set -eu
 . "$(dirname "$0")/../../inject/inject_common.sh"
 
-TOOL=${TOOL:-/mnt/work/xfs_recover/build/db/xfsrecover}
-IMG=/mnt/work/inj_v4dir.img
-MNT=/mnt/work/inj_v4dir_mnt
+TOOL=${TOOL:-${XFSR_BASE:-/mnt/work}/xfs_recover/build/db/xfsrecover}
+IMG=${XFSR_BASE:-/mnt/work}/inj_v4dir.img
+MNT=${XFSR_BASE:-/mnt/work}/inj_v4dir_mnt
 sudo mkdir -p "$MNT"
 sudo rm -f "$IMG"; truncate -s 512M "$IMG"
 LO=$(sudo losetup -f --show "$IMG")
@@ -52,7 +52,7 @@ PY
 # = agbno * bsize = 100 * 4096 = 409600.
 sudo dd if=/tmp/inj_v4dir.bin of="$LO" bs=4096 seek=100 count=1 conv=notrunc 2>/dev/null
 
-OUT=/mnt/work/recover_out/inj_v4dir; sudo rm -rf "$OUT"; mkdir -p "$OUT"
+OUT=${XFSR_BASE:-/mnt/work}/recover_out/inj_v4dir; sudo rm -rf "$OUT"; mkdir -p "$OUT"
 sudo "$TOOL" -r -s -P -X -o "$OUT/RECOVER" "$LO" 2>&1 | tee "$OUT/vlog" >/dev/null || true
 
 pass=0; fail=0

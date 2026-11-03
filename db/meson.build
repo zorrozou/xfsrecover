@@ -1,5 +1,4 @@
-xfsrecover = executable('xfsrecover',
-  [
+xfsrecover_sources = files(
     'init.c',
     'recover_scan.c',
     'recover_inode.c',
@@ -17,11 +16,16 @@ xfsrecover = executable('xfsrecover',
     'recover_segscan.c',
     'recover_util.c',
     'recover_pathutil.c',
-  ],
+    'recover_space.c',
+)
+
+xfsrecover = executable('xfsrecover',
+  xfsrecover_sources,
   c_args : ['-DDEBUG'],
   dependencies : [
     libxlog_dep,         # transitively brings libxfs + libfrog
     libuuid_dep,
+    libblkid_dep,        # foreign-filesystem signatures (init.c)
     librt_dep,
     libpthread_dep,
   ],

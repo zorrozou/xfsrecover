@@ -11,12 +11,12 @@
 # device, not the data device).
 set -eu
 
-TOOL=/mnt/work/xfs_recover/build/db/xfsrecover
+TOOL=${TOOL:-${XFSR_BASE:-/mnt/work}/xfs_recover/build/db/xfsrecover}
 DATA_IMG=/tmp/d4_data.img; RT_IMG=/tmp/d4_rt.img
 truncate -s 1G "$DATA_IMG"; truncate -s 500M "$RT_IMG"
 DEV=$(sudo losetup -f --show "$DATA_IMG")
 RT=$(sudo losetup -f --show "$RT_IMG")
-MNT=/tmp/d4_mnt; OUT=/mnt/work/recover_out/inj_d4
+MNT=/tmp/d4_mnt; OUT=${XFSR_BASE:-/mnt/work}/recover_out/inj_d4
 sudo rm -rf "$OUT"; mkdir -p "$OUT" "$MNT"
 trap 'sudo umount -f "$MNT" 2>/dev/null || true; sudo losetup -d "$DEV" 2>/dev/null; sudo losetup -d "$RT" 2>/dev/null; rm -f "$DATA_IMG" "$RT_IMG"' EXIT
 

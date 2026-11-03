@@ -16,16 +16,33 @@
 #include <errno.h>
 #include <fcntl.h>
 
+/* Output failures are counted so the run can end with a non-zero status;
+ * a full output filesystem additionally stops further output. */
+unsigned long recover_output_errors;
+int recover_output_full;
+
+void
+recover_note_output_error(int err)
+{
+	recover_output_errors++;
+	if (err == ENOSPC || err == EDQUOT)
+		recover_output_full = 1;
+}
+
 /* Refuse symlinks, hardlinks and special files before truncating an output.
  * This keeps a pre-existing output link from damaging the recovery source. */
 int recover_open_output(const char *path, mode_t mode)
 {
 	int fd = open(path, O_CREAT | O_WRONLY | O_NOFOLLOW | O_NONBLOCK, mode);
 	struct stat st;
-	if (fd < 0) return -1;
+	if (fd < 0) {
+		recover_note_output_error(errno);
+		return -1;
+	}
 	if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_nlink != 1 ||
 	    ftruncate(fd, 0)) {
 		close(fd);
+		recover_note_output_error(EINVAL);
 		errno = EINVAL;
 		return -1;
 	}
@@ -37,8 +54,24 @@ FILE *recover_fopen_output(const char *path)
 	int fd = recover_open_output(path, 0644);
 	if (fd < 0) return NULL;
 	FILE *f = fdopen(fd, "w");
-	if (!f) close(fd);
+	if (!f) {
+		recover_note_output_error(errno);
+		close(fd);
+	}
 	return f;
+}
+
+/* Close a text report opened with recover_fopen_output, counting any
+ * buffered write failure. */
+int
+recover_fclose_output(FILE *f)
+{
+	int bad = ferror(f);
+	if (fclose(f) != 0)
+		bad = 1;
+	if (bad)
+		recover_note_output_error(errno ? errno : EIO);
+	return bad ? -1 : 0;
 }
 
 /* Recursively create every directory along path (equivalent to mkdir -p).
@@ -137,10 +170,13 @@ write_all(int fd, const void *buf, size_t len)
 		if (n < 0) {
 			if (errno == EINTR)
 				continue;
+			recover_note_output_error(errno);
 			return -1;
 		}
-		if (n == 0)
+		if (n == 0) {
+			recover_note_output_error(EIO);
 			return -1;
+		}
 		total += (size_t)n;
 	}
 	return (ssize_t)total;

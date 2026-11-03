@@ -57,3 +57,20 @@ test_metadata = executable('test_metadata',
   dependencies : [libxfs_dep],
   install : false)
 test('metadata', test_metadata)
+
+test_space = executable('test_space',
+  ['test_space.c', '../db/recover_space.c'],
+  include_directories : common_test_inc,
+  install : false)
+test('space', test_space)
+
+# Fault-injection build of the full tool: the db/ sources are compiled with
+# fault_inject.h force-included, so XFSR_FAULT can make the Nth malloc,
+# pread, write, rename, ... fail.  Used by testfw/coverage tests to exercise
+# error paths; never installed.
+xfsrecover_fi = executable('xfsrecover-fi',
+  [xfsrecover_sources, 'fault_inject.c'],
+  c_args : ['-DDEBUG', '-include', meson.current_source_dir() / 'fault_inject.h'],
+  dependencies : [libxlog_dep, libuuid_dep, libblkid_dep, librt_dep, libpthread_dep],
+  include_directories : include_directories('../db'),
+  install : false)

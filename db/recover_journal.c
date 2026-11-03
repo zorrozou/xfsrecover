@@ -10,7 +10,7 @@
 struct journal_inode_snapshot {
     xfs_ino_t ino;
     uint16_t di_mode, di_flags;
-    uint32_t di_gen;
+    uint32_t di_gen, di_nlink;
     uint64_t di_size, di_nblocks, di_nextents, di_lsn;
     int di_format, has_dext, has_ddata;
     void *dext_data, *ddata;
@@ -117,6 +117,8 @@ static void commit_transaction(recovery_context_t *ctx, FILE *report,
                 .di_size = ldi.di_size, .di_nblocks = ldi.di_nblocks,
                 .di_nextents = ldi.di_nextents, .di_format = ldi.di_format,
                 .di_flags = ldi.di_flags, .di_gen = ldi.di_gen,
+                /* V1 cores keep a 16-bit count elsewhere; treat as linked */
+                .di_nlink = ldi.di_version >= 2 ? ldi.di_nlink : 1,
                 /* Commit LSN orders snapshots; di_lsn is a flush LSN. */
                 .di_lsn = lsn,
             };
@@ -286,7 +288,7 @@ done:
 #define MAX_JINJ_INO       65536
 #define MAX_JINJ_PER_INO   8
 struct jinj_snap_buf {
-	uint32_t di_gen;
+	uint32_t di_gen, di_nlink;
 	uint16_t di_flags;
 	uint64_t  di_lsn;
 	uint16_t  di_mode;
@@ -359,6 +361,7 @@ journal_inject_inode(recovery_context_t *ctx,
 	struct jinj_snap_buf *s = &b->snaps[b->nsnaps];
 	memset(s, 0, sizeof(*s));
 	s->di_gen = snap->di_gen;
+	s->di_nlink = snap->di_nlink;
 	s->di_flags = snap->di_flags;
 	s->di_lsn      = snap->di_lsn;
 	s->di_mode     = snap->di_mode;
@@ -493,11 +496,74 @@ emit_snap(recovery_context_t *ctx, xfs_ino_t ino,
 
 /* Pick the latest complete payload within each inode generation. Emit newer
  * journal versions alongside disk output; never overwrite another generation. */
+/* The on-disk copy of a "live" inode can predate a committed unlink: rm
+ * followed by a crash before the inode was written back.  Mounting would
+ * replay the log and free the file, so treat it as deleted when the newest
+ * committed core for that inode is newer than the disk flush LSN (V5) and
+ * unlinks/frees/reincarnates it.  V4 inodes carry no LSN; only a core of
+ * the same generation with nlink == 0 or mode == 0 is conclusive there.
+ * Returns the number of inodes revoked from the live set. */
+static int
+journal_revoke_unlinked(recovery_context_t *ctx)
+{
+	struct ino_lsn_map newest = { 0 };
+	int revoked = 0;
+
+	/* ino -> index of the bucket holding its newest committed core */
+	for (int b = 0; b < jinj_bucket_n; b++) {
+		struct jinj_bucket *bk = &jinj_buckets[b];
+		uint64_t idx;
+		if (!bk->nsnaps)
+			continue;
+		uint64_t lsn = bk->snaps[bk->nsnaps - 1].di_lsn;
+		if (!ino_lsn_map_lookup(&newest, bk->ino, &idx) ||
+		    jinj_buckets[idx - 1].snaps[jinj_buckets[idx - 1].nsnaps - 1].di_lsn < lsn)
+			ino_lsn_map_insert(&newest, bk->ino, b + 1);
+	}
+	for (size_t i = 0; i < newest.cap; i++) {
+		xfs_ino_t ino = newest.buckets[i].ino;
+		uint32_t live_gen;
+		uint64_t disk_lsn;
+		if (!ino || !recover_is_live(ctx, ino, &live_gen))
+			continue;
+		struct jinj_bucket *bk = &jinj_buckets[newest.buckets[i].lsn - 1];
+		struct jinj_snap_buf *last = &bk->snaps[bk->nsnaps - 1];
+		int dead = last->di_mode == 0 || last->di_nlink == 0;
+		if (recover_disk_lsn_lookup(ctx, ino, &disk_lsn)) {
+			if (last->di_lsn <= disk_lsn ||
+			    (!dead && bk->generation == live_gen))
+				continue;
+		} else if (!dead || bk->generation != live_gen) {
+			continue;
+		}
+		recover_live_revoke(ctx, ino);
+		revoked++;
+		/* Emit the pre-unlink incarnation: the journal payload if it is
+		 * newer than the disk inode, otherwise the disk inode itself. */
+		struct jinj_bucket *pre = jinj_bucket_find_or_alloc(ino, live_gen);
+		int newer = 0;
+		for (int k = pre ? pre->nsnaps - 1 : -1; k >= 0; k--)
+			if (pre->snaps[k].di_mode && (pre->snaps[k].has_dext || pre->snaps[k].has_ddata) &&
+			    (!recover_disk_lsn_lookup(ctx, ino, &disk_lsn) ||
+			     pre->snaps[k].di_lsn > disk_lsn))
+				newer = 1;
+		if (!newer)
+			recover_inode_reread(ctx, ino);
+		if (ctx->flags & RECOV_FLAG_VERBOSE)
+			printf("  C4: ino=%llu unlinked in journal after last flush\n",
+				(unsigned long long)ino);
+	}
+	ino_lsn_map_free(&newest);
+	return revoked;
+}
+
 static void
 journal_resolve_snapshots(recovery_context_t *ctx)
 {
 	int b;
 	int replay = !(ctx->flags & RECOV_FLAG_NO_REPLAY);
+
+	journal_revoke_unlinked(ctx);
 
 	for (b = 0; b < jinj_bucket_n; b++) {
 		struct jinj_bucket *bucket = &jinj_buckets[b];
@@ -519,6 +585,11 @@ journal_resolve_snapshots(recovery_context_t *ctx)
 				break;
 			}
 		}
+		uint32_t live_gen;
+		/* The same incarnation is still live: its data is reachable. */
+		if (picked && recover_is_live(ctx, bucket->ino, &live_gen) &&
+		    live_gen == bucket->generation)
+			picked = NULL;
 		if (picked && same_gen && has_disk && recover_ino_already_output(ctx, bucket->ino)) {
 			if (!replay || picked->di_lsn <= disk_lsn) picked = NULL;
 			else is_replay = 1;
@@ -562,7 +633,7 @@ recover_journal_scan(recovery_context_t *ctx)
     fprintf(f, "# Committed XFS journal inode candidates; data remains unverified\n");
     int records = scan_journal_window(ctx, f, linear * mp->m_sb.sb_blocksize,
                     (size_t)mp->m_sb.sb_logblocks * mp->m_sb.sb_blocksize, "internal");
-    fclose(f);
+    recover_fclose_output(f);
     journal_resolve_snapshots(ctx);
     manifest_add_file(ctx, RECOV_TYPE_C7, 0, "journal_scan", "journal_scan.txt", 0);
     if (ctx->flags & RECOV_FLAG_VERBOSE) printf("Pass 5: found %d log records\n", records);

@@ -5,8 +5,8 @@
  *   DEL_UNLINKED  — on per-AG unlinked list (almost certainly deleted)
  *   DEL_HIGH      — di_nlink == 0 && di_mode != 0
  *   DEL_MEDIUM    — di_mode == 0 but still has extent info
- *   DEL_LOW       — di_atime zero on noatime filesystem
- *   DEL_NONE      — appears to be live, skip
+ *   DEL_LOW       — stale dinode copy found by the physical scan (G2)
+ *   DEL_NONE      — live (allocated, linked), registered and skipped
  *
  * For deleted inodes, extracts extent maps and recovers data blocks
  * to the output directory.
@@ -96,40 +96,38 @@ dinode_verify_fast(struct xfs_mount *mp, struct xfs_dinode *dip,
 	return 1;
 }
 
+/*
+ * slot_free: SLOT_FREE when the inobt marks this slot free (only visited
+ * with -r), SLOT_JOURNAL_UNLINKED when a committed log record newer than
+ * the disk copy unlinked it.
+ *
+ * An allocated inode with links is live: it is never reported as deleted,
+ * whatever its timestamps say.  Allocated inodes with nlink == 0 are
+ * unlinked-but-not-yet-inactivated (open files, crash before inodegc).  A
+ * free slot that still carries a mode or an extent count is a freed inode
+ * whose core was not cleared (older kernels, interrupted inactivation).
+ */
 static int
-classify_inode(struct xfs_dinode *dip)
+classify_inode(struct xfs_dinode *dip, int slot_free)
 {
 	uint16_t di_mode = be16_to_cpu(dip->di_mode);
 	uint64_t di_nlink = be32_to_cpu(dip->di_nlink);
 	uint64_t di_nextents = dinode_get_nextents(dip);
 
-	/*
-	 * Multi-tier approach:
-	 * 1. Check unlinked list first — strongest signal
-	 * 2. nlink == 0 but mode is set — file was unlinked
-	 * 3. mode == 0 but extents remain — inode freed, data orphaned
-	 * 4. atime zero — weak signal (noatime mount)
-	 */
+	if (di_mode == 0)
+		return di_nextents > 0 ? DEL_MEDIUM : DEL_NONE;
 
-	/* Tier 1: On unlinked list — almost certainly deleted */
-	if (dip->di_next_unlinked != 0 &&
-	    be32_to_cpu(dip->di_next_unlinked) != ((xfs_agino_t)-1))
+	if (slot_free == SLOT_JOURNAL_UNLINKED)
 		return DEL_UNLINKED;
-
-	/* Tier 2: di_nlink == 0, di_mode != 0 — unlinked */
-	if (di_nlink == 0 && di_mode != 0)
+	if (slot_free)
 		return DEL_HIGH;
 
-	/* Tier 3: di_mode == 0 but extents remain — orphaned data */
-	if (di_mode == 0 && di_nextents > 0)
-		return DEL_MEDIUM;
-
-	/* Tier 4: atime fully zero — weak signal (noatime fs, never accessed).
-	 * Require BOTH fields zero: t_nsec==0 alone is common on legitimate
-	 * inodes, so the old `||` misclassified live files as DEL_LOW. */
-	if (dip->di_atime.t_sec == 0 && dip->di_atime.t_nsec == 0)
-		return DEL_LOW;
-
+	if (di_nlink == 0) {
+		if (dip->di_next_unlinked != 0 &&
+		    be32_to_cpu(dip->di_next_unlinked) != NULLAGINO)
+			return DEL_UNLINKED;
+		return DEL_HIGH;
+	}
 	return DEL_NONE;
 }
 
@@ -397,7 +395,72 @@ walk_extents_btree_block(recovery_context_t *ctx,
 	return 0;
 }
 
+/* Realtime bitmap/summary and quota inodes are filesystem metadata.  Backup
+ * superblocks do not record their numbers, so also recognise them by what
+ * mkfs/quotacheck create: permission-less regular files in AG 0's first
+ * inode chunk. */
+static int
+is_sb_metadata_inode(struct xfs_mount *mp, xfs_ino_t ino, uint16_t mode)
+{
+	const struct xfs_sb *sb = &mp->m_sb;
+	if (ino == sb->sb_rbmino || ino == sb->sb_rsumino ||
+	    ino == sb->sb_uquotino || ino == sb->sb_gquotino ||
+	    ino == sb->sb_pquotino)
+		return 1;
+	return mode == S_IFREG && XFS_INO_TO_AGNO(mp, ino) == 0 &&
+	       XFS_AGINO_TO_AGBNO(mp, XFS_INO_TO_AGINO(mp, ino)) <
+	       XFS_AGINO_TO_AGBNO(mp, XFS_INO_TO_AGINO(mp, sb->sb_rootino == NULLFSINO ?
+			XFS_AGINO_TO_INO(mp, 0, 64 * 64) : sb->sb_rootino)) +
+	       (64 >> sb->sb_inopblog) + 1;
+}
+
 /* ─── Public API ─── */
+
+/* Collect the names held by a directory inode: short-form entries, or the
+ * data blocks of an extent/btree directory (single-fsblock dir blocks). */
+void
+recover_dir_inode_names(recovery_context_t *ctx, struct xfs_dinode *dip,
+			xfs_ino_t ino)
+{
+	struct xfs_mount *mp = ctx->mp;
+	uint64_t bsize = mp->m_sb.sb_blocksize;
+	recovered_inode_t dir = { .ino = ino, .di_mode = be16_to_cpu(dip->di_mode),
+		.di_size = be64_to_cpu(dip->di_size), .fmt = dip->di_format,
+		.nextents = min(dinode_get_nextents(dip), (uint64_t)INT_MAX) };
+
+	if (dir.fmt == XFS_DINODE_FMT_LOCAL)
+		recover_inode_local(ctx, &dir, dip);
+	else if (!mp->m_sb.sb_dirblklog && dir.di_size <= INT64_MAX) {
+		if (dir.fmt == XFS_DINODE_FMT_EXTENTS)
+			walk_extents_inline(ctx, &dir, dip);
+		else if (dir.fmt == XFS_DINODE_FMT_BTREE)
+			walk_extents_btree(ctx, &dir, dip);
+		for (int i = 0; i < dir.n_extents; i++) {
+			recovered_extent_t *ex = &dir.extents[i];
+			uint64_t linear;
+			if (ex->flag != XFS_EXT_NORM || ex->startoff > INT64_MAX / bsize ||
+			    !recover_extent_device_block(mp, ex->startblock,
+					ex->blockcount, 0, &linear))
+				continue;
+			for (uint64_t b = 0; b < ex->blockcount &&
+			     ex->startoff + b < (dir.di_size + bsize - 1) / bsize; b++) {
+				struct xfs_buf *bp = read_meta_buf(mp,
+					(linear + b) * (bsize / BBSIZE), mp->m_bsize);
+				if (!bp)
+					continue;
+				uint32_t magic = be32_to_cpu(*(__be32 *)bp->b_addr);
+				if (!(ctx->flags & RECOV_FLAG_STRICT_VERIFY) ||
+				    recover_crc_ok(bp->b_addr, bsize, magic, 0))
+					recover_dir_process(ctx, bp->b_addr,
+						(linear + b) / mp->m_sb.sb_agblocks,
+						(linear + b) % mp->m_sb.sb_agblocks);
+				libxfs_putbuf(bp);
+			}
+		}
+	}
+	free(dir.extents);
+	free(dir.local_data);
+}
 
 int
 recover_inode_process(recovery_context_t *ctx,
@@ -405,7 +468,8 @@ recover_inode_process(recovery_context_t *ctx,
 		      xfs_ino_t ino,
 		      xfs_agnumber_t agno,
 		      uint32_t ag_offset,
-		      uint32_t inode_index)
+		      uint32_t inode_index,
+		      int slot_free)
 {
 	recovered_inode_t *ri;
 	int tier;
@@ -442,39 +506,26 @@ recover_inode_process(recovery_context_t *ctx,
 		ino_lsn_map_insert(&ctx->disk_generation, ino, be32_to_cpu(dip->di_gen));
 	}
 
-    /* Surviving parent directories provide names for recovered children.
-     * Do this before DEL_NONE: live directories are useful evidence too. */
-    if (S_ISDIR(di_mode)) {
-        recovered_inode_t dir = { .ino = ino, .di_mode = di_mode,
-            .di_size = be64_to_cpu(dip->di_size), .fmt = di_fmt,
-            .nextents = min(dinode_get_nextents(dip), (uint64_t)INT_MAX) };
-        if (di_fmt == XFS_DINODE_FMT_LOCAL) recover_inode_local(ctx, &dir, dip);
-        else if (!ctx->mp->m_sb.sb_dirblklog && dir.di_size <= INT64_MAX) {
-            if (di_fmt == XFS_DINODE_FMT_EXTENTS) walk_extents_inline(ctx, &dir, dip);
-            else if (di_fmt == XFS_DINODE_FMT_BTREE) walk_extents_btree(ctx, &dir, dip);
-            uint64_t bsize = ctx->mp->m_sb.sb_blocksize;
-            for (int i = 0; i < dir.n_extents; i++) {
-                recovered_extent_t *ex = &dir.extents[i];
-                uint64_t linear;
-                if (ex->flag != XFS_EXT_NORM || ex->startoff > INT64_MAX / bsize ||
-                    !recover_extent_device_block(ctx->mp, ex->startblock, ex->blockcount, 0, &linear)) continue;
-                for (uint64_t b = 0; b < ex->blockcount && ex->startoff + b < (dir.di_size + bsize - 1) / bsize; b++) {
-                    struct xfs_buf *bp = read_meta_buf(ctx->mp, (linear + b) * (bsize / BBSIZE), ctx->mp->m_bsize);
-                    if (!bp) continue;
-                    uint32_t magic = be32_to_cpu(*(__be32 *)bp->b_addr);
-                    if (!(ctx->flags & RECOV_FLAG_STRICT_VERIFY) || recover_crc_ok(bp->b_addr, bsize, magic, 0))
-                        recover_dir_process(ctx, bp->b_addr, agno, 0);
-                    libxfs_putbuf(bp);
-                }
-            }
-        }
-        free(dir.extents); free(dir.local_data);
-        return 0;
-    }
-
-	tier = classify_inode(dip);
-	if (tier == DEL_NONE)
+	/* Surviving parent directories provide names for recovered children.
+	 * Do this before DEL_NONE: live directories are useful evidence too. */
+	if (S_ISDIR(di_mode)) {
+		if (slot_free == SLOT_ALLOCATED && be32_to_cpu(dip->di_nlink))
+			recover_live_record(ctx, ino, be32_to_cpu(dip->di_gen));
+		recover_dir_inode_names(ctx, dip, ino);
 		return 0;
+	}
+
+	tier = classify_inode(dip, slot_free);
+	if (tier == DEL_NONE) {
+		if (di_mode && slot_free == SLOT_ALLOCATED)
+			recover_live_record(ctx, ino, be32_to_cpu(dip->di_gen));
+		/* Salvage mode exports live regular files and symlinks too: the
+		 * filesystem cannot be mounted, so nothing is reachable otherwise. */
+		if (!(ctx->flags & RECOV_FLAG_SALVAGE_ALL) ||
+		    !(S_ISREG(di_mode) || S_ISLNK(di_mode)) ||
+		    is_sb_metadata_inode(ctx->mp, ino, di_mode))
+			return 0;
+	}
 
 	ri = calloc(1, sizeof(*ri));
 	if (!ri)
@@ -496,7 +547,8 @@ recover_inode_process(recovery_context_t *ctx,
 	if (dip->di_version == 3)
 		ri->di_lsn = be64_to_cpu(dip->di_lsn);
 
-	ctx->stats.inodes_deleted++;
+	if (tier != DEL_NONE)
+		ctx->stats.inodes_deleted++;
 
 	switch (tier) {
 	case DEL_UNLINKED:
@@ -552,16 +604,6 @@ recover_inode_process(recovery_context_t *ctx,
 	free(ri->name);
 	free(ri);
 
-	return 0;
-}
-
-int
-recover_inode_walk_extents(recovery_context_t *ctx,
-			   recovered_inode_t *ri,
-			   struct xfs_dinode *dip)
-{
-	/* Stub — extent walking is done inline in recover_inode_process */
-	(void)ctx; (void)ri; (void)dip;
 	return 0;
 }
 
@@ -647,21 +689,10 @@ recover_inode_local_semantic(recovery_context_t *ctx, recovered_inode_t *ri,
 			for (int b = 0; b < ino_sz; b++)
 				child_ino = (child_ino << 8) | ino_p[b];
 
-			/* Reuse the existing dir_entries[] table; parent here
-			 * is THIS inode (ri->ino). */
-			if (ctx->dir_entry_count >= ctx->dir_entry_cap) {
-				int newcap = ctx->dir_entry_cap ? ctx->dir_entry_cap * 2 : 256;
-				void *q = realloc(ctx->dir_entries,
-					newcap * sizeof(*ctx->dir_entries));
-				if (!q) break;
-				ctx->dir_entries = q;
-				ctx->dir_entry_cap = newcap;
-			}
-			ctx->dir_entries[ctx->dir_entry_count].ino = child_ino;
-			ctx->dir_entries[ctx->dir_entry_count].parent_ino = ri->ino;
-			ctx->dir_entries[ctx->dir_entry_count].name = strdup(namebuf);
-			if (!ctx->dir_entries[ctx->dir_entry_count].name) break;
-			ctx->dir_entry_count++;
+			/* Parent of these entries is THIS directory inode. */
+			if (recover_dir_add_entry(ctx, child_ino, ri->ino,
+						  namebuf, namelen))
+				break;
 
 			p += 3 + namelen + (v3_ftype?1:0) + ino_sz;
 		}

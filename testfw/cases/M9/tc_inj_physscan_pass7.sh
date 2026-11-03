@@ -29,7 +29,7 @@ sudo rm -f "$MNT/big" "$MNT/f_1"   # free some inodes; bytes may linger
 sync
 sudo umount "$MNT"
 
-OUT=/mnt/work/recover_out/inj_phys
+OUT=${XFSR_BASE:-/mnt/work}/recover_out/inj_phys
 sudo rm -rf "$OUT"; mkdir -p "$OUT"
 # NO -P → Pass 7 physcan runs.  -X skips the slow Pass 8 segscan.
 INJ_RC=0

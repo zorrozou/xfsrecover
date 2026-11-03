@@ -144,7 +144,6 @@ process_bmbt_leaf(recovery_context_t *ctx,
 		/* M6 dedup: skip if region was already claimed by C1
 		 * (the inode whose BMBT this is may have been picked up
 		 * by Pass 2). */
-		int old_claim_count = ctx->claimed_count;
 		if (!recover_claim_extent(ctx, linear,
 					   irec.br_blockcount, owner_ino)) {
 			if (ctx->flags & RECOV_FLAG_VERBOSE)
@@ -157,7 +156,7 @@ process_bmbt_leaf(recovery_context_t *ctx,
 
 		if (recover_bmbt_extent(ctx, &irec, agno, agbno,
 			ext_seq++, owner_ino) < 0)
-			ctx->claimed_count = old_claim_count;
+			recover_unclaim_extent(ctx, linear, irec.br_blockcount);
 	}
 
 	return 0;

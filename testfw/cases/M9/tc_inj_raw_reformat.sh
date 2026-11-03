@@ -16,9 +16,9 @@
 set -eu
 . "$(dirname "$0")/../../inject/inject_common.sh"
 
-TOOL=${TOOL:-/mnt/work/xfs_recover/build/db/xfsrecover}
-IMG=/mnt/work/inj_raw.img
-MNT=/mnt/work/inj_raw_mnt
+TOOL=${TOOL:-${XFSR_BASE:-/mnt/work}/xfs_recover/build/db/xfsrecover}
+IMG=${XFSR_BASE:-/mnt/work}/inj_raw.img
+MNT=${XFSR_BASE:-/mnt/work}/inj_raw_mnt
 MARKER="XFSRECOVER_RAW_MARKER_$(date +%s)_$$"
 sudo mkdir -p "$MNT"
 
@@ -48,7 +48,7 @@ check() { if [ "$1" = "$2" ]; then echo "[inj] PASS: $3"; pass=$((pass+1)); else
 
 # ─── Variant 1: SB magic zeroed (data + dinodes intact) → G2 sha256 recovery
 sudo dd if=/dev/zero of="$LO" bs=1 count=4 conv=notrunc 2>/dev/null
-OUT=/mnt/work/recover_out/inj_raw_sbzero; sudo rm -rf "$OUT"; mkdir -p "$OUT"
+OUT=${XFSR_BASE:-/mnt/work}/recover_out/inj_raw_sbzero; sudo rm -rf "$OUT"; mkdir -p "$OUT"
 sudo "$TOOL" -q -F -o "$OUT/RECOVER" "$LO" >"$OUT/log" 2>&1 || true
 grep -q "RAW mode" "$OUT/log" && echo "[inj] v1: entered RAW mode" || echo "[inj] WARN v1: no RAW mode line"
 # G2 should have found stale dinode copies with valid extents → files/.
@@ -57,12 +57,12 @@ sudo ls "$OUT/RECOVER/files/" >/dev/null 2>&1 && {
 	hit=""
 	for f in "$OUT/RECOVER/files/"*.recovered; do
 		[ -e "$f" ] || continue
-		s=$(sha256sum "$f" | awk '{print $1}')
+		s=$(sudo sha256sum "$f" | awk '{print $1}')
 		[ "$s" = "$ORIG_SHA" ] && hit="$f" && break
 	done
 	[ -n "$hit" ] && check 1 1 "v1 SB-zeroed: G2 recovered sha256-matching file" \
 		|| { echo "[inj] v1: no sha256 match (G2 may have missed BTREE inode); checking marker"; \
-		     grep -rql "$MARKER" "$OUT/RECOVER/files/" 2>/dev/null && check 1 1 "v1 SB-zeroed: marker found in files/" || check 0 1 "v1 SB-zeroed: G2 recovery"; }
+		     sudo grep -rql "$MARKER" "$OUT/RECOVER/files/" 2>/dev/null && check 1 1 "v1 SB-zeroed: marker found in files/" || check 0 1 "v1 SB-zeroed: G2 recovery"; }
 } || check 0 1 "v1 SB-zeroed: files/ dir present"
 
 # ─── Variant 2: reformatted as ext4 (foreign FS) → G4 marker recovery
@@ -71,7 +71,7 @@ sudo ls "$OUT/RECOVER/files/" >/dev/null 2>&1 && {
 # realistic "data survived the reformat" case (or a disk whose discard does
 # not zero) needs nodiscard.
 sudo mkfs.ext4 -F -q -E nodiscard "$LO" >/dev/null 2>&1
-OUT=/mnt/work/recover_out/inj_raw_ext4; sudo rm -rf "$OUT"; mkdir -p "$OUT"
+OUT=${XFSR_BASE:-/mnt/work}/recover_out/inj_raw_ext4; sudo rm -rf "$OUT"; mkdir -p "$OUT"
 sudo "$TOOL" -q -F -o "$OUT/RECOVER" "$LO" >"$OUT/log" 2>&1 || true
 grep -q "RAW mode" "$OUT/log" && echo "[inj] v2: entered RAW mode" || true
 nseg=$(sudo find "$OUT/RECOVER/raw/" -name 'seg_*.bin' 2>/dev/null | wc -l)
@@ -83,7 +83,7 @@ grep -rql "$MARKER" "$OUT/RECOVER/raw/" 2>/dev/null && check 1 1 "v2 ext4-reform
 # -K: do not discard (mkfs.xfs -f discards by default; on a loop image that
 # zeroes the backing file and leaves nothing to recover).
 sudo mkfs.xfs -K -f "$LO" >/dev/null 2>&1
-OUT=/mnt/work/recover_out/inj_raw_remks; sudo rm -rf "$OUT"; mkdir -p "$OUT"
+OUT=${XFSR_BASE:-/mnt/work}/recover_out/inj_raw_remks; sudo rm -rf "$OUT"; mkdir -p "$OUT"
 sudo "$TOOL" -q -F -o "$OUT/RECOVER" "$LO" >"$OUT/log" 2>&1 || true
 grep -rql "$MARKER" "$OUT/RECOVER/raw/" 2>/dev/null && check 1 1 "v3 xfs-reformat: marker found in G4 segments" \
 	|| check 0 1 "v3 xfs-reformat: marker in G4 segments"

@@ -29,7 +29,7 @@ sudo rm -f "$MNT/f_2"   # freed inode + extents for C1/C2 to recover
 sync
 sudo umount "$MNT"
 
-OUT=/mnt/work/recover_out/inj_verbose
+OUT=${XFSR_BASE:-/mnt/work}/recover_out/inj_verbose
 sudo rm -rf "$OUT"; mkdir -p "$OUT"
 # NO -q: default flags include RECOV_FLAG_VERBOSE.  Keep -P -X to stay fast.
 INJ_RC=0

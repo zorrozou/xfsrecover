@@ -15,7 +15,7 @@ echo seed > "$MNT/seed"
 sync
 sudo umount "$MNT"
 
-TOOL=/mnt/work/xfs_recover/build/db/xfsrecover
+TOOL=${TOOL:-${XFSR_BASE:-/mnt/work}/xfs_recover/build/db/xfsrecover}
 
 # --- -M / -o missing-argument and invalid-value error paths (exit 2) ---
 for args in "-M" "-o" "-M 0" "-M abc"; do
@@ -42,13 +42,34 @@ with open(sys.argv[1],"r+b") as f:
 PY
 }
 
+# A corrupt primary alone is handled through the backup SBs; save and then
+# destroy every SB copy so the -F gate itself is exercised.
+SBSAVE=${XFSR_BASE:-/mnt/work}/inj_cli_sbsave
+sudo python3 - "$DEV" "$SBSAVE" save <<'PY'
+import struct, sys, json
+dev, save = sys.argv[1], sys.argv[2]
+with open(dev, "rb") as f:
+    sb = f.read(512)
+bs, agb, agc = struct.unpack_from(">I", sb, 4)[0], struct.unpack_from(">I", sb, 84)[0], struct.unpack_from(">I", sb, 88)[0]
+json.dump([a * agb * bs for a in range(agc)], open(save, "w"))
+PY
+inj_zero_all_sbs "$DEV"
+restore_sb() {
+	sudo python3 - "$DEV" "$SBSAVE" <<'PY'
+import sys, json
+dev, save = sys.argv[1], sys.argv[2]
+with open(dev, "r+b") as f:
+    for off in json.load(open(save)):
+        f.seek(off); f.write(b"XFSB")
+PY
+}
 rc=0
 noforce_err=$(sudo "$TOOL" -q -r -P -X -o "$OUT/RECOVER_noforce" "$DEV" 2>&1 >/dev/null) || rc=$?
 echo "[cli] bad-SB without -F rc=$rc"
 echo "$noforce_err" | grep -q "Use -F to force" || \
 	{ echo "FAIL: no-force run did not hint -F"; echo "$noforce_err" | head -3; restore_sb; exit 1; }
 
-OUT2=/mnt/work/recover_out/inj_cli_force
+OUT2=${XFSR_BASE:-/mnt/work}/recover_out/inj_cli_force
 sudo rm -rf "$OUT2"; mkdir -p "$OUT2"
 rc=0
 force_err=$(sudo "$TOOL" -q -F -r -P -X -o "$OUT2/RECOVER" "$DEV" 2>&1 >/dev/null) || rc=$?
@@ -62,7 +83,7 @@ restore_sb
 echo "[cli] -F force branch taken (no -F hint) ✓"
 
 # --- Full-flags run: every flag bit set, valid image, rc 0 ---
-OUT3=/mnt/work/recover_out/inj_cli_flags
+OUT3=${XFSR_BASE:-/mnt/work}/recover_out/inj_cli_flags
 sudo rm -rf "$OUT3"; mkdir -p "$OUT3"
 rc=0
 sudo "$TOOL" -q -r -s -J -R -P -X -N -M 16 -o "$OUT3/RECOVER" "$DEV" >/dev/null 2>&1 || rc=$?

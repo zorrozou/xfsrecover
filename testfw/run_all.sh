@@ -25,6 +25,8 @@
 set -u
 TESTFW=${TESTFW:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}
 WORK=${WORK:-/mnt/work}
+# Injection cases keep their scratch images/outputs under XFSR_BASE.
+export XFSR_BASE=${XFSR_BASE:-$WORK}
 LOG_DIR=${LOG_DIR:-$WORK/logs}
 mkdir -p "$LOG_DIR"
 
@@ -36,12 +38,12 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --milestone) MILESTONES+=("$2"); shift 2 ;;
         --only) ONLY_TAG="$2"; shift 2 ;;
-        M[0-9]*) MILESTONES+=("$1"); shift ;;
+        [MF][0-9]*) MILESTONES+=("$1"); shift ;;
         *) echo "unknown arg: $1" >&2; exit 2 ;;
     esac
 done
 if [ "${#MILESTONES[@]}" -eq 0 ]; then
-    MILESTONES=(M0 M1 M2 M3 M4 M5 M6 M7 M8 M9)
+    MILESTONES=(M0 M1 M2 M3 M4 M5 M6 M7 M8 M9 M11)
 fi
 
 REPORT="$LOG_DIR/run_all_$(date +%Y%m%d_%H%M%S).log"
@@ -70,10 +72,13 @@ for m in "${MILESTONES[@]}"; do
         log_file="$LOG_DIR/${m}_${id}_$(date +%Y%m%d_%H%M%S).log"
         echo "═══ $m / $id ═══" | tee -a "$REPORT"
         ts0=$(date +%s)
-        if bash "$tc" >"$log_file" 2>&1; then
-            rc=0; PASS=$((PASS+1)); res=PASS
+        rc=0; bash "$tc" >"$log_file" 2>&1 || rc=$?
+        if [ "$rc" -eq 0 ]; then
+            PASS=$((PASS+1)); res=PASS
+        elif [ "$rc" -eq 77 ]; then
+            SKIP=$((SKIP+1)); res=SKIP     # environment cannot run this case
         else
-            rc=$?; FAIL=$((FAIL+1)); res=FAIL
+            FAIL=$((FAIL+1)); res=FAIL
         fi
         ts1=$(date +%s)
         elapsed=$((ts1 - ts0))

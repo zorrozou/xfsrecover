@@ -12,16 +12,22 @@
 set -eu
 . "$(dirname "$0")/../../inject/inject_common.sh"
 
-TOOL=${TOOL:-/mnt/work/xfs_recover/build/db/xfsrecover}
-IMG=/mnt/work/inj_force.img
+TOOL=${TOOL:-${XFSR_BASE:-/mnt/work}/xfs_recover/build/db/xfsrecover}
+IMG=${XFSR_BASE:-/mnt/work}/inj_force.img
 sudo rm -f "$IMG"; truncate -s 512M "$IMG"
 LO=$(sudo losetup -f --show "$IMG")
 sudo mkfs.xfs -f -m crc=1,reflink=1,rmapbt=1,finobt=1 "$LO" >/dev/null 2>&1
-# Corrupt the SB magic (first 4 bytes of the device).
+# 1) Only the primary SB magic is corrupt: the backup SBs give the geometry
+#    and the tool proceeds without -F (salvage mode, structured scan).
 sudo dd if=/dev/zero of="$LO" bs=1 count=4 conv=notrunc 2>/dev/null
+OUT=${XFSR_BASE:-/mnt/work}/recover_out/inj_force; sudo rm -rf "$OUT"; mkdir -p "$OUT"
+sudo "$TOOL" -q -s -P -X -o "$OUT/RECOVER0" "$LO" >"$OUT/backup.log" 2>&1 || \
+	{ echo "FAIL: backup-SB run failed"; tail "$OUT/backup.log"; exit 1; }
+grep -q "backup superblock found" "$OUT/backup.log" || { echo "FAIL: backup SB not used"; exit 1; }
+echo "[inj] primary SB bad: backup SB used without -F"
 
-OUT=/mnt/work/recover_out/inj_force; sudo rm -rf "$OUT"; mkdir -p "$OUT"
-
+# 2) Every SB copy destroyed: no geometry left, so -F is required.
+inj_zero_all_sbs "$LO"
 echo "=== without -F (expect exit at SB check) ==="
 sudo "$TOOL" -q -r -s -P -X -o "$OUT/RECOVER1" "$LO" >"$OUT/nof.log" 2>&1 || true
 grep -q "Use -F to force" "$OUT/nof.log" && echo "[inj] no-F: correctly refused (\"Use -F\")" \

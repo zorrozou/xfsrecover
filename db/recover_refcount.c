@@ -240,7 +240,7 @@ recover_refcount_walk(recovery_context_t *ctx)
 		if (n > 0) total += n;
 	}
 
-	fclose(outfd);
+	recover_fclose_output(outfd);
 
 	{
 		char relpath[512];

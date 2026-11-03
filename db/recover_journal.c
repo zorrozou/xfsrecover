@@ -789,7 +789,13 @@ journal_resolve_snapshots(recovery_context_t *ctx)
 			disk_gen == bucket->generation;
 		for (int i = bucket->nsnaps - 1; i >= 0; i--) {
 			struct jinj_snap_buf *candidate = &bucket->snaps[i];
-			if (candidate->di_mode && (candidate->has_dext || candidate->has_ddata)) {
+			/* a regular file with no extents is all holes: the core
+			 * alone (its size) describes it completely */
+			int sparse_only = S_ISREG(candidate->di_mode) &&
+				candidate->di_format == XFS_DINODE_FMT_EXTENTS &&
+				candidate->di_nextents == 0 && candidate->di_size > 0;
+			if (candidate->di_mode && (candidate->has_dext || candidate->has_ddata ||
+						   sparse_only)) {
 				picked = candidate;
 				break;
 			}

@@ -79,6 +79,12 @@ sudo xfs_io -x -c "shutdown -f" "$MNT"; sleep 1
 sudo umount "$MNT" || sudo umount -l "$MNT"
 sudo "$TOOL" -q -o "$OUT/c" "$DEV" > "$OUT/c.log" 2>&1 || fail=1
 grade "$OUT/c" "rm + shutdown -f" 60 ""
+# c2) a fully sparse file (size, no extents) deleted: only the logged inode
+#     core describes it; it must come back as an all-hole file of that size
+inject_mkfs; truncate -s 4M "$MNT/sparse.pma"; ( cd "$MNT" && sha256sum sparse.pma ) > "$OUT/orig.sha"
+sync; rm "$MNT/sparse.pma"; sync; sudo umount "$MNT"
+sudo "$TOOL" -q -o "$OUT/c2" "$DEV" > "$OUT/c2.log" 2>&1 || fail=1
+grade "$OUT/c2" "deleted fully sparse file" 1
 # d) BTREE file, no rmapbt, no journal
 inject_mkfs -m crc=1,rmapbt=0,reflink=0
 # allocsize=4k: no speculative EOF preallocation, so the interleaved

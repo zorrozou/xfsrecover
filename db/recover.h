@@ -291,6 +291,7 @@ typedef struct {
 	 * cur_prev is 1..n while one of them is being reconstructed. */
 	struct prev_fs  prev[PREV_MAX_FS];
 	int             nprev, cur_prev;
+	unsigned        ag_headers_bad;  /* AGs with unreadable AGF/AGI (Pass 1) */
 	/* M8 — checkpoint state.  Each completed pass is recorded so
 	 * that a restart can skip ahead.  passes_done is a bitmap of
 	 * pass indices (0..7).  start_time captures when the *current

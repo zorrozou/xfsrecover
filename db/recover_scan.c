@@ -409,6 +409,7 @@ pass1_ag_headers(recovery_context_t *ctx)
 		agi_bp = read_meta_buf(mp, daddr, XFS_FSS_TO_BB(mp, 1));
 		if (!agi_bp) {
 			fprintf(stderr, "Pass 1: cannot read AGI %u\n", agno);
+			ctx->ag_headers_bad++;
 			continue;
 		}
 
@@ -417,10 +418,19 @@ pass1_ag_headers(recovery_context_t *ctx)
 		agf_bp = read_meta_buf(mp, daddr, XFS_FSS_TO_BB(mp, 1));
 		if (!agf_bp) {
 			fprintf(stderr, "Pass 1: cannot read AGF %u\n", agno);
+			ctx->ag_headers_bad++;
 			libxfs_putbuf(agi_bp);
 			continue;
 		}
 		agf = XFS_BUF_TO_AGF(agf_bp);
+		struct xfs_agi *agi_chk = XFS_BUF_TO_AGI(agi_bp);
+		if (be32_to_cpu(agf->agf_magicnum) != XFS_AGF_MAGIC ||
+		    be32_to_cpu(agf->agf_seqno) != agno ||
+		    be32_to_cpu(agi_chk->agi_magicnum) != XFS_AGI_MAGIC ||
+		    be32_to_cpu(agi_chk->agi_seqno) != agno) {
+			fprintf(stderr, "Pass 1: AG %u header damaged (AGF/AGI magic or seqno)\n", agno);
+			ctx->ag_headers_bad++;
+		}
 
 		ctx->ag_info[agno].bno_root =
 			be32_to_cpu(agf->agf_roots[XFS_BTNUM_BNO]);
@@ -647,6 +657,13 @@ pass2_inode_btree(recovery_context_t *ctx)
 	if (ctx->flags & RECOV_FLAG_VERBOSE)
 		printf("Pass 2: walking inode btrees (C1)\n");
 
+	/* An AG whose AGF or AGI is unreadable makes the filesystem
+	 * unmountable: its live files are only reachable through us. */
+	if (!(ctx->flags & RECOV_FLAG_SALVAGE_ALL) && ctx->ag_headers_bad) {
+		fprintf(stderr, "Pass 2: %u AG header(s) damaged — the filesystem cannot be mounted;\n"
+			"  exporting live files too (-A)\n", ctx->ag_headers_bad);
+		ctx->flags |= RECOV_FLAG_SALVAGE_ALL;
+	}
 	for (agno = 0; agno < agcount; agno++) {
 		struct xfs_buf *agi_bp;
 		struct xfs_agi *agi;

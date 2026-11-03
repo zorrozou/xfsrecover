@@ -74,7 +74,7 @@ sudo ./build/db/xfsrecover [options] <device>
 | 选项 | 说明 |
 |---|---|
 | `-r` | 兼容保留：空闲 inode 槽位现在总是会检查 |
-| `-A` | 抢救模式：同时导出存活文件（含真实路径），用于无法挂载的损坏文件系统；主超级块失效时自动开启 |
+| `-A` | 抢救模式：同时导出存活文件（含真实路径），用于无法挂载的损坏文件系统；主超级块失效或 AG 头（AGF/AGI）损坏时自动开启 |
 | `-s` | 严格元数据校验（CRC、UUID、inode/owner、结构边界） |
 | `-q` | 安静模式（抑制 per-block VERBOSE） |
 | `-J` | 跳过 journal scan (Pass 5) |

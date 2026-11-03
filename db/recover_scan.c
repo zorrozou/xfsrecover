@@ -1141,6 +1141,26 @@ recover_sweep_space(recovery_context_t *ctx)
 	return 0;
 }
 
+/* Free space that reads back entirely as zeros was most likely discarded
+ * (TRIM: SSD, thin volume, mkfs/fstrim/discard mount): nothing there can be
+ * recovered, and the user should know why the result is empty. */
+static void
+report_discarded(recovery_context_t *ctx)
+{
+	uint64_t free_blocks = 0, data_blocks = 0;
+	for (size_t i = 0; i < ctx->scan_space.n; i++)
+		free_blocks += ctx->scan_space.r[i].len;
+	for (size_t i = 0; i < ctx->segments.n; i++)
+		data_blocks += ctx->segments.r[i].len;
+	if (free_blocks < 1024 || data_blocks * 1000 > free_blocks)
+		return;
+	fprintf(stderr, "NOTE: %.1f%% of the free space reads as zeros (%llu of %llu blocks hold data).\n"
+		"  Either it was never written, or it was discarded (TRIM by mkfs, fstrim or a\n"
+		"  discard mount on an SSD/thin volume); file contents in such space are gone.\n",
+		100.0 - 100.0 * data_blocks / free_blocks, (unsigned long long)data_blocks,
+		(unsigned long long)free_blocks);
+}
+
 static int
 pass3_free_space(recovery_context_t *ctx)
 {
@@ -1171,5 +1191,7 @@ pass3_free_space(recovery_context_t *ctx)
 	if (ctx->flags & RECOV_FLAG_VERBOSE)
 		printf("Pass 3: %zu free ranges, %llu blocks\n", ctx->scan_space.n,
 			(unsigned long long)free_blocks);
-	return recover_sweep_space(ctx);
+	int ret = recover_sweep_space(ctx);
+	report_discarded(ctx);
+	return ret;
 }

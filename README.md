@@ -96,6 +96,8 @@ sudo ./build/db/xfsrecover [options] <device>
 
 **估算大小**：没有任何元数据记录文件大小时（如日志已被覆盖的已删除文件），按最后一个非零字节估算，清单中标 `size_estimated`；原文件以零字节结尾时估算偏短，真实大小不超过 `size_max`。
 
+**TRIM/discard**：SSD 或 thin 卷上 `mkfs`（默认 discard）、`fstrim`、`-o discard` 挂载会真正清除空闲块，被清除的数据无法恢复；工具发现空闲空间几乎全为零时会给出提示。
+
 **分区表丢失**：整盘上找不到超级块时，会在前 64 GiB 内查找偏移处的 XFS（需要 root，用只读 loop 设备访问）。
 
 ### 推荐参数

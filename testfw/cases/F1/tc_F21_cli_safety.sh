@@ -47,6 +47,14 @@ assert m["stats"]["bytes_recovered"] <= 1 << 20, m["stats"]
 assert any(e["status"] == "PARTIAL" for e in m["entries"]), "no PARTIAL entry"
 print("[f21] ok: quota respected, partial marked")
 PY
+# discarded free space is reported (mkfs with discard on a loop device
+# punches holes: everything reads as zero)
+d2=$OUT/disc.img; truncate -s 512M "$d2"; L2=$(sudo losetup -f --show "$d2")
+sudo mkfs.xfs -q -f "$L2"; sudo mount "$L2" "$MNT"; sudo chmod 777 "$MNT"
+head -c 5000000 /dev/urandom > "$MNT/x"; sync; sudo umount "$MNT"; sudo mkfs.xfs -q -f "$L2"
+sudo "$T" -q -o "$OUT/disc" "$L2" > "$OUT/disc.log" 2>&1
+grep -q "was discarded" "$OUT/disc.log" && echo "[f21] ok: discard reported" || { echo "[f21] FAIL: no discard note"; fail=1; }
+sudo losetup -d "$L2"
 # raw mode with explicit geometry once every superblock is gone
 inj_zero_all_sbs "$DEV"
 expect 1 "all SBs gone, no -F" -- sudo "$T" -q -o "$OUT/r0" "$DEV"

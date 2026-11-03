@@ -167,6 +167,21 @@ foreign_signature(const char *dev)
 
 /* Read and validate the superblock copy at byte offset off.  A backup SB
  * must also sit exactly at the start of one of the AGs it describes. */
+static int device_short;   /* the device ends before the filesystem does */
+
+/* Which AG does the superblock copy at off belong to?  Only the AGF in the
+ * next sector says: a superblock does not record it.  -1 if that is unusable. */
+static int64_t
+sb_copy_agno(int fd, uint64_t off, const struct xfs_sb *sb)
+{
+	struct xfs_agf agf;
+	if (pread(fd, &agf, sizeof(agf), (off_t)(off + sb->sb_sectsize)) != sizeof(agf) ||
+	    be32_to_cpu(agf.agf_magicnum) != XFS_AGF_MAGIC ||
+	    be32_to_cpu(agf.agf_seqno) >= sb->sb_agcount)
+		return -1;
+	return be32_to_cpu(agf.agf_seqno);
+}
+
 static int
 read_sb_at(int fd, uint64_t off, uint64_t dev_bytes, struct xfs_sb *sb)
 {
@@ -175,11 +190,18 @@ read_sb_at(int fd, uint64_t off, uint64_t dev_bytes, struct xfs_sb *sb)
 	    get_unaligned_be32(raw) != XFS_SB_MAGIC)
 		return 0;
 	libxfs_sb_from_disk(sb, (struct xfs_dsb *)raw);
-	if (!geometry_valid(sb) ||
-	    sb->sb_dblocks > dev_bytes / sb->sb_blocksize + 1)
+	if (!geometry_valid(sb))
 		return 0;
 	uint64_t ag_bytes = (uint64_t)sb->sb_agblocks * sb->sb_blocksize;
-	return off && off % ag_bytes == 0 && off / ag_bytes < sb->sb_agcount;
+	if (!off || off % ag_bytes || off / ag_bytes >= sb->sb_agcount)
+		return 0;
+	/* A start of the device that moved by whole AGs looks aligned too. */
+	int64_t agno = sb_copy_agno(fd, off, sb);
+	if (agno >= 0 && (uint64_t)agno != off / ag_bytes)
+		return 0;
+	/* Longer than the device: another filesystem's old copy, unless the
+	 * AGF confirms it is this one on a device that has been cut short. */
+	return agno >= 0 || sb->sb_dblocks <= dev_bytes / sb->sb_blocksize + 1;
 }
 
 /* Find a backup superblock (one sits at the start of every AG).  mkfs
@@ -224,16 +246,18 @@ find_backup_sb(int fd, uint64_t dev_bytes, struct xfs_sb *sb, uint64_t *where)
 }
 
 /* An XFS filesystem that does not start at offset 0 of the device (the
- * partition table was lost or overwritten, or a whole-disk image of a
- * partitioned disk).  Look for superblock copies at 512-byte alignment in
- * the first 64 GiB; a filesystem start B is accepted when an SB at B and
- * one at B + agblocks*blocksize carry the same UUID, or when two backup
- * copies k AGs apart put the start at a 1 MiB boundary.  Returns 1 and
+ * partition table was lost or overwritten, a whole-disk image of a
+ * partitioned disk, or a partition re-created at the wrong start).  Look for
+ * superblock copies at 512-byte alignment in the first 64 GiB.  Two copies
+ * whose AGFs name their AG numbers fix the start, which may lie before the
+ * device (*cut bytes are missing).  Without AGFs a start B is accepted when an
+ * SB at B and one at B + agblocks*blocksize carry the same UUID, or when two
+ * backup copies k AGs apart put the start at a 1 MiB boundary.  Returns 1 and
  * the start offset / size. */
 static int
-find_offset_fs(int fd, uint64_t dev_bytes, uint64_t *base, uint64_t *size)
+find_offset_fs(int fd, uint64_t dev_bytes, uint64_t *base, uint64_t *size, uint64_t *cut)
 {
-	struct cand { uint64_t off; uuid_t uuid; uint64_t agbytes, dblocks, bsize; uint32_t agcount; } c[64];
+	struct cand { uint64_t off; uuid_t uuid; uint64_t agbytes, dblocks, bsize; uint32_t agcount; int64_t agno; } c[64];
 	int n = 0;
 	uint64_t limit = min(dev_bytes, 64ULL << 30);
 	char *buf = malloc(4 << 20);
@@ -254,10 +278,32 @@ find_offset_fs(int fd, uint64_t dev_bytes, uint64_t *base, uint64_t *size)
 			c[n].dblocks = sb.sb_dblocks;
 			c[n].bsize = sb.sb_blocksize;
 			c[n].agcount = sb.sb_agcount;
+			c[n].agno = sb_copy_agno(fd, off + pos, &sb);
 			n++;
 		}
 	}
 	free(buf);
+	*cut = 0;
+	for (int i = 0; i < n; i++)
+		for (int j = i + 1; j < n; j++) {
+			if (c[i].agno < 0 || c[j].agno <= c[i].agno ||
+			    memcmp(&c[i].uuid, &c[j].uuid, sizeof(uuid_t)) ||
+			    c[i].agbytes != c[j].agbytes ||
+			    c[j].off - c[i].off != (uint64_t)(c[j].agno - c[i].agno) * c[i].agbytes)
+				continue;
+			uint64_t before = c[i].agno * c[i].agbytes, sz = c[i].dblocks * c[i].bsize;
+			if (before == c[i].off)
+				return 0;   /* at offset 0: the normal paths handle it */
+			if (before > c[i].off) {
+				*base = 0;
+				*cut = before - c[i].off;
+				*size = dev_bytes;
+				return 1;
+			}
+			*base = c[i].off - before;
+			*size = min(sz, dev_bytes - *base);
+			return 1;
+		}
 	for (int i = 0; i < n; i++)
 		for (int j = i + 1; j < n; j++) {
 			if (memcmp(&c[i].uuid, &c[j].uuid, sizeof(uuid_t)) ||
@@ -282,6 +328,75 @@ find_offset_fs(int fd, uint64_t dev_bytes, uint64_t *base, uint64_t *size)
 	return 0;
 }
 
+/* Re-run this program on mapped instead of the device, then run cleanup.
+ * Does not return. */
+static void
+run_through(char **argv, int devarg, const char *dev, char *mapped,
+	    const char *cleanup, int incomplete)
+{
+	setenv("XFSR_OUTER_DEVICE", dev, 1);
+	fflush(NULL);
+	pid_t pid = fork();
+	if (pid == 0) {
+		argv[devarg] = mapped;
+		execv("/proc/self/exe", argv);
+		_exit(127);
+	}
+	int st = 1;
+	if (pid > 0)
+		waitpid(pid, &st, 0);
+	if (system(cleanup))
+		fprintf(stderr, "%s: cleanup failed: %s\n", progname, cleanup);
+	int rc = WIFEXITED(st) ? WEXITSTATUS(st) : 1;
+	exit(!rc && incomplete ? 2 : rc);
+}
+
+/* The start of the filesystem lies cut bytes before this device: present the
+ * missing part as zeros through a read-only device-mapper device, so that
+ * every address is where the filesystem expects it.  Does not return. */
+static void
+run_on_headcut(char **argv, int devarg, const char *dev, uint64_t cut, uint64_t dev_bytes)
+{
+	char name[64], mapped[96], cmd[512], cleanup[512], loopdev[64] = "";
+	const char *under = dev;
+	struct stat st;
+	int ok = !strchr(dev, '\'') && !stat(dev, &st);
+
+	/* device-mapper maps block devices only */
+	if (ok && S_ISREG(st.st_mode)) {
+		snprintf(cmd, sizeof(cmd), "losetup -r -f --show '%s'", dev);
+		FILE *p = popen(cmd, "r");
+		ok = p && fgets(loopdev, sizeof(loopdev), p) && loopdev[0] == '/';
+		if (p && pclose(p))
+			ok = 0;
+		loopdev[strcspn(loopdev, "\n")] = 0;
+		under = loopdev;
+	}
+	snprintf(name, sizeof(name), "xfsrecover_%d", (int)getpid());
+	snprintf(mapped, sizeof(mapped), "/dev/mapper/%s", name);
+	FILE *dm = NULL;
+	if (ok) {
+		snprintf(cmd, sizeof(cmd), "dmsetup create --readonly %s", name);
+		dm = popen(cmd, "w");
+	}
+	if (dm)
+		fprintf(dm, "0 %llu zero\n%llu %llu linear %s 0\n",
+			(unsigned long long)(cut >> 9), (unsigned long long)(cut >> 9),
+			(unsigned long long)(dev_bytes >> 9), under);
+	if (!dm || pclose(dm)) {
+		fprintf(stderr, "%s: the filesystem starts %llu bytes before this device, but "
+			"no device-mapper device could be set up (run as root, install dmsetup)\n",
+			progname, (unsigned long long)cut);
+		exit(1);
+	}
+	fprintf(stderr, "%s: the filesystem starts %llu bytes before this device (partition "
+		"re-created at a later start?); its first part is missing.\n"
+		"  Recovering through read-only %s\n", progname, (unsigned long long)cut, mapped);
+	snprintf(cleanup, sizeof(cleanup), "dmsetup remove %s%s%s", name,
+		 loopdev[0] ? "; losetup -d " : "", loopdev);
+	run_through(argv, devarg, dev, mapped, cleanup, 1);
+}
+
 /* Re-run this program on a read-only loop device covering [base, base+size)
  * of dev, then detach it.  Does not return. */
 static void
@@ -302,22 +417,9 @@ run_on_offset(int argc, char **argv, int devarg, const char *dev,
 	fprintf(stderr, "%s: XFS filesystem found at byte offset %llu (%llu bytes); "
 		"recovering through read-only %s\n", progname,
 		(unsigned long long)base, (unsigned long long)size, loopdev);
-	setenv("XFSR_OUTER_DEVICE", dev, 1);
-	fflush(NULL);
-	pid_t pid = fork();
-	if (pid == 0) {
-		argv[devarg] = loopdev;
-		execv("/proc/self/exe", argv);
-		_exit(127);
-	}
-	int st = 1;
-	if (pid > 0)
-		waitpid(pid, &st, 0);
 	snprintf(cmd, sizeof(cmd), "losetup -d %s", loopdev);
-	if (system(cmd))
-		fprintf(stderr, "%s: could not detach %s\n", progname, loopdev);
 	(void)argc;
-	exit(WIFEXITED(st) ? WEXITSTATUS(st) : 1);
+	run_through(argv, devarg, dev, loopdev, cmd, 0);
 }
 
 /*
@@ -518,6 +620,18 @@ int main(int argc, char **argv)
         libxfs_purgebuf(bp);
 
         sbp = &xmount.m_sb;
+        if (sbp->sb_magicnum == XFS_SB_MAGIC && geometry_valid(sbp)) {
+                /* A device that starts whole AGs into the filesystem begins
+                 * with a backup superblock, which looks just like a primary. */
+                int first_fd = open(fsdevice, O_RDONLY);
+                int64_t first_ag = first_fd >= 0 ? sb_copy_agno(first_fd, 0, sbp) : -1;
+                uint64_t first_bytes = first_fd >= 0 ? device_size_bytes(first_fd) : 0;
+                if (first_fd >= 0)
+                        close(first_fd);
+                if (first_ag > 0 && first_bytes)
+                        run_on_headcut(argv, argi, fsdevice, (uint64_t)first_ag *
+                                       sbp->sb_agblocks * sbp->sb_blocksize, first_bytes);
+        }
         if (sbp->sb_magicnum != XFS_SB_MAGIC || !geometry_valid(sbp)) {
                 fprintf(stderr, _("%s: %s is invalid XFS superblock geometry or magic (magic 0x%08x)\n"),
                         progname, fsdevice, sbp->sb_magicnum);
@@ -557,11 +671,13 @@ int main(int argc, char **argv)
                         raw_mode_backup = 1;
                         goto have_sb;
                 }
-                uint64_t fs_base, fs_size;
+                uint64_t fs_base, fs_size, fs_cut;
                 if (!foreign && dev_bytes && !getenv("XFSR_OUTER_DEVICE")) {
                         int fd2 = open(fsdevice, O_RDONLY);
-                        if (fd2 >= 0 && find_offset_fs(fd2, dev_bytes, &fs_base, &fs_size)) {
+                        if (fd2 >= 0 && find_offset_fs(fd2, dev_bytes, &fs_base, &fs_size, &fs_cut)) {
                                 close(fd2);
+                                if (fs_cut)
+                                        run_on_headcut(argv, argi, fsdevice, fs_cut, dev_bytes);
                                 run_on_offset(argc, argv, argi, fsdevice, fs_base, fs_size);
                         }
                         if (fd2 >= 0) close(fd2);
@@ -595,6 +711,19 @@ int main(int argc, char **argv)
 
 have_sb:
         agcount = sbp->sb_agcount;
+        {
+                int fd3 = open(fsdevice, O_RDONLY);
+                uint64_t have = fd3 >= 0 ? device_size_bytes(fd3) : 0;
+                uint64_t want = sbp->sb_dblocks * sbp->sb_blocksize;
+                if (fd3 >= 0)
+                        close(fd3);
+                if (have && have < want) {
+                        fprintf(stderr, _("%s: the device (%llu bytes) is shorter than the filesystem "
+                                "(%llu bytes): everything past its end is gone\n"), progname,
+                                (unsigned long long)have, (unsigned long long)want);
+                        device_short = 1;
+                }
+        }
         if (raw_mode) {
                 /* R1: skip libxfs_mount entirely — it rejects the fabricated
                  * SB (no valid dir/journal geometry) and G2/G4 don't need it:
@@ -766,6 +895,8 @@ have_sb:
 		recover_context_free(&rctx);
 	}
 
+	if (!retval && device_short)
+		exit(2);
 	if (!retval && rt_skipped) {
 		fprintf(stderr, "%s: %lu realtime file(s) skipped: rerun with -T <realtime device>\n",
 			progname, rt_skipped);

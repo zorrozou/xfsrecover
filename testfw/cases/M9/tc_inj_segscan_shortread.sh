@@ -27,9 +27,11 @@ LO=$(sudo losetup -f --show "$IMG")
 
 OUT=${XFSR_BASE:-/mnt/work}/recover_out/inj_seg; sudo rm -rf "$OUT"; mkdir -p "$OUT"
 # Pass 8 (segscan) must run: -P skips phys scan, but NOT segscan.
-timeout 90 sudo "$TOOL" -q -r -s -P -o "$OUT/RECOVER" "$LO" > "$OUT/recover.log" 2>&1
-rc=$?
+# The device is shorter than the filesystem, so a completed run exits 2.
+rc=0
+timeout 90 sudo "$TOOL" -q -r -s -P -o "$OUT/RECOVER" "$LO" > "$OUT/recover.log" 2>&1 || rc=$?
 sudo losetup -d "$LO" 2>/dev/null
 echo "[inj] xfsrecover rc=$rc (124 = timeout/infinite-loop)"
-[ "$rc" -eq 0 ] || { echo "FAIL: did not complete (rc=$rc; segscan short-read loop?)"; tail -5 "$OUT/recover.log"; exit 1; }
+[ "$rc" -eq 2 ] || { echo "FAIL: did not complete (rc=$rc; segscan short-read loop?)"; tail -5 "$OUT/recover.log"; exit 1; }
+grep -q "shorter than the filesystem" "$OUT/recover.log" || { echo "FAIL: short device not reported"; exit 1; }
 echo "[inj] PASS: A5 segscan short-read guard prevented the infinite loop"

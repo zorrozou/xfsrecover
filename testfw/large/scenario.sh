@@ -35,7 +35,10 @@ case "$DEV" in /dev/vdb*|/dev/vda*) echo "refusing $DEV"; exit 99;; esac
 
 log() { echo "[$(date +%T)] $NAME: $*"; }
 sudo mkdir -p "$MNT" "$RUN"; sudo chown "$USER" "$RUN"
+# an aborted earlier run may have left the snapshot mounted
+sudo umount "$MNT" 2>/dev/null || true
 sudo lvremove -fy "$VG/$NAME" >/dev/null 2>&1 || true
+trap 'sudo umount "$MNT" 2>/dev/null || true' EXIT
 sudo lvcreate -s -n "$NAME" "$VG/${ORIGIN:-master}" >/dev/null
 sudo lvchange -ay -K "$VG/$NAME"
 mnt() { sudo mount -o nouuid "$DEV" "$MNT"; }

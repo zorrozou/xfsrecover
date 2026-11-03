@@ -200,13 +200,39 @@ ev_ext_cmp(const void *a, const void *b)
 	return (int)y->len - (int)x->len;
 }
 
+/* The inode number is live: what its evidence adds is older content, of this
+ * file (truncated, replaced) or of an earlier file with the same inode number.
+ * Keep the records whose blocks are free.  Without the start of the file it is
+ * not such content: every written file has a record of the preallocation that
+ * was trimmed at close, whose free tail must not become a file.  Returns the
+ * number of records left. */
+static int
+ev_keep_prior(recovery_context_t *ctx, struct ev_owner *o, int *dropped)
+{
+	int n = 0, start = 0;
+
+	for (int i = 0; i < o->n; i++) {
+		if (!recover_free_run(ctx, o->ext[i].linear, 1)) {
+			*dropped = 1;
+			continue;
+		}
+		start |= !o->ext[i].fileoff;
+		o->ext[n++] = o->ext[i];
+	}
+	o->n = n;
+	return start ? n : 0;
+}
+
 /* Rebuild one deleted inode from its evidence.  Returns 1 if emitted. */
 static int
-ev_emit_owner(recovery_context_t *ctx, struct ev_owner *o)
+ev_emit_owner(recovery_context_t *ctx, struct ev_owner *o, int prior)
 {
 	struct xfs_mount *mp = ctx->mp;
 	uint64_t bsize = mp->m_sb.sb_blocksize;
 	int dropped = 0;
+
+	if (prior && !ev_keep_prior(ctx, o, &dropped))
+		return 0;
 
 	qsort(o->ext, o->n, sizeof(*o->ext), ev_ext_cmp);
 	recovered_inode_t *ri = calloc(1, sizeof(*ri));
@@ -267,6 +293,7 @@ ev_emit_owner(recovery_context_t *ctx, struct ev_owner *o)
 		ri->del_tier = DEL_HIGH;
 		ri->from_evidence = o->sources;
 		ri->mapping_incomplete = dropped;
+		ri->prior_version = prior;
 		/* The journal size is authoritative when it fits the mapping:
 		 * the last mapped block must contain EOF. */
 		if (o->size && o->size <= covered * bsize &&
@@ -296,10 +323,11 @@ recover_evidence_emit(recovery_context_t *ctx)
 
 	for (size_t i = 0; i < ev->n; i++) {
 		struct ev_owner *o = &ev->owners[i];
-		if (!o->n || recover_is_live(ctx, o->ino, NULL) ||
+		int live = recover_is_live(ctx, o->ino, NULL);
+		if (!o->n || (live && (ctx->flags & RECOV_FLAG_SALVAGE_ALL)) ||
 		    recover_ino_already_output(ctx, o->ino))
 			continue;
-		emitted += ev_emit_owner(ctx, o);
+		emitted += ev_emit_owner(ctx, o, live);
 		recover_progress(ctx, "  C8 %zu / %zu inodes with evidence (%d rebuilt)",
 			i + 1, ev->n, emitted);
 	}

@@ -597,16 +597,77 @@ journal_inject_inode(recovery_context_t *ctx,
 	b->nsnaps++;
 }
 
-/* Emit a separate generation/LSN-qualified candidate. */
-static void
-emit_snap(recovery_context_t *ctx, xfs_ino_t ino,
-	  struct jinj_snap_buf *s, int is_replay)
+/* Have any blocks of this journal mapping been reallocated since?  Freeing
+ * reached the disk (the inode is not merely revoked, and the rmapbt does not
+ * still give it blocks: then only the inode itself was destroyed), so an
+ * allocated block inside the file belongs to someone else now, or to a
+ * surviving reflink. */
+static int
+snap_blocks_reused(recovery_context_t *ctx, recovered_inode_t *ri)
 {
+	struct xfs_mount *mp = ctx->mp;
+	uint64_t bsize = mp->m_sb.sb_blocksize;
+
+	if (ri->is_rt || recover_live_revoked(ctx, ri->ino) ||
+	    ino_lsn_map_lookup(&ctx->rmap_owners, ri->ino, NULL))
+		return 0;
+	for (int i = 0; i < ri->n_extents; i++) {
+		recovered_extent_t *ex = &ri->extents[i];
+		uint64_t linear, len = ex->blockcount;
+		if (ex->flag != XFS_EXT_NORM || ex->startoff * bsize >= ri->di_size)
+			continue;
+		len = min(len, (ri->di_size - ex->startoff * bsize + bsize - 1) / bsize);
+		if (!recover_extent_device_block(mp, ex->startblock, len, 0, &linear))
+			continue;
+		while (len) {
+			uint64_t run = recover_free_run(ctx, linear, len);
+			if (!run)
+				return 1;
+			linear += run;
+			len -= run;
+		}
+	}
+	return 0;
+}
+
+/* Older content of a live inode (prior_size != 0): keep what lies inside the
+ * old size and is free now.  Blocks past it are preallocation trimmed at
+ * close, which every written file has.  Returns the number of pieces left. */
+static int
+snap_keep_prior(recovery_context_t *ctx, recovered_inode_t *ri, uint64_t prior_size)
+{
+	uint64_t bsize = ctx->mp->m_sb.sb_blocksize, eof = (prior_size + bsize - 1) / bsize;
+	int n = 0, data = 0;
+
+	for (int i = 0; i < ri->n_extents; i++) {
+		recovered_extent_t ex = ri->extents[i];
+		if (ex.flag != XFS_EXT_NORM || ex.startoff >= eof)
+			continue;
+		ex.blockcount = min(ex.blockcount, eof - ex.startoff);
+		ri->extents[n++] = ex;
+	}
+	ri->n_extents = n;
+	ri->nextents = n;
+	ri->di_size = prior_size;
+	recover_keep_free_pieces(ctx, ri);
+	for (int i = 0; i < ri->n_extents; i++)
+		data += ri->extents[i].flag == XFS_EXT_NORM;
+	ri->nextents = ri->n_extents;
+	return data;
+}
+
+/* Emit a separate generation/LSN-qualified candidate.  Returns 1 if a prior
+ * version (prior_size != 0) was written. */
+static int
+emit_snap(recovery_context_t *ctx, xfs_ino_t ino,
+	  struct jinj_snap_buf *s, int is_replay, uint64_t prior_size)
+{
+	int wrote_prior = 0;
 	/* Skip non-regular for now */
-	if (!S_ISREG(s->di_mode) && !S_ISLNK(s->di_mode)) return;
+	if (!S_ISREG(s->di_mode) && !S_ISLNK(s->di_mode)) return 0;
 
 	recovered_inode_t *ri = calloc(1, sizeof(*ri));
-	if (!ri) return;
+	if (!ri) return 0;
 	ri->ino       = ino;
 	ri->di_mode   = s->di_mode;
 	ri->di_size   = s->di_size;
@@ -686,10 +747,18 @@ emit_snap(recovery_context_t *ctx, xfs_ino_t ino,
 			ri->n_extents,
 			(unsigned long long)s->di_lsn);
 
-	if (is_replay) {
+	if (prior_size) {
+		ri->prior_version = 1;
+		if (snap_keep_prior(ctx, ri, prior_size)) {
+			recover_output_inode(ctx, ri);
+			wrote_prior = 1;
+		}
+	} else if (is_replay) {
 		recover_output_inode(ctx, ri);
 
 	} else {
+		if (snap_blocks_reused(ctx, ri))
+			ri->mapping_incomplete = 1;
 		/* B1: count journal-injected file once (C4 channel). */
 		ctx->stats.inodes_high_conf++;
 
@@ -701,6 +770,30 @@ emit_snap(recovery_context_t *ctx, xfs_ino_t ino,
 	free(ri->local_data);
 	free(ri->name);
 	free(ri);
+	return wrote_prior;
+}
+
+/* The inode is live with the same generation.  A logged extent list with free
+ * blocks inside the file then is content the file used to have: truncated
+ * (": > f", O_TRUNC) or replaced.  Its size is the largest logged until the
+ * next extent list, as size updates are logged after the allocation. */
+static void
+emit_prior_version(recovery_context_t *ctx, struct jinj_bucket *bucket)
+{
+	uint64_t size = 0;
+
+	if (ctx->flags & RECOV_FLAG_SALVAGE_ALL)
+		return;   /* no trustworthy free-space information */
+	for (int i = bucket->nsnaps - 1; i >= 0; i--) {
+		struct jinj_snap_buf *s = &bucket->snaps[i];
+		size = max(size, s->di_size);
+		if (!s->has_dext)
+			continue;
+		if (S_ISREG(s->di_mode) && size &&
+		    emit_snap(ctx, bucket->ino, s, 0, size))
+			return;
+		size = 0;
+	}
 }
 
 /* Pick the latest complete payload within each inode generation. Emit newer
@@ -803,14 +896,16 @@ journal_resolve_snapshots(recovery_context_t *ctx)
 		uint32_t live_gen;
 		/* The same incarnation is still live: its data is reachable. */
 		if (picked && recover_is_live(ctx, bucket->ino, &live_gen) &&
-		    live_gen == bucket->generation)
+		    live_gen == bucket->generation) {
+			emit_prior_version(ctx, bucket);
 			picked = NULL;
+		}
 		if (picked && same_gen && has_disk && recover_ino_already_output(ctx, bucket->ino)) {
 			if (!replay || picked->di_lsn <= disk_lsn) picked = NULL;
 			else is_replay = 1;
 		}
 		if (picked)
-			emit_snap(ctx, bucket->ino, picked, is_replay);
+			emit_snap(ctx, bucket->ino, picked, is_replay, 0);
 	}
 
 	/* Free all bucketed payload memory and reset for next run. */

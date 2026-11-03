@@ -218,8 +218,8 @@ recover_free_run(recovery_context_t *ctx, uint64_t blk, uint64_t len)
 /* Data of a deleted file can only survive in blocks that are still free:
  * keep those pieces of each extent, drop the rest (reallocated since the
  * delete) and mark the mapping incomplete. */
-static void
-phys_keep_free_pieces(recovery_context_t *ctx, recovered_inode_t *ri)
+void
+recover_keep_free_pieces(recovery_context_t *ctx, recovered_inode_t *ri)
 {
 	struct xfs_mount *mp = ctx->mp;
 	int n = ri->n_extents, out = 0, cap = n;
@@ -398,7 +398,7 @@ phys_process_dinode(recovery_context_t *ctx, struct xfs_dinode *dip,
 	}
 
 	if (!ri->is_rt && ri->n_extents)
-		phys_keep_free_pieces(ctx, ri);
+		recover_keep_free_pieces(ctx, ri);
 
 	if (ctx->flags & RECOV_FLAG_VERBOSE)
 		printf("  G2: ino=%llu mode=0%o size=%llu nextents=%d @phys_off=0x%llx\n",

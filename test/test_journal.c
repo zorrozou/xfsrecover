@@ -23,6 +23,10 @@ int recover_ino_already_output(recovery_context_t *ctx, xfs_ino_t ino)
 int recover_is_live(recovery_context_t *ctx, xfs_ino_t ino, uint32_t *gen)
 { (void)ctx; (void)ino; (void)gen; return 0; }
 void recover_live_revoke(recovery_context_t *ctx, xfs_ino_t ino) { (void)ctx; (void)ino; }
+int recover_live_revoked(recovery_context_t *ctx, xfs_ino_t ino) { (void)ctx; (void)ino; return 0; }
+void recover_keep_free_pieces(recovery_context_t *ctx, recovered_inode_t *ri) { (void)ctx; (void)ri; }
+uint64_t recover_free_run(recovery_context_t *ctx, uint64_t blk, uint64_t len)
+{ (void)ctx; (void)blk; return len; }
 int recover_inode_reread(recovery_context_t *ctx, xfs_ino_t ino) { (void)ctx; (void)ino; return 0; }
 void recover_evidence_size(recovery_context_t *ctx, xfs_ino_t ino, uint32_t gen,
 			   uint64_t size, uint64_t lsn)
@@ -102,10 +106,10 @@ int main(void)
     memcpy(broot + XFS_BTREE_LBLOCK_CRC_LEN + 8, &pointer, 8);
     struct jinj_snap_buf snapshot = { .di_mode = S_IFREG | 0600, .has_dext = 2,
         .di_format = XFS_DINODE_FMT_BTREE, .dext_data = broot, .dext_size = sizeof(broot) };
-    emit_snap(&ctx, 321, &snapshot, 0);
+    emit_snap(&ctx, 321, &snapshot, 0, 0);
     assert(converted_root == 1);
     snapshot.dext_size = 4;
-    emit_snap(&ctx, 321, &snapshot, 0);
+    emit_snap(&ctx, 321, &snapshot, 0, 0);
     assert(converted_root == 1); /* truncated root rejected */
     struct log_transaction transactions[LOG_MAX_TRANSACTIONS] = {0};
     FILE *report = tmpfile(); assert(report);

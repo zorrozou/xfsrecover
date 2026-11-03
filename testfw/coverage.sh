@@ -8,7 +8,7 @@ REPO=$(cd "$(dirname "$0")/.." && pwd)
 BUILD=${BUILD:-$REPO/build-cov}
 cd "$REPO"
 [ -d "$BUILD" ] || meson setup "$BUILD" -Db_coverage=true >/dev/null
-meson compile -C "$BUILD" >/dev/null
+meson compile -C "$BUILD" | tail -30; [ "${PIPESTATUS[0]}" = 0 ]
 find "$BUILD" -name '*.gcda' -exec sudo rm -f {} +
 # Create every .gcda as the invoking user first: later runs as root can
 # still update them, and runs without sudo are not lost to EACCES.

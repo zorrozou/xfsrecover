@@ -175,6 +175,14 @@ recover_live_revoke(recovery_context_t *ctx, xfs_ino_t ino)
 		ino_lsn_map_insert(&ctx->live_inos, ino, 0);
 }
 
+/* Found live on disk, but the journal says it was unlinked afterwards. */
+int
+recover_live_revoked(recovery_context_t *ctx, xfs_ino_t ino)
+{
+	uint64_t v;
+	return ino_lsn_map_lookup(&ctx->live_inos, ino, &v) && !v;
+}
+
 int
 recover_is_live(recovery_context_t *ctx, xfs_ino_t ino, uint32_t *gen)
 {
@@ -270,6 +278,18 @@ recover_output_init(recovery_context_t *ctx)
 	/* Create output directory structure */
 	snprintf(path, sizeof(path), "%s/files", ctx->output_dir);
 	ret = mkdir(ctx->output_dir, 0755);
+	if (ret < 0 && errno == ENOENT) {
+		/* The user's own path, so symlinks in it are fine (unlike mkdir_p,
+		 * which is for recovered names). */
+		char parent[4096];
+		snprintf(parent, sizeof(parent), "%s", ctx->output_dir);
+		for (char *p = strchr(parent + 1, '/'); p; p = strchr(p + 1, '/')) {
+			*p = 0;
+			mkdir(parent, 0755);
+			*p = '/';
+		}
+		ret = mkdir(ctx->output_dir, 0755);
+	}
 	if (ret < 0 && errno != EEXIST) {
 		perror("mkdir output_dir");
 		return -1;
@@ -384,8 +404,8 @@ recover_output_inode(recovery_context_t *ctx, recovered_inode_t *ri)
 		snprintf(relpath, sizeof(relpath), "files/%lu_gen%u_lsn%llx.recovered",
 			(unsigned long)ri->ino, ri->generation, (unsigned long long)ri->di_lsn);
 	if (ri->from_evidence)
-		snprintf(relpath, sizeof(relpath), "files/%lu_deleted.recovered",
-			(unsigned long)ri->ino);
+		snprintf(relpath, sizeof(relpath), "files/%lu_%s.recovered",
+			(unsigned long)ri->ino, ri->prior_version ? "prior" : "deleted");
 	/* Another incarnation of this inode number was already written: keep
 	 * both (journal names already carry the generation). */
 	if (!ri->from_journal && recover_ino_already_output(ctx, ri->ino)) {
@@ -465,6 +485,7 @@ recover_output_inode(recovery_context_t *ctx, recovered_inode_t *ri)
 	ctx->file_tail->size_estimated = ri->size_estimated || ri->from_rmap;
 	ctx->file_tail->size_max = ri->size_max;
 	ctx->file_tail->prev_fs = ctx->cur_prev;
+	ctx->file_tail->prior_version = ri->prior_version;
 	ctx->file_tail->sources = ri->from_evidence;
 	ctx->stats.inodes_recovered++;
 	ctx->stats.chan[ri->from_journal ? CHAN_C4 : ri->from_rmap ? CHAN_C5 :
@@ -591,6 +612,13 @@ synthesize_tree(recovery_context_t *ctx)
 		if (spath && rf->prev_fs) {
 			char *p2 = malloc(strlen(spath) + 16);
 			if (p2) sprintf(p2, "prev%d/%s", rf->prev_fs, spath);
+			free(spath);
+			spath = p2;
+		}
+		/* The live file keeps the plain name. */
+		if (spath && rf->prior_version) {
+			char *p2 = malloc(strlen(spath) + 8);
+			if (p2) sprintf(p2, "%s.prior", spath);
 			free(spath);
 			spath = p2;
 		}
@@ -740,6 +768,7 @@ recover_output_finish(recovery_context_t *ctx)
 		if (rf->size_estimated && rf->size_max > rf->size)
 			fprintf(manifest_fp, ", \"size_max\": %llu", (unsigned long long)rf->size_max);
 		if (rf->prev_fs) fprintf(manifest_fp, ", \"previous_fs\": %d", rf->prev_fs);
+		if (rf->prior_version) fprintf(manifest_fp, ", \"prior_version\": true");
 		if (rf->sources)
 			fprintf(manifest_fp, ", \"evidence\": \"%s%s%s%s\"",
 				rf->sources & EV_RMAP_STALE ? "rmap-stale " : "",

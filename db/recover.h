@@ -75,6 +75,7 @@ typedef struct {
 	int             from_evidence; /* C8: EV_* source bits of a reconstruction */
 	int             size_estimated; /* di_size derived from data, not metadata */
 	uint64_t        size_max;     /* estimated: end of the last mapped block */
+	int             prior_version; /* older content of a live inode (truncated, rewritten) */
 
 	/* For correlation (filled in later passes) */
 	char            *name;       /* filename from directory (C3) */
@@ -107,6 +108,7 @@ typedef struct recovered_file {
 	int             sources;      /* C8: EV_* bits */
 	int             prev_fs;      /* 1..n: file of an earlier filesystem */
 	uint64_t        size_max;     /* size_estimated: largest possible size */
+	int             prior_version;
 	struct recovered_file *next;
 } recovered_file_t;
 
@@ -487,6 +489,8 @@ void range_list_free(struct range_list *rl);
 /* Live-inode registry filled by Pass 2. */
 void recover_live_record(recovery_context_t *ctx, xfs_ino_t ino, uint32_t gen);
 int  recover_is_live(recovery_context_t *ctx, xfs_ino_t ino, uint32_t *gen);
+int  recover_live_revoked(recovery_context_t *ctx, xfs_ino_t ino);
+void recover_keep_free_pieces(recovery_context_t *ctx, recovered_inode_t *ri);
 /* The journal proves this "live" disk inode was unlinked afterwards. */
 void recover_live_revoke(recovery_context_t *ctx, xfs_ino_t ino);
 /* Re-read an on-disk inode and recover it as deleted (journal-unlinked). */

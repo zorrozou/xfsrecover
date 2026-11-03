@@ -22,6 +22,11 @@ int recover_ino_already_output(recovery_context_t *ctx, xfs_ino_t ino)
 { (void)ctx; (void)ino; return 0; }
 int recover_is_live(recovery_context_t *ctx, xfs_ino_t ino, uint32_t *gen)
 { (void)ctx; (void)ino; (void)gen; return 0; }
+void recover_live_revoke(recovery_context_t *ctx, xfs_ino_t ino) { (void)ctx; (void)ino; }
+int recover_inode_reread(recovery_context_t *ctx, xfs_ino_t ino) { (void)ctx; (void)ino; return 0; }
+void recover_evidence_size(recovery_context_t *ctx, xfs_ino_t ino, uint32_t gen,
+			   uint64_t size, uint64_t lsn)
+{ (void)ctx; (void)ino; (void)gen; (void)size; (void)lsn; }
 int manifest_add_file(recovery_context_t *ctx, int type, xfs_ino_t ino,
                      const char *name, const char *path, uint64_t size)
 { (void)ctx; (void)type; (void)ino; (void)name; (void)path; (void)size; return 0; }

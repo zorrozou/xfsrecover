@@ -31,6 +31,7 @@ inj_assert_3level_bmbt "$INO"
 # (recover_bmbt_process) on the internal block recurses via
 # walk_bmbt_children (XFS_BMBT_PTR_ADDR [A2] + read_meta_buf [A3]).
 sudo mount -o noatime "$DEV" "$MNT"
+WANT_SHA=$(sha256sum < "$MNT/big.bin" | cut -c1-64)
 sudo rm -f "$MNT/big.bin"
 sync
 sudo umount "$MNT"
@@ -39,7 +40,16 @@ inj_run_recover
 echo "[inj] xfsrecover rc=$INJ_RC"
 [ "$INJ_RC" -eq 0 ] || { echo "FAIL: crashed (rc=$INJ_RC)"; tail -15 "$OUT/recover.log"; exit 1; }
 
-C2CNT=$(python3 -c "import json;print(json.load(open('$OUT/RECOVER/manifest.json'))['stats']['channels']['C2_bmbt'])" 2>/dev/null || echo 0)
-echo "[inj] C2_bmbt=$C2CNT (orphan BMBT blocks processed)"
-[ "$C2CNT" -gt 0 ] || { echo "FAIL: C2 recovered no orphan BMBT blocks"; exit 1; }
-echo "[inj] PASS: C2 walked orphan 3-level BMBT (walk_bmbt_children executed), C2_bmbt=$C2CNT"
+# The deleted file is rebuilt as one file (C8) from its orphan BMBT
+# leaves (reached through walk_bmbt_children) and stale RMAP records.
+sudo python3 - "$OUT/RECOVER" "$INO" "$WANT_SHA" <<'PY' || exit 1
+import sys, json, hashlib, os
+o, ino, want = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+for e in json.load(open(o + "/manifest.json"))["entries"]:
+    if e.get("ino") == ino and e.get("type") in ("C8", "C4"):
+        h = hashlib.sha256(open(os.path.join(o, e["file"]), "rb").read()).hexdigest()
+        print("[inj] %s %s evidence=%s exact=%s" % (e["type"], e["file"], e.get("evidence"), h == want))
+        sys.exit(0 if h == want else 1)
+print("FAIL: deleted 3-level BMBT file not rebuilt"); sys.exit(1)
+PY
+echo "[inj] PASS: deleted 3-level BMBT file rebuilt byte-exact"

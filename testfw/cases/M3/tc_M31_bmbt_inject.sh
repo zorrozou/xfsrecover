@@ -28,7 +28,12 @@ INJECT_OFFSET=$(( INJECT_FSB * 4096 ))
 log "Injection: AG=$INJECT_AG agbno=$INJECT_AGBNO FSB=$INJECT_FSB byte_offset=$INJECT_OFFSET"
 
 # 用 python 构造合成 BMBT leaf 块
-export DEV_TINY  # propagate into the python heredoc below
+AGBLKLOG=$(sudo xfs_db -r "$DEV_TINY" -c "sb 0" -c "p agblklog" 2>/dev/null | awk '{print $3}')
+export DEV_TINY AGBLKLOG INJECT_AG INJECT_AGBNO  # propagate into the python heredoc below
+# known content for the orphan extent
+python3 -c "import sys; sys.stdout.buffer.write(b'M31-orphan-bmbt!' * 2560)" > /tmp/m31_data.bin
+sudo dd if=/tmp/m31_data.bin of="$DEV_TINY" bs=4096 seek=$((INJECT_FSB + 1)) conv=notrunc status=none
+WANT_SHA=$(sha256sum < /tmp/m31_data.bin | cut -c1-64)
 python3 - <<PYEOF > /tmp/bmbt_block.bin
 import struct, sys, uuid, os
 
@@ -77,7 +82,10 @@ struct.pack_into(">I", block, 68, 0)                          # bb_pad
 #   l1 = (startblock_low[0..20] << 21) | (blockcount[0..20])
 # For simplicity: startoff=0, startblock=200, blockcount=10, written
 startoff = 0
-startblock = 200
+# data extent: the 10 free blocks right after the BMBT block (same AG),
+# as an encoded fsblock (agno << agblklog | agbno)
+agblklog = int(os.environ["AGBLKLOG"])
+startblock = (int(os.environ["INJECT_AG"]) << agblklog) | (int(os.environ["INJECT_AGBNO"]) + 1)
 blockcount = 10
 unwritten = 0
 l0 = (unwritten << 63) | ((startoff & ((1<<54)-1)) << 9) | ((startblock >> 43) & 0x1FF)
@@ -102,24 +110,26 @@ sudo xfs_db -r "$DEV_TINY" -c "fsblock $INJECT_FSB" -c "type bmapbtd" -c "p" 2>/
 log "running xfsrecover -r -J..."
 ( cd "$CASE_OUT" && sudo "$TOOL" -r -J "$DEV_TINY" ) > "$CASE_LOG.recover" 2>&1 || true
 
-# 找 manifest 中的 C2 ino=999
-log "checking for C2 ino=999..."
-result=$(sudo cat "$CASE_OUT/RECOVER/manifest.json" \
-    | python3 -c "
-import sys,json
-d=json.load(sys.stdin)
-for e in d.get('entries',[]):
-    if e.get('type')=='C2' and e.get('ino')==999:
-        print('HIT')
+# V5 leaves name their owner: the orphan leaf must be rebuilt into one
+# file for inode 999 (C8, evidence "bmbt") with the extent's content.
+log "checking for C8 ino=999..."
+result=$(sudo python3 - "$CASE_OUT/RECOVER" "$WANT_SHA" <<'PY'
+import sys, json, hashlib, os
+o, want = sys.argv[1], sys.argv[2]
+for e in json.load(open(o + "/manifest.json")).get("entries", []):
+    if e.get("type") == "C8" and e.get("ino") == 999 and "bmbt" in e.get("evidence", ""):
+        h = hashlib.sha256(open(os.path.join(o, e["file"]), "rb").read()).hexdigest()
+        print("HIT" if h == want else "WRONG-CONTENT")
         break
 else:
-    print('MISS')
-")
-log "C2 ino=999 detection: $result"
+    print("MISS")
+PY
+)
+log "C8 ino=999 detection: $result"
 
 if [ "$result" != "HIT" ]; then
     log "FAIL: synthesized BMBT block was not recognized + owner-attributed"
     case_done 1; exit 1
 fi
-log "PASS: BMBT block synthesized → recovered with owner_ino=999"
+log "PASS: orphan BMBT block → file of owner_ino=999 rebuilt byte-exact"
 case_done 0

@@ -62,6 +62,10 @@ walk_rmap_tree(recovery_context_t *ctx, xfs_agnumber_t agno,
 		nrecs = be16_to_cpu(block->bb_numrecs);
 		nrecs = btree_clamp_numrecs(nrecs,
 			xfs_rmapbt_maxrecs(mp->m_sb.sb_blocksize, 1));
+		/* Deletions shift records left without clearing the tail:
+		 * slots past numrecs keep stale mappings of deleted files. */
+		recover_rmap_records(ctx, block, agno, nrecs,
+			xfs_rmapbt_maxrecs(mp->m_sb.sb_blocksize, 1), EV_RMAP_SLACK);
 
 		for (i = 0; i < nrecs; i++) {
 			struct xfs_rmap_rec *rec;

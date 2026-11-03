@@ -6,6 +6,13 @@
 int manifest_add_file(recovery_context_t *ctx, int type, xfs_ino_t ino,
                      const char *name, const char *path, uint64_t size)
 { (void)ctx; (void)type; (void)ino; (void)name; (void)path; (void)size; return 0; }
+/* same lookup as recover_correlate.c (not linked here) */
+const char *dir_lookup_name(recovery_context_t *ctx, xfs_ino_t ino)
+{
+    uint64_t idx;
+    if (!ino_lsn_map_lookup(&ctx->dir_index, ino, &idx)) return NULL;
+    return ctx->dir_entries[idx - 1].name;
+}
 int main(void)
 {
     struct xfs_mount mp = {0};
@@ -66,10 +73,64 @@ int main(void)
     ctx.flags = RECOV_FLAG_STRICT_VERIFY;
     recover_dir_process(&ctx, block, 0, 1);
     assert(ctx.dir_entry_count == 1); /* bad CRC rejected even via direct dispatch */
-    free(ctx.dir_entries[0].name); free(ctx.dir_entries);
+    ctx.flags = 0;
+    for (int i = 0; i < ctx.dir_entry_count; i++) free(ctx.dir_entries[i].name);
+    ctx.dir_entry_count = 0;
+    ino_lsn_map_free(&ctx.dir_index);
+
+    /* Deleted entries inside an unused region (ftype fs, 4-byte inode high
+     * half lost only for the region's first entry; small fs => still exact). */
+    mp.m_sb.sb_features_incompat = XFS_SB_FEAT_INCOMPAT_FTYPE;
+    mp.m_sb.sb_agcount = 1; mp.m_sb.sb_agblklog = 10; mp.m_sb.sb_inopblog = 1;
+    memset(block, 0, 512);
+    dir->hdr.magic = cpu_to_be32(XFS_DIR3_DATA_MAGIC);
+    dir->hdr.owner = cpu_to_be64(77);
+    int off = sizeof(*dir);                 /* 64 */
+    /* live entry "keep" (ino 90): 8+1+4+1+2 = 16 */
+    de = (void *)(block + off);
+    de->inumber = cpu_to_be64(90); de->namelen = 4; memcpy(de->name, "keep", 4);
+    de->name[4] = 1; *(__be16 *)(block + off + 14) = cpu_to_be16(off);
+    off += 16;                               /* 80: unused region of 64 bytes */
+    int ustart = off;
+    struct xfs_dir2_data_unused *un = (void *)(block + off);
+    /* first deleted entry "gone1" ino 91: freetag/length overwrite its
+     * inode's high 4 bytes (zero anyway on this tiny fs) */
+    de = (void *)(block + off);
+    de->inumber = cpu_to_be64(91); de->namelen = 5; memcpy(de->name, "gone1", 5);
+    de->name[5] = 1; *(__be16 *)(block + off + 22) = cpu_to_be16(off);
+    un->freetag = cpu_to_be16(0xffff); un->length = cpu_to_be16(64);
+    off += 24;                               /* 104: second deleted "gone2" ino 92 */
+    de = (void *)(block + off);
+    de->inumber = cpu_to_be64(92); de->namelen = 5; memcpy(de->name, "gone2", 5);
+    de->name[5] = 1; *(__be16 *)(block + off + 22) = cpu_to_be16(off);
+    off += 24;                               /* 128: garbage name bytes */
+    block[off + 8] = 3; memcpy(block + off + 9, "a/b", 3);
+    *(__be16 *)(block + ustart + 62) = cpu_to_be16(ustart);   /* region tag */
+    /* a second live entry after the region, shadowed by an earlier delete */
+    off = ustart + 64;
+    de = (void *)(block + off);
+    de->inumber = cpu_to_be64(92); de->namelen = 6; memcpy(de->name, "renamd", 6);
+    de->name[6] = 1; *(__be16 *)(block + off + 22) = cpu_to_be16(off);
+    assert(recover_dir_process(&ctx, block, 0, 1) == 0);
+    assert(ctx.dir_entry_count == 4);
+    assert(!strcmp(dir_lookup_name(&ctx, 90), "keep"));
+    assert(!strcmp(dir_lookup_name(&ctx, 91), "gone1"));
+    /* the live name wins over the harvested (deleted) one */
+    assert(!strcmp(dir_lookup_name(&ctx, 92), "renamd"));
+    /* a later deleted name never displaces an indexed name */
+    recover_dir_add_deleted(&ctx, 90, 77, "old", 3);
+    assert(!strcmp(dir_lookup_name(&ctx, 90), "keep"));
+    /* large fs: first entry of a region has an unknown inode high half */
+    mp.m_sb.sb_agcount = 64; mp.m_sb.sb_agblklog = 30; mp.m_sb.sb_inopblog = 4;
+    int before = ctx.dir_entry_count;
+    recover_dir_process(&ctx, block, 0, 1);
+    assert(ctx.dir_entry_count == before + 3);   /* keep, gone2, renamd */
+    for (int i = 0; i < ctx.dir_entry_count; i++) free(ctx.dir_entries[i].name);
+    free(ctx.dir_entries);
+    ino_lsn_map_free(&ctx.dir_index);
     free(block);
     snprintf(path, sizeof(path), "%s/xattr/attr_0_1.txt", output); unlink(path);
     snprintf(path, sizeof(path), "%s/xattr", output); rmdir(path); rmdir(output);
-    puts("metadata fork, attr array/record bounds, symlink lengths, dot names: PASS");
+    puts("metadata fork, attr array/record bounds, symlink lengths, dot names, deleted dir entries: PASS");
     return 0;
 }

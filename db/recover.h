@@ -39,6 +39,7 @@ enum recover_channel {
 	CHAN_C5 = 4,  /* RMAP reverse-mapping */
 	CHAN_C6 = 5,  /* file signature carving */
 	CHAN_C7 = 6,  /* symlink + xattr */
+	CHAN_C8 = 7,  /* deleted-file reconstruction from scattered evidence */
 	CHAN_MAX,
 };
 
@@ -71,6 +72,8 @@ typedef struct {
 	int             from_rmap;
 	uint32_t        generation;
 	int             from_journal; /* M11: 1 if extents/data came from journal replay */
+	int             from_evidence; /* C8: EV_* source bits of a reconstruction */
+	int             size_estimated; /* di_size derived from data, not metadata */
 
 	/* For correlation (filled in later passes) */
 	char            *name;       /* filename from directory (C3) */
@@ -85,6 +88,7 @@ enum recover_file_type {
 	RECOV_TYPE_C7 = 3,
 	RECOV_TYPE_C4 = 4,
 	RECOV_TYPE_C5 = 5,
+	RECOV_TYPE_C8 = 6,
 };
 
 typedef struct recovered_file {
@@ -98,6 +102,9 @@ typedef struct recovered_file {
 	uint64_t        copied_bytes, expected_size;
 	uint64_t        lsn;
 	uint32_t        generation;
+	int             size_estimated;
+	int             sources;      /* C8: EV_* bits */
+	int             prev_fs;      /* 1..n: file of an earlier filesystem */
 	struct recovered_file *next;
 } recovered_file_t;
 
@@ -148,6 +155,43 @@ struct range_list {
  * metadata channels have claimed their blocks.  avail = blocks remaining
  * in the free region that contains start (carving never crosses it). */
 struct carve_hit { uint64_t start, avail; int sig; };
+
+/* C8 evidence: one physical extent believed to belong to a deleted inode. */
+#define EV_RMAP_STALE    0x1   /* freed rmapbt block */
+#define EV_RMAP_SLACK    0x2   /* slot past bb_numrecs of a live rmapbt leaf */
+#define EV_BMBT          0x4   /* orphan BMBT leaf (V5 bb_owner) */
+#define EV_INODE_RESIDUE 0x8   /* data fork of a freed, uncleared inode */
+struct ev_ext {
+	uint64_t fileoff, linear;
+	uint32_t len;
+	uint8_t  unwritten, src;
+};
+struct ev_owner {
+	xfs_ino_t ino;
+	int       n, cap, sources;
+	struct ev_ext *ext;
+	uint64_t  size, size_lsn;   /* newest committed size from the journal */
+	uint32_t  size_gen;
+};
+struct evidence_store {
+	struct ev_owner *owners;
+	size_t n, cap;
+	uint64_t records;
+	struct ino_lsn_map index;   /* ino -> owners[] index + 1 */
+};
+
+/* Metadata of an earlier filesystem on the same device (reformatted):
+ * V5 structures whose UUID is neither the current one nor zero.  Only
+ * positions are kept; blocks are re-read when the old geometry is known. */
+#define PREV_MAX_FS 4
+struct prev_fs {
+	uuid_t   uuid;
+	uint64_t votes;               /* dinodes seen with this UUID */
+	uint64_t *dinodes; size_t ndinodes, cap_dinodes;   /* byte offsets */
+	uint64_t *blocks;  size_t nblocks,  cap_blocks;    /* linear blocks */
+	struct xfs_sb sb; int have_sb;   /* a surviving old superblock */
+	struct ino_lsn_map dir_index;    /* names in this fs's inode space */
+};
 
 /* Dinode found by the sweep (or in a free inobt slot: home = 1); processed
  * in Pass 7 once C1/C4/C5, the live set and free space are known. */
@@ -209,7 +253,11 @@ typedef struct {
 		xfs_ino_t   ino;        /* child inode */
 		xfs_ino_t   parent_ino; /* parent dir inode (M3+) */
 		char        *name;
+		int         deleted;    /* harvested from a free dir region */
+		int         stale_blk;  /* from a dir block found in free space */
 	} *dir_entries;
+	/* set while dispatching blocks that lie in free space */
+	int             in_free_space;
 	int             dir_entry_count;
 	int             dir_entry_cap;
 	/* ino -> index+1 of its first dir_entries[] record (O(1) lookups). */
@@ -233,6 +281,12 @@ typedef struct {
 	size_t          carve_hit_count, carve_hit_cap;
 	struct dinode_hit *dinode_hits;
 	size_t          dinode_hit_count, dinode_hit_cap;
+	/* C8: per-inode evidence for deleted files (recover_evidence.c). */
+	struct evidence_store evidence;
+	/* Earlier filesystems found on the device (recover_prevfs.c).
+	 * cur_prev is 1..n while one of them is being reconstructed. */
+	struct prev_fs  prev[PREV_MAX_FS];
+	int             nprev, cur_prev;
 	/* M8 — checkpoint state.  Each completed pass is recorded so
 	 * that a restart can skip ahead.  passes_done is a bitmap of
 	 * pass indices (0..7).  start_time captures when the *current
@@ -307,6 +361,32 @@ int recover_dir_process(recovery_context_t *ctx, void *buf,
 			xfs_agnumber_t agno, xfs_agblock_t agbno);
 int recover_dir_add_entry(recovery_context_t *ctx, xfs_ino_t ino,
 			  xfs_ino_t parent_ino, const char *name, int namelen);
+/* Same, for a name recovered from an unused (deleted) directory region:
+ * never displaces the index entry of a live name for the same inode. */
+int recover_dir_add_deleted(recovery_context_t *ctx, xfs_ino_t ino,
+			    xfs_ino_t parent_ino, const char *name, int namelen);
+
+/* recover_evidence.c — C8 deleted-file reconstruction */
+void recover_evidence_add(recovery_context_t *ctx, xfs_ino_t ino, uint64_t fileoff,
+			  uint64_t linear, uint64_t len, int unwritten, int src);
+void recover_evidence_size(recovery_context_t *ctx, xfs_ino_t ino, uint32_t gen,
+			   uint64_t size, uint64_t lsn);
+void recover_rmap_records(recovery_context_t *ctx, struct xfs_btree_block *block,
+			  xfs_agnumber_t agno, int from, int to, int src);
+void recover_rmap_stale_block(recovery_context_t *ctx, void *buf);
+void recover_inode_residue(recovery_context_t *ctx, struct xfs_dinode *dip,
+			   xfs_ino_t ino);
+int  recover_evidence_emit(recovery_context_t *ctx);
+
+/* recover_prevfs.c — earlier (reformatted-over) filesystem on the device */
+int  recover_prev_uuid(recovery_context_t *ctx, const uuid_t *uuid);
+void recover_prev_dinode(recovery_context_t *ctx, const struct xfs_dinode *dip,
+			 uint64_t byteoff);
+void recover_prev_block(recovery_context_t *ctx, const void *buf, uint64_t linear,
+			const uuid_t *uuid);
+int  recover_prev_fs_emit(recovery_context_t *ctx);
+void recover_prev_free(recovery_context_t *ctx);
+void recover_evidence_free(recovery_context_t *ctx);
 
 /* recover_rmap.c — C5 RMAP btree walk (Pass 4) */
 int recover_rmap_walk(recovery_context_t *ctx);
@@ -355,6 +435,7 @@ int recover_bmdr_walk(recovery_context_t *ctx, recovered_inode_t *ri,
 		struct xfs_bmdr_block *root, int fork_size);
 int recover_write_inode_data(recovery_context_t *ctx, recovered_inode_t *ri, int fd);
 uint64_t recover_estimate_eof(recovery_context_t *ctx, const recovered_inode_t *ri);
+int recover_mapping_is_metadata(recovery_context_t *ctx, const recovered_inode_t *ri);
 int recover_output_finish(recovery_context_t *ctx);
 int manifest_add_file(recovery_context_t *ctx, int type,
 		xfs_ino_t ino, const char *name, const char *path, uint64_t size);
@@ -447,6 +528,9 @@ int  ino_lsn_map_lookup(const struct ino_lsn_map *m, uint64_t ino, uint64_t *out
 /* F3: O(1) test for whether <ino> has already been emitted to the manifest. */
 int  recover_ino_already_output(recovery_context_t *ctx, xfs_ino_t ino);
 int  recover_ino_gen_output(recovery_context_t *ctx, xfs_ino_t ino, uint32_t gen);
+/* recovered_inos value for an incomplete (PARTIAL) inode-based output */
+#define RECOVERED_PARTIAL UINT64_MAX
+int  recover_ino_complete(recovery_context_t *ctx, xfs_ino_t ino);
 
 /* B5: returns 1 once the recovered-output quota (ctx->max_output_bytes)
  * has been reached; 0 when unlimited or not yet reached.  Channels poll

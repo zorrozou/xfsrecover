@@ -141,6 +141,14 @@ process_bmbt_leaf(recovery_context_t *ctx,
 		    irec.br_state == XFS_EXT_UNWRITTEN || recover_quota_exceeded(ctx))
 			continue;
 
+		/* V5 leaves name their inode: reassemble the whole file (C8)
+		 * from every leaf instead of one fragment per extent. */
+		if (owner_ino) {
+			recover_evidence_add(ctx, owner_ino, irec.br_startoff, linear,
+				irec.br_blockcount, 0, EV_BMBT);
+			continue;
+		}
+
 		/* M6 dedup: skip if region was already claimed by C1
 		 * (the inode whose BMBT this is may have been picked up
 		 * by Pass 2). */

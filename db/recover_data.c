@@ -169,3 +169,36 @@ recover_estimate_eof(recovery_context_t *ctx, const recovered_inode_t *ri)
 	free(buf);
 	return end * bsize;
 }
+
+/* Does a mapping without an inode belong to a directory or a remote
+ * symlink rather than a regular file?  Directory forks keep leaf/free
+ * blocks at XFS_DIR2_LEAF_OFFSET (32 GiB) and above; the first data block
+ * of a directory or symlink starts with a known magic. */
+int
+recover_mapping_is_metadata(recovery_context_t *ctx, const recovered_inode_t *ri)
+{
+	uint64_t bsize = ctx->mp->m_sb.sb_blocksize;
+	uint64_t leaf_blk = (32ULL << 30) / bsize;
+	const recovered_extent_t *first = NULL;
+	for (int i = 0; i < ri->n_extents; i++) {
+		if (ri->extents[i].startoff >= leaf_blk)
+			return 1;
+		if (!first || ri->extents[i].startoff < first->startoff)
+			first = &ri->extents[i];
+	}
+	uint64_t linear;
+	char buf[8];
+	if (!first || first->flag != XFS_EXT_NORM || first->startoff ||
+	    !recover_extent_device_block(ctx->mp, first->startblock,
+			first->blockcount, ri->is_rt, &linear) ||
+	    pread(ri->is_rt ? ctx->rtdev_fd : ctx->device_fd, buf, sizeof(buf),
+		  (off_t)(linear * bsize)) != sizeof(buf))
+		return 0;
+	switch (get_unaligned_be32(buf)) {
+	case XFS_DIR2_BLOCK_MAGIC: case XFS_DIR3_BLOCK_MAGIC:
+	case XFS_DIR2_DATA_MAGIC:  case XFS_DIR3_DATA_MAGIC:
+	case XFS_SYMLINK_MAGIC:
+		return 1;
+	}
+	return 0;
+}

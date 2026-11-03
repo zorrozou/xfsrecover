@@ -137,6 +137,13 @@ recover_dinode_hit(recovery_context_t *ctx, const void *buf, uint64_t byteoff)
 	struct xfs_dinode *dip = (struct xfs_dinode *)buf;
 	int isize = ctx->mp->m_sb.sb_inodesize;
 
+	/* A V3 dinode of another (earlier) filesystem on this device. */
+	if (dip->di_version == 3 && xfs_sb_version_hascrc(&ctx->mp->m_sb) &&
+	    !(ctx->flags & RECOV_FLAG_RAW_SCAN && !(ctx->flags & RECOV_FLAG_RAW_TRUSTED_SB)) &&
+	    recover_prev_uuid(ctx, &dip->di_uuid) >= 0) {
+		recover_prev_dinode(ctx, dip, byteoff);
+		return;
+	}
 	if (!phys_dinode_plausible(ctx, dip, 0))
 		return;
 	if (!dinode_get_nextents(dip) &&
@@ -231,16 +238,38 @@ phys_keep_free_pieces(recovery_context_t *ctx, recovered_inode_t *ri)
 	ri->n_extents = out;
 }
 
-/* Newest copy first: V3 di_lsn descending, then device position. */
+static uint64_t
+hit_lsn(const struct dinode_hit *h)
+{
+	const struct xfs_dinode *d = (const void *)h->raw;
+	return d->di_version == 3 ? be64_to_cpu(d->di_lsn) : 0;
+}
+
+/* Group copies of the same incarnation, newest (V3 di_lsn) first.  V2
+ * copies carry no inode number of their own and stay separate. */
 static int
-hit_cmp(const void *a, const void *b)
+hit_cmp_ino(const void *a, const void *b)
 {
 	const struct dinode_hit *x = a, *y = b;
 	const struct xfs_dinode *dx = (void *)x->raw, *dy = (void *)y->raw;
-	uint64_t lx = dx->di_version == 3 ? be64_to_cpu(dx->di_lsn) : 0;
-	uint64_t ly = dy->di_version == 3 ? be64_to_cpu(dy->di_lsn) : 0;
-	if (lx != ly)
-		return lx > ly ? -1 : 1;
+	uint64_t ix = dx->di_version == 3 ? be64_to_cpu(dx->di_ino) : 0;
+	uint64_t iy = dy->di_version == 3 ? be64_to_cpu(dy->di_ino) : 0;
+	uint32_t gx = be32_to_cpu(dx->di_gen), gy = be32_to_cpu(dy->di_gen);
+	if (ix != iy)
+		return ix < iy ? -1 : 1;
+	if (ix && gx != gy)
+		return gx < gy ? -1 : 1;
+	if (ix && hit_lsn(x) != hit_lsn(y))
+		return hit_lsn(x) > hit_lsn(y) ? -1 : 1;
+	return x->byteoff < y->byteoff ? -1 : x->byteoff > y->byteoff;
+}
+
+/* Then process in device order: inode chunks follow allocation order, so
+ * their data is read mostly sequentially instead of seeking at random. */
+static int
+hit_cmp_pos(const void *a, const void *b)
+{
+	const struct dinode_hit *x = a, *y = b;
 	return x->byteoff < y->byteoff ? -1 : x->byteoff > y->byteoff;
 }
 
@@ -360,6 +389,19 @@ phys_process_dinode(recovery_context_t *ctx, struct xfs_dinode *dip,
 	return emitted;
 }
 
+/* Dinode of an earlier filesystem, processed in its own namespace. */
+int
+recover_phys_dinode_prev(recovery_context_t *ctx, struct xfs_dinode *dip,
+			 uint64_t byteoff)
+{
+	if (!phys_dinode_plausible(ctx, dip, 0))
+		return 0;
+	if (!dinode_get_nextents(dip) &&
+	    !(dip->di_format == XFS_DINODE_FMT_LOCAL && dip->di_size))
+		return 0;
+	return phys_process_dinode(ctx, dip, byteoff, 0);
+}
+
 #define PHYS_SCAN_BUFSZ   (4 * 1024 * 1024)
 
 /* The internal log is not free space, but inode buffers logged there keep
@@ -396,8 +438,23 @@ recover_phys_scan(recovery_context_t *ctx)
 
 	if (!(ctx->flags & RECOV_FLAG_RAW_SCAN))
 		phys_scan_log(ctx);
-	qsort(ctx->dinode_hits, ctx->dinode_hit_count, sizeof(*ctx->dinode_hits),
-	      hit_cmp);
+	size_t n = ctx->dinode_hit_count, kept = 0;
+	qsort(ctx->dinode_hits, n, sizeof(*ctx->dinode_hits), hit_cmp_ino);
+	for (size_t i = 0; i < n; i++) {
+		struct dinode_hit *h = &ctx->dinode_hits[i];
+		const struct xfs_dinode *d = (void *)h->raw;
+		if (kept && d->di_version == 3) {
+			const struct xfs_dinode *p = (void *)ctx->dinode_hits[kept - 1].raw;
+			if (p->di_version == 3 && p->di_ino == d->di_ino &&
+			    p->di_gen == d->di_gen) {
+				free(h->raw);   /* older copy of the kept incarnation */
+				continue;
+			}
+		}
+		ctx->dinode_hits[kept++] = *h;
+	}
+	ctx->dinode_hit_count = kept;
+	qsort(ctx->dinode_hits, kept, sizeof(*ctx->dinode_hits), hit_cmp_pos);
 	for (size_t i = 0; i < ctx->dinode_hit_count; i++) {
 		found += phys_process_dinode(ctx,
 			(struct xfs_dinode *)ctx->dinode_hits[i].raw,

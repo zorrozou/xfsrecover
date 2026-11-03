@@ -33,9 +33,12 @@ recover_symlink_process(recovery_context_t *ctx, void *buf,
 	if (magic != XFS_SYMLINK_MAGIC)
 		return 0;
 
+	/* Only V5 remote symlink blocks carry a header; on V4 a block that
+	 * starts with these four bytes is ordinary data. */
 	v5 = xfs_sb_version_hascrc(&mp->m_sb);
-
-	if (v5) {
+	if (!v5)
+		return 0;
+	{
 		struct xfs_dsymlink_hdr *hdr = (struct xfs_dsymlink_hdr *)buf;
 		if ((ctx->flags & RECOV_FLAG_STRICT_VERIFY) &&
 		    (memcmp(&hdr->sl_uuid, &mp->m_sb.sb_meta_uuid, sizeof(uuid_t)) ||
@@ -44,18 +47,6 @@ recover_symlink_process(recovery_context_t *ctx, void *buf,
 		path_len = be32_to_cpu(hdr->sl_bytes);
 		if (path_len > XFS_SYMLINK_MAXLEN || path_len > bsize - path_offset)
 			path_len = bsize - path_offset;
-	} else {
-		path_offset = 0;
-		path_len = bsize;
-		/* Find null terminator or end of block */
-		for (int i = 0; i < bsize; i++) {
-			if (((char *)buf)[i] == '\0') {
-				path_len = i;
-				break;
-			}
-		}
-		if (path_len > XFS_SYMLINK_MAXLEN)
-			path_len = XFS_SYMLINK_MAXLEN;
 	}
 
 	if (path_len <= 0)

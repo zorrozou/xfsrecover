@@ -10,6 +10,10 @@ cd "$REPO"
 [ -d "$BUILD" ] || meson setup "$BUILD" -Db_coverage=true >/dev/null
 meson compile -C "$BUILD" >/dev/null
 find "$BUILD" -name '*.gcda' -exec sudo rm -f {} +
+# Create every .gcda as the invoking user first: later runs as root can
+# still update them, and runs without sudo are not lost to EACCES.
+"$BUILD/db/xfsrecover" -V >/dev/null 2>&1 || true
+"$BUILD/test/xfsrecover-fi" -V >/dev/null 2>&1 || true
 meson test -C "$BUILD" --print-errorlogs
 MS=("$@"); [ ${#MS[@]} -gt 0 ] || MS=(M0 M1 M2 M3 M4 M5 M6 M7 M8 M9 M11 F1)
 BUILD_DIR=$BUILD TOOL_FI=$BUILD/test/xfsrecover-fi SIZE_MB=${SIZE_MB:-2048} \

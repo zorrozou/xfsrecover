@@ -62,10 +62,101 @@ recover_dir_add_entry(recovery_context_t *ctx, xfs_ino_t ino,
 	ctx->dir_entries[ctx->dir_entry_count].ino = ino;
 	ctx->dir_entries[ctx->dir_entry_count].parent_ino = parent_ino;
 	ctx->dir_entries[ctx->dir_entry_count].name = copy;
+	ctx->dir_entries[ctx->dir_entry_count].deleted = 0;
+	ctx->dir_entries[ctx->dir_entry_count].stale_blk = ctx->in_free_space;
 	ctx->dir_entry_count++;
-	if (!ino_lsn_map_lookup(&ctx->dir_index, ino, NULL))
+	uint64_t idx;
+	/* A live name beats a harvested (deleted) one for the same inode. */
+	if (!ino_lsn_map_lookup(&ctx->dir_index, ino, &idx) ||
+	    ctx->dir_entries[idx - 1].deleted)
 		ino_lsn_map_insert(&ctx->dir_index, ino, ctx->dir_entry_count);
 	return 0;
+}
+
+int
+recover_dir_add_deleted(recovery_context_t *ctx, xfs_ino_t ino,
+			xfs_ino_t parent_ino, const char *name, int namelen)
+{
+	uint64_t idx;
+	int had = ino_lsn_map_lookup(&ctx->dir_index, ino, &idx);
+	if (recover_dir_add_entry(ctx, ino, parent_ino, name, namelen))
+		return -1;
+	ctx->dir_entries[ctx->dir_entry_count - 1].deleted = 1;
+	if (had)   /* keep whatever name was indexed first */
+		ino_lsn_map_insert(&ctx->dir_index, ino, idx);
+	return 0;
+}
+
+/* Is the would-be entry at off inside the unused region [ustart, uend)
+ * a deleted directory entry?  Deleting an entry turns it into free space:
+ * the first 4 bytes become freetag 0xffff + length and the region's tag
+ * is written at its end, but the name, ftype and (except for the region's
+ * first entry) the full inode number survive.  Returns the entry size or 0
+ * and sets *ino; *ino_partial when the high half of the inode number was
+ * overwritten and the filesystem needs more than 32 bits for inodes. */
+static int
+dir_deleted_entry(struct xfs_mount *mp, const uint8_t *buf, int off,
+		  int ustart, int uend, int has_ftype, xfs_ino_t *ino,
+		  int *ino_partial)
+{
+	if (off + 12 > uend)
+		return 0;
+	int namelen = buf[off + 8];
+	if (!namelen)
+		return 0;
+	int entsize = has_ftype ? dir3_data_entsize(namelen) : dir2_data_entsize(namelen);
+	if (off + entsize > uend)
+		return 0;
+	for (int i = 0; i < namelen; i++) {
+		uint8_t c = buf[off + 9 + i];
+		if (c < 0x20 || c == '/' || c == 0x7f)
+			return 0;
+	}
+	if ((namelen == 1 && buf[off + 9] == '.') ||
+	    (namelen == 2 && buf[off + 9] == '.' && buf[off + 10] == '.'))
+		return 0;
+	if (has_ftype) {
+		uint8_t ft = buf[off + 9 + namelen];
+		if (ft < 1 || ft > 7)
+			return 0;
+	}
+	uint16_t tag = get_unaligned_be16((void *)(buf + off + entsize - 2));
+	if (tag != off && tag != ustart)
+		return 0;
+	uint64_t v = get_unaligned_be64((void *)(buf + off));
+	*ino_partial = 0;
+	if (off == ustart) {
+		v &= 0xffffffffULL;
+		*ino_partial = ((uint64_t)mp->m_sb.sb_agcount <<
+			(mp->m_sb.sb_agblklog + mp->m_sb.sb_inopblog)) > (1ULL << 32);
+	}
+	*ino = v;
+	return entsize;
+}
+
+/* Collect deleted entries from one unused region of a data block. */
+static int
+dir_harvest_unused(recovery_context_t *ctx, const uint8_t *buf, int ustart,
+		   int uend, int has_ftype, xfs_ino_t parent_ino)
+{
+	int found = 0;
+	for (int off = ustart; off + 12 <= uend; ) {
+		xfs_ino_t ino;
+		int partial;
+		int sz = dir_deleted_entry(ctx->mp, buf, off, ustart, uend,
+					   has_ftype, &ino, &partial);
+		if (!sz) {
+			off += XFS_DIR2_DATA_ALIGN;
+			continue;
+		}
+		if (!partial && ino) {
+			recover_dir_add_deleted(ctx, ino, parent_ino,
+				(const char *)buf + off + 9, buf[off + 8]);
+			found++;
+		}
+		off += sz;
+	}
+	return found;
 }
 
 /* Process a directory data or block block */
@@ -77,7 +168,7 @@ recover_dir_process(recovery_context_t *ctx, void *buf,
 	uint32_t magic = be32_to_cpu(*(uint32_t *)buf);
 	int hdr_size, offset, end;
 	int has_ftype;
-	int count = 0;
+	int count = 0, deleted = 0;
 	xfs_ino_t parent_ino = 0;
 
 	switch (magic) {
@@ -131,6 +222,8 @@ recover_dir_process(recovery_context_t *ctx, void *buf,
 			 * (freetag + length + tag).  Stop on corruption. */
 			if (flen < 8 || (flen & 7) || offset + flen > end)
 				break;
+			deleted += dir_harvest_unused(ctx, buf, offset,
+				offset + flen, has_ftype, parent_ino);
 			offset += flen;
 			continue;
 		}
@@ -148,6 +241,10 @@ recover_dir_process(recovery_context_t *ctx, void *buf,
 		if (offset + entsize > end)
 			break;
 
+		/* V4 data blocks carry no owner, but block 0 of a directory
+		 * starts with ".": its inode is the directory itself. */
+		if (!parent_ino && entry->namelen == 1 && entry->name[0] == '.')
+			parent_ino = be64_to_cpu(entry->inumber);
 		/* Skip . and .. */
 		if (!(entry->namelen == 1 && entry->name[0] == '.') &&
 		    !(entry->namelen == 2 && !memcmp(entry->name, "..", 2)) &&
@@ -165,9 +262,9 @@ recover_dir_process(recovery_context_t *ctx, void *buf,
 	}
 
 	ctx->stats.chan[CHAN_C3]++;
-	if (ctx->flags & RECOV_FLAG_VERBOSE && count > 0)
-		printf("  C3: dir block ag=%u agbno=%u entries=%d parent=%llu\n",
-			agno, agbno, count, (unsigned long long)parent_ino);
+	if (ctx->flags & RECOV_FLAG_VERBOSE && (count > 0 || deleted > 0))
+		printf("  C3: dir block ag=%u agbno=%u entries=%d deleted=%d parent=%llu\n",
+			agno, agbno, count, deleted, (unsigned long long)parent_ino);
 
 	return 0;
 }

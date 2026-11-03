@@ -13,6 +13,7 @@ Per lost original file:
   MISS     nothing
 PATH_OK: the manifest "tree" path of the matching output ends with the
 original relative path (counted for EXACT/PREFIX by-inode matches).
+NAME_OK: it at least ends with the original parent-directory/file name.
 Junk: output bytes that match no original at all.
 
 usage: evaluate.py GT.tsv LOST.list OUTDIR [--json out.json]
@@ -68,7 +69,10 @@ def main():
     want = {}  # sha -> list of lost relpaths
     for r in lost:
         want.setdefault(gt[r][1], []).append(r)
-    status, path_ok = {}, 0
+    status, path_ok, name_ok = {}, 0, 0
+    def tail2(r):
+        parts = r.split("/")
+        return "/".join(parts[-2:])
     used_outputs = set()
     for r in lost:
         size, h, ino = gt[r]
@@ -78,7 +82,9 @@ def main():
                 used_outputs.add(i)
                 t = entries[i].get("tree", "")
                 if entries[i].get("ino") == ino and t and (t + "\0").endswith("/" + r + "\0"):
-                    path_ok += 1; break
+                    path_ok += 1; name_ok += 1; break
+                if t and (t + "\0").endswith("/" + tail2(r) + "\0"):
+                    name_ok += 1; break
     # inode-attributed outputs for remaining files
     prefix_jobs = []
     for i, e in enumerate(entries):
@@ -96,6 +102,7 @@ def main():
             status[r] = "PREFIX"
             t = entries[i].get("tree", "")
             if t and (t + "\0").endswith("/" + r + "\0"): path_ok += 1
+            if t and (t + "\0").endswith("/" + tail2(r) + "\0"): name_ok += 1
         elif not ok:
             status.setdefault(r, "PARTIAL")
     counts = {k: 0 for k in ("EXACT", "PREFIX", "PARTIAL", "MISS")}
@@ -111,7 +118,7 @@ def main():
            "file_recall_exact": round(counts["EXACT"] / n, 4),
            "file_recall_usable": round((counts["EXACT"] + counts["PREFIX"]) / n, 4),
            "byte_recall_usable": round(bytes_ok / max(bytes_lost, 1), 4),
-           "path_ok": path_ok, "output_files": len(paths), "output_bytes": total_out,
+           "path_ok": path_ok, "name_ok": name_ok, "output_files": len(paths), "output_bytes": total_out,
            "unattributed_output_bytes": junk}
     print(json.dumps(rep, indent=1))
     if jout:

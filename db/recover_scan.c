@@ -142,10 +142,13 @@ process_inobt_leaf(recovery_context_t *ctx, xfs_agnumber_t agno,
 					/* Free slot: an invalidated cluster keeps the
 					 * pre-delete dinode; examine it in Pass 7. */
 					if (irec.ir_free & (1ULL << index)) {
-						if (be16_to_cpu(dip->di_magic) == XFS_DINODE_MAGIC &&
-						    (dip->di_mode || dinode_get_nextents(dip)))
-							recover_dinode_home_hit(ctx, dip,
-								XFS_AGINO_TO_INO(mp, agno, agino + j));
+						xfs_ino_t fino = XFS_AGINO_TO_INO(mp, agno, agino + j);
+						if (be16_to_cpu(dip->di_magic) != XFS_DINODE_MAGIC)
+							continue;
+						if (dip->di_mode || dinode_get_nextents(dip))
+							recover_dinode_home_hit(ctx, dip, fino);
+						else
+							recover_inode_residue(ctx, dip, fino);
 						continue;
 					}
 					ctx->stats.inodes_total++;
@@ -249,7 +252,6 @@ int
 run_recovery(recovery_context_t *ctx)
 {
 	int ret;
-	uint32_t done;
 
 	if (!ctx || !ctx->mp || !ctx->device_path)
 		return -1;
@@ -259,9 +261,8 @@ run_recovery(recovery_context_t *ctx)
 	if (ret)
 		return ret;
 
-	/* M8: try to resume from a previous checkpoint */
+	/* M8: a previous checkpoint is reported and discarded */
 	recover_checkpoint_load(ctx);
-	done = ctx->passes_done;
 
 	/* R1: raw/force mode — SB was invalid/foreign, so structured passes
 	 * (which need a valid AG/inobt/rmap/journal layout) are skipped.
@@ -271,14 +272,14 @@ run_recovery(recovery_context_t *ctx)
 		recover_progress(ctx, "Pass 3: whole-device sweep (raw)");
 		range_list_add(&ctx->scan_space, 0, ctx->mp->m_sb.sb_dblocks);
 		recover_sweep_space(ctx);
-		if (!(ctx->flags & RECOV_FLAG_NO_PHYSSCAN) && !(done & (1u << 8))) {
+		if (!(ctx->flags & RECOV_FLAG_NO_PHYSSCAN)) {
 			recover_progress(ctx, "Pass 7: full-device dinode magic scan (G2, raw)");
 			recover_phys_scan(ctx);
 			recover_pass_done(ctx, 8);
 		}
 		recover_progress(ctx, "Pass 8: signature carving (C6, raw)");
 		recover_carve_emit_all(ctx);
-		if (!(ctx->flags & RECOV_FLAG_NO_SEGSCAN) && !(done & (1u << 9))) {
+		if (!(ctx->flags & RECOV_FLAG_NO_SEGSCAN)) {
 			recover_progress(ctx, "Pass 8: continuous-segment aggregation (G4, raw)");
 			recover_seg_scan(ctx);
 			recover_pass_done(ctx, 9);
@@ -287,90 +288,45 @@ run_recovery(recovery_context_t *ctx)
 		return recover_output_finish(ctx);
 	}
 
-	/* Pass 1: AG headers */
-	if (!(done & (1u << 1))) {
-		recover_progress(ctx, "Pass 1: AG headers");
-		ret = pass1_ag_headers(ctx);
-		if (ret) {
-			fprintf(stderr, "Pass 1 failed: %d\n", ret);
-			return ret;
-		}
-		recover_pass_done(ctx, 1);
-	} else {
-		/* Pass 1 still must run to populate ag_info[] in-memory,
-		 * but it's cheap (one read per AG). */
-		pass1_ag_headers(ctx);
-		fprintf(stderr, "Pass 1: skipped (replayed for ag_info)\n");
+	/* The V1 checkpoint holds no recovery state, so every pass always runs
+	 * (recover_checkpoint_load resets passes_done); see recover_correlate.c. */
+	recover_progress(ctx, "Pass 1: AG headers");
+	ret = pass1_ag_headers(ctx);
+	if (ret) {
+		fprintf(stderr, "Pass 1 failed: %d\n", ret);
+		return ret;
 	}
+	recover_pass_done(ctx, 1);
 
-	/* Pass 2: Inode B+tree walk (C1) */
-	if (!(done & (1u << 2))) {
-		recover_progress(ctx, "Pass 2: inode btree walk (C1)");
-		ret = pass2_inode_btree(ctx);
-		if (ret) {
-			fprintf(stderr, "Pass 2 failed: %d\n", ret);
-			return ret;
-		}
-		recover_pass_done(ctx, 2);
-	} else {
-		fprintf(stderr, "Pass 2: skipped (checkpoint)\n");
-	}
+	recover_progress(ctx, "Pass 2: inode btree walk (C1)");
+	pass2_inode_btree(ctx);
+	recover_pass_done(ctx, 2);
 
-	/* Pass 3: Free space scan (magic dispatch) */
-	if (!(done & (1u << 3))) {
-		recover_progress(ctx, "Pass 3: free space scan");
-		ret = pass3_free_space(ctx);
-		if (ret && (ctx->flags & RECOV_FLAG_VERBOSE))
-			fprintf(stderr, "Pass 3: errors encountered\n");
-		recover_pass_done(ctx, 3);
-	} else {
-		fprintf(stderr, "Pass 3: skipped (checkpoint)\n");
-	}
+	recover_progress(ctx, "Pass 3: free space scan");
+	pass3_free_space(ctx);
+	recover_pass_done(ctx, 3);
 
-	/* Pass 4: RMAP B+tree walk (C5) */
 	if (ctx->flags & RECOV_FLAG_HAS_RMAPBT) {
-		if (!(done & (1u << 4))) {
-			recover_progress(ctx, "Pass 4: RMAP btree walk (C5)");
-			recover_rmap_walk(ctx);
-			recover_pass_done(ctx, 4);
-		} else {
-			fprintf(stderr, "Pass 4: skipped (checkpoint)\n");
-		}
+		recover_progress(ctx, "Pass 4: RMAP btree walk (C5)");
+		recover_rmap_walk(ctx);
+		recover_pass_done(ctx, 4);
 	}
-
-	/* Pass 4.5: Refcount btree walk (D2/E3) */
 	if (ctx->flags & RECOV_FLAG_HAS_REFLINK) {
-		if (!(done & (1u << 5))) {
-			recover_progress(ctx, "Pass 4.5: refcount btree (D2/E3)");
-			recover_refcount_walk(ctx);
-			recover_pass_done(ctx, 5);
-		} else {
-			fprintf(stderr, "Pass 4.5: skipped (checkpoint)\n");
-		}
+		recover_progress(ctx, "Pass 4.5: refcount btree (D2/E3)");
+		recover_refcount_walk(ctx);
+		recover_pass_done(ctx, 5);
 	}
-
-	/* Pass 5: Journal scan (C4) */
 	if (!(ctx->flags & RECOV_FLAG_NO_JOURNAL)) {
-		if (!(done & (1u << 6))) {
-			recover_progress(ctx, "Pass 5: journal scan (C4)");
-			recover_journal_scan(ctx);
-			recover_pass_done(ctx, 6);
-		} else {
-			fprintf(stderr, "Pass 5: skipped (checkpoint)\n");
-		}
+		recover_progress(ctx, "Pass 5: journal scan (C4)");
+		recover_journal_scan(ctx);
+		recover_pass_done(ctx, 6);
 	}
-
-	/* Pass 6: M9/G1 RMAP → BMBT reconstruction (last-resort backstop).
-	 * Runs only when rmapbt is present.  Picks up inodes that none of
-	 * Pass 2 (inobt) / Pass 5 (journal DEXT) found. */
+	/* Pass 6: M9/G1 RMAP → BMBT reconstruction for owners whose inode is
+	 * gone or unreadable. */
 	if (ctx->flags & RECOV_FLAG_HAS_RMAPBT) {
-		if (!(done & (1u << 7))) {
-			recover_progress(ctx, "Pass 6: RMAP→BMBT reconstruction (G1)");
-			recover_repair_rmap_to_bmbt(ctx);
-			recover_pass_done(ctx, 7);
-		} else {
-			fprintf(stderr, "Pass 6: skipped (checkpoint)\n");
-		}
+		recover_progress(ctx, "Pass 6: RMAP→BMBT reconstruction (G1)");
+		recover_repair_rmap_to_bmbt(ctx);
+		recover_pass_done(ctx, 7);
 	}
 
 	/* Pass 7: G2 — stale dinode copies collected by the Pass 3 sweep
@@ -379,13 +335,21 @@ run_recovery(recovery_context_t *ctx)
 	 * free space, log-resident inode buffers, old-fs residue.
 	 * Skipped if RECOV_FLAG_NO_PHYSSCAN set. */
 	if (!(ctx->flags & RECOV_FLAG_NO_PHYSSCAN)) {
-		if (!(done & (1u << 8))) {
-			recover_progress(ctx, "Pass 7: stale dinode copies (G2)");
-			recover_phys_scan(ctx);
-			recover_pass_done(ctx, 8);
-		} else {
-			fprintf(stderr, "Pass 7: skipped (checkpoint)\n");
-		}
+		recover_progress(ctx, "Pass 7: stale dinode copies (G2)");
+		recover_phys_scan(ctx);
+		recover_pass_done(ctx, 8);
+	}
+
+	/* Pass 7.5: C8 — deleted inodes that no channel above recovered,
+	 * rebuilt from stale RMAP records, orphan BMBT leaves and freed-inode
+	 * residue (only blocks that are still free). */
+	recover_progress(ctx, "Pass 7.5: deleted-file reconstruction (C8)");
+	recover_evidence_emit(ctx);
+
+	/* Pass 7.6: files of earlier filesystems (device reformatted). */
+	if (ctx->nprev) {
+		recover_progress(ctx, "Pass 7.6: earlier filesystems on the device");
+		recover_prev_fs_emit(ctx);
 	}
 
 	/* Pass 8: signature carving (C6) and G4 raw segments — both from the
@@ -395,13 +359,9 @@ run_recovery(recovery_context_t *ctx)
 	recover_progress(ctx, "Pass 8: signature carving (C6)");
 	recover_carve_emit_all(ctx);
 	if (!(ctx->flags & RECOV_FLAG_NO_SEGSCAN)) {
-		if (!(done & (1u << 9))) {
-			recover_progress(ctx, "Pass 8: free-space segment aggregation (G4)");
-			recover_seg_scan(ctx);
-			recover_pass_done(ctx, 9);
-		} else {
-			fprintf(stderr, "Pass 8: skipped (checkpoint)\n");
-		}
+		recover_progress(ctx, "Pass 8: free-space segment aggregation (G4)");
+		recover_seg_scan(ctx);
+		recover_pass_done(ctx, 9);
 	}
 
 	recover_progress(ctx, "Finalizing output");
@@ -773,6 +733,11 @@ process_free_block(recovery_context_t *ctx, void *buf,
 	case XFS_SYMLINK_MAGIC:
 		recover_symlink_process(ctx, buf, agno, agbno);
 		break;
+	case XFS_RMAP_CRC_MAGIC:
+		/* freed rmapbt block: stale (owner, offset, extent) records */
+		if (!raw || (ctx->flags & RECOV_FLAG_RAW_TRUSTED_SB))
+			recover_rmap_stale_block(ctx, buf);
+		break;
 	case XFS_ATTR3_RMT_MAGIC:
 		recover_attr_remote_process(ctx, buf, agno, agbno);
 		break;
@@ -882,6 +847,35 @@ block_is_zero(const void *buf, int bsize)
 	return 1;
 }
 
+/* V5 structures of an earlier filesystem (reformatted device) carry its
+ * UUID; defer them to recover_prev_fs_emit.  Returns 1 if deferred. */
+static int
+prev_fs_block(recovery_context_t *ctx, const char *buf, uint64_t blk)
+{
+	const uuid_t *uuid;
+	switch (be32_to_cpu(*(__be32 *)buf)) {
+	case XFS_SB_MAGIC:
+		uuid = &((struct xfs_dsb *)buf)->sb_uuid;
+		break;
+	case XFS_DIR3_DATA_MAGIC:
+	case XFS_DIR3_BLOCK_MAGIC:
+		uuid = &((struct xfs_dir3_data_hdr *)buf)->hdr.uuid;
+		break;
+	case XFS_RMAP_CRC_MAGIC:
+		uuid = &((struct xfs_btree_block *)buf)->bb_u.s.bb_uuid;
+		break;
+	case XFS_BMAP_CRC_MAGIC:
+		uuid = &((struct xfs_btree_block *)buf)->bb_u.l.bb_uuid;
+		break;
+	default:
+		return 0;
+	}
+	if (recover_prev_uuid(ctx, uuid) < 0)
+		return 0;
+	recover_prev_block(ctx, buf, blk, uuid);
+	return 1;
+}
+
 /* Examine one block of scan space: G4 segment tracking, metadata
  * dispatch, dinode collection (G2) and carving hits (C6).  avail is the
  * number of blocks from blk to the end of its free region. */
@@ -911,8 +905,12 @@ sweep_block(recovery_context_t *ctx, struct sweep_state *st, char *buf,
 					blk * bsize + pos);
 		return;
 	}
+	if (xfs_sb_version_hascrc(&mp->m_sb) && prev_fs_block(ctx, buf, blk))
+		return;
+	ctx->in_free_space = 1;
 	process_free_block(ctx, buf, blk / mp->m_sb.sb_agblocks,
 			   blk % mp->m_sb.sb_agblocks);
+	ctx->in_free_space = 0;
 	int sig = (ctx->flags & RECOV_FLAG_NO_CARVE) ? -1 :
 		recover_carve_match(buf, bsize);
 	if (sig >= 0) {

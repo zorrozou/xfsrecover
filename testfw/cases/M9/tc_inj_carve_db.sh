@@ -82,7 +82,9 @@ IBD_SHA=$(sha256sum "$WORK/src.innodb" | awk '{print $1}')
 IMG=${XFSR_BASE:-/mnt/work}/inj_carvedb.img
 sudo rm -f "$IMG"; truncate -s 1G "$IMG"
 LO=$(sudo losetup -f --show "$IMG")
-sudo mkfs.xfs -f "$LO" >/dev/null 2>&1
+# no rmapbt: otherwise C8 rebuilds the deleted files from their stale
+# RMAP records before carving (better, but not what this case tests)
+sudo mkfs.xfs -f -m rmapbt=0,reflink=0 "$LO" >/dev/null 2>&1
 sudo mount -o noatime "$LO" "$MNT"
 sudo chown "$(id -u):$(id -g)" "$MNT"
 cp "$WORK/src.innodb" "$MNT/db_innodb.ibd"

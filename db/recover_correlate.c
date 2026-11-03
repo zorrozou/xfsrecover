@@ -79,6 +79,14 @@ recover_ino_gen_output(recovery_context_t *ctx, xfs_ino_t ino, uint32_t gen)
 	return v == 0 || v == (uint64_t)gen + 1;
 }
 
+int
+recover_ino_complete(recovery_context_t *ctx, xfs_ino_t ino)
+{
+	uint64_t v;
+	return ino_lsn_map_lookup(&ctx->recovered_inos, ino, &v) &&
+	       v != RECOVERED_PARTIAL;
+}
+
 /* ─── C3 directory entry lookup ─── */
 
 const char *
@@ -193,6 +201,8 @@ recover_context_free(recovery_context_t *ctx)
 	ino_lsn_map_free(&ctx->disk_lsn);
 	ino_lsn_map_free(&ctx->disk_generation);
 	ino_lsn_map_free(&ctx->recovered_inos);
+	recover_evidence_free(ctx);
+	recover_prev_free(ctx);
 	free(ctx->ag_info);
 	ctx->ag_info = NULL;
 }
@@ -320,6 +330,7 @@ type_name(int type)
 	case RECOV_TYPE_C2: return "C2";
 	case RECOV_TYPE_C6: return "C6";
 	case RECOV_TYPE_C7: return "C7";
+	case RECOV_TYPE_C8: return "C8";
 	default:            return "??";
 	}
 }
@@ -348,6 +359,22 @@ recover_output_inode(recovery_context_t *ctx, recovered_inode_t *ri)
 	if (ri->from_journal)
 		snprintf(relpath, sizeof(relpath), "files/%lu_gen%u_lsn%llx.recovered",
 			(unsigned long)ri->ino, ri->generation, (unsigned long long)ri->di_lsn);
+	if (ri->from_evidence)
+		snprintf(relpath, sizeof(relpath), "files/%lu_deleted.recovered",
+			(unsigned long)ri->ino);
+	/* Another incarnation of this inode number was already written: keep
+	 * both (journal names already carry the generation). */
+	if (!ri->from_journal && recover_ino_already_output(ctx, ri->ino)) {
+		char *dot = strstr(relpath, ".recovered");
+		if (dot)
+			snprintf(dot, sizeof(relpath) - (dot - relpath),
+				 "_gen%u.recovered", ri->generation);
+	}
+	if (ctx->cur_prev) {
+		char base[512];
+		snprintf(base, sizeof(base), "%s", relpath + strlen("files/"));
+		snprintf(relpath, sizeof(relpath), "files/prev%d_%s", ctx->cur_prev, base);
+	}
 	snprintf(outpath, sizeof(outpath), "%s/%s", ctx->output_dir, relpath);
 	snprintf(tmp, sizeof(tmp), "%s.tmp.XXXXXX", outpath);
 	fd = mkstemp(tmp);
@@ -391,7 +418,8 @@ recover_output_inode(recovery_context_t *ctx, recovered_inode_t *ri)
 	const char *dname = dir_lookup_name(ctx, ri->ino);
 	if (dname) snprintf(display_name, sizeof(display_name), "%s", dname);
 	else snprintf(display_name, sizeof(display_name), "ino_%lu", (unsigned long)ri->ino);
-	int type = ri->from_journal ? RECOV_TYPE_C4 : ri->from_rmap ? RECOV_TYPE_C5 : RECOV_TYPE_C1;
+	int type = ri->from_journal ? RECOV_TYPE_C4 : ri->from_rmap ? RECOV_TYPE_C5 :
+		ri->from_evidence ? RECOV_TYPE_C8 : RECOV_TYPE_C1;
 	if (manifest_add_file(ctx, type, ri->ino, display_name, relpath, st.st_size))
 		return -1;
 	/* Append has set file_tail, so no O(n) lookup is needed here. */
@@ -404,9 +432,18 @@ recover_output_inode(recovery_context_t *ctx, recovered_inode_t *ri)
 	 * RMAP rebuilds carry no generation (stored as 0 = any). */
 	if (result == 0)
 		ino_lsn_map_insert(&ctx->recovered_inos, ri->ino,
-			ri->from_rmap ? 0 : (uint64_t)ri->generation + 1);
+			ri->from_rmap || ri->size_estimated ? 0 :
+			(uint64_t)ri->generation + 1);
+	else if (!ino_lsn_map_lookup(&ctx->recovered_inos, ri->ino, NULL))
+		/* attempted, incomplete: weaker channels (C5/C8) would only
+		 * produce another incomplete copy from the same blocks */
+		ino_lsn_map_insert(&ctx->recovered_inos, ri->ino, RECOVERED_PARTIAL);
+	ctx->file_tail->size_estimated = ri->size_estimated || ri->from_rmap;
+	ctx->file_tail->prev_fs = ctx->cur_prev;
+	ctx->file_tail->sources = ri->from_evidence;
 	ctx->stats.inodes_recovered++;
-	ctx->stats.chan[ri->from_journal ? CHAN_C4 : ri->from_rmap ? CHAN_C5 : CHAN_C1]++;
+	ctx->stats.chan[ri->from_journal ? CHAN_C4 : ri->from_rmap ? CHAN_C5 :
+		ri->from_evidence ? CHAN_C8 : CHAN_C1]++;
 	return result;
 }
 
@@ -432,18 +469,42 @@ build_path_for_ino(recovery_context_t *ctx, xfs_ino_t target_ino)
 		const char *name = NULL;
 		xfs_ino_t parent = 0;
 		uint64_t idx;
+		int stale = 0;
 		if (ino_lsn_map_lookup(&ctx->dir_index, cur, &idx) &&
 		    idx && idx <= (uint64_t)ctx->dir_entry_count) {
 			name = ctx->dir_entries[idx - 1].name;
 			parent = ctx->dir_entries[idx - 1].parent_ino;
+			stale = ctx->dir_entries[idx - 1].stale_blk;
 		}
-		if (!name)
+		if (!name) {
+			/* The directory's own name is gone (e.g. its inode was
+			 * overwritten) but its entries survive: keep them grouped
+			 * under the directory's inode number. */
+			if (nseg && cur != ctx->mp->m_sb.sb_rootino &&
+			    cur != target_ino && nseg < 64) {
+				char seg[32];
+				snprintf(seg, sizeof(seg), "ino%llu", (unsigned long long)cur);
+				segments[nseg] = strdup(seg);
+				if (segments[nseg]) nseg++;
+			}
 			break;
+		}
 		if (path_segment_safe(name))
 			{
 			segments[nseg] = strdup(name);
 			if (!segments[nseg]) break;
 			nseg++;
+		}
+		/* A directory block in free space cannot belong to a live
+		 * directory: if its owner number is live now, that inode was
+		 * reused and its current name is not this file's path. */
+		if (stale && !ctx->cur_prev && parent && parent != cur && nseg < 64 &&
+		    recover_is_live(ctx, parent, NULL)) {
+			char old[48];
+			snprintf(old, sizeof(old), "ino%llu.old", (unsigned long long)parent);
+			segments[nseg] = strdup(old);
+			if (segments[nseg]) nseg++;
+			break;
 		}
 		if (parent == 0 || parent == cur)
 			break;
@@ -487,7 +548,20 @@ synthesize_tree(recovery_context_t *ctx)
 		char *spath;
 		if (rf->ino == 0)
 			continue;
+		/* Names of an earlier filesystem live in its own inode space. */
+		struct ino_lsn_map saved = ctx->dir_index;
+		if (rf->prev_fs)
+			ctx->dir_index = ctx->prev[rf->prev_fs - 1].dir_index;
+		ctx->cur_prev = rf->prev_fs;
 		spath = build_path_for_ino(ctx, rf->ino);
+		ctx->cur_prev = 0;
+		ctx->dir_index = saved;
+		if (spath && rf->prev_fs) {
+			char *p2 = malloc(strlen(spath) + 16);
+			if (p2) sprintf(p2, "prev%d/%s", rf->prev_fs, spath);
+			free(spath);
+			spath = p2;
+		}
 		if (!spath)
 			continue;
 
@@ -565,7 +639,7 @@ rmap_consistency_report(recovery_context_t *ctx)
 		xfs_ino_t ino = ctx->rmap_owners.buckets[i].ino;
 		if (!ino || recover_is_live(ctx, ino, NULL))
 			continue;
-		int ok = recover_ino_already_output(ctx, ino);
+		int ok = recover_ino_complete(ctx, ino);
 		fprintf(f, "  rmap-only ino=%llu %s\n", (unsigned long long)ino,
 			ok ? "recovered" : "orphaned");
 		if (ok) rebuilt++; else orphaned++;
@@ -618,14 +692,22 @@ recover_output_finish(recovery_context_t *ctx)
 		json_fwrite(manifest_fp, rf->path);
 		fprintf(manifest_fp, "\", \"status\": \"%s\"",
 			rf->partial ? "PARTIAL" : "UNVERIFIED");
-		if (rf->type == RECOV_TYPE_C1 || rf->type == RECOV_TYPE_C4 || rf->type == RECOV_TYPE_C5)
+		if (rf->type == RECOV_TYPE_C1 || rf->type == RECOV_TYPE_C4 ||
+		    rf->type == RECOV_TYPE_C5 || rf->type == RECOV_TYPE_C8)
 			fprintf(manifest_fp, ", \"copied_bytes\": %llu, \"expected_size\": %llu",
 				(unsigned long long)rf->copied_bytes,
 				(unsigned long long)rf->expected_size);
 		if (rf->type == RECOV_TYPE_C1 || rf->type == RECOV_TYPE_C4)
 			fprintf(manifest_fp, ", \"generation\": %u, \"lsn\": \"%llx\"",
 				rf->generation, (unsigned long long)rf->lsn);
-		if (rf->type == RECOV_TYPE_C5) fprintf(manifest_fp, ", \"size_estimated\": true");
+		if (rf->size_estimated) fprintf(manifest_fp, ", \"size_estimated\": true");
+		if (rf->prev_fs) fprintf(manifest_fp, ", \"previous_fs\": %d", rf->prev_fs);
+		if (rf->sources)
+			fprintf(manifest_fp, ", \"evidence\": \"%s%s%s%s\"",
+				rf->sources & EV_RMAP_STALE ? "rmap-stale " : "",
+				rf->sources & EV_RMAP_SLACK ? "rmap-slack " : "",
+				rf->sources & EV_BMBT ? "bmbt " : "",
+				rf->sources & EV_INODE_RESIDUE ? "inode-residue" : "");
 		if (rf->tree_path) {
 			fprintf(manifest_fp, ", \"tree\": \"");
 			json_fwrite(manifest_fp, rf->tree_path);
@@ -667,8 +749,10 @@ recover_output_finish(recovery_context_t *ctx)
 		(unsigned long)ctx->stats.chan[CHAN_C5]);
 	fprintf(manifest_fp, "      \"C6_carve\": %lu,\n",
 		(unsigned long)ctx->stats.chan[CHAN_C6]);
-	fprintf(manifest_fp, "      \"C7_attr\": %lu\n",
+	fprintf(manifest_fp, "      \"C7_attr\": %lu,\n",
 		(unsigned long)ctx->stats.chan[CHAN_C7]);
+	fprintf(manifest_fp, "      \"C8_reconstructed\": %lu\n",
+		(unsigned long)ctx->stats.chan[CHAN_C8]);
 	fprintf(manifest_fp, "    }\n");
 	fprintf(manifest_fp, "  }\n");
 
@@ -718,6 +802,8 @@ recover_output_finish(recovery_context_t *ctx)
 		(unsigned long)ctx->stats.chan[CHAN_C6]);
 	printf("  C7 (attr):     %lu\n",
 		(unsigned long)ctx->stats.chan[CHAN_C7]);
+	printf("  C8 (rebuilt):  %lu\n",
+		(unsigned long)ctx->stats.chan[CHAN_C8]);
 
 	/* Free file list */
 	recovered_file_t *next;

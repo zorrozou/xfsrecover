@@ -74,7 +74,7 @@ for l in open(sys.argv[2], encoding="utf-8", errors="surrogateescape"):
 rm_dirty)
 	mnt; sub=$(ls "$MNT/$ROOT" | head -1)
 	awk -F'\t' -v p="$sub/" 'index($1,p)==1{print $1}' "$GT" > "$RUN/lost.list"
-	sudo rm -rf "$MNT/$ROOT/$sub"; sudo xfs_io -x -c "shutdown" "$MNT"; umnt
+	sudo rm -rf "$MNT/$ROOT/$sub"; sudo xfs_io -x -c "shutdown -f" "$MNT"; umnt
 	LOST=$RUN/lost.list ;;
 reformat_xfs)  sudo mkfs.xfs -f -K -q "$DEV" ;;
 reformat_xfs2) sudo mkfs.xfs -f -K -q -d agcount=7 "$DEV" ;;

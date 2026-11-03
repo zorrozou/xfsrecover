@@ -17,6 +17,8 @@ xfsrecover_sources = files(
     'recover_util.c',
     'recover_pathutil.c',
     'recover_space.c',
+    'recover_evidence.c',
+    'recover_prevfs.c',
 )
 
 xfsrecover = executable('xfsrecover',

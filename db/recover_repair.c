@@ -280,6 +280,11 @@ recover_repair_rmap_to_bmbt(recovery_context_t *ctx)
 			ri->n_extents++;
 		}
 		ri->nextents  = ri->n_extents;
+		if (recover_mapping_is_metadata(ctx, ri)) {
+			free(ri->extents);
+			free(ri);
+			continue;
+		}
 		/* No authoritative size from RMAP: bound it by the last non-zero
 		 * byte of the written extents (manifest: size_estimated). */
 		ri->di_size   = recover_estimate_eof(ctx, ri);

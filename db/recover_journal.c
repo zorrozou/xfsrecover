@@ -142,6 +142,8 @@ static void commit_transaction(recovery_context_t *ctx, FILE *report,
                     snap.ddata_size = fork->len;
                 }
             }
+            if (S_ISREG(snap.di_mode) && snap.di_size > 0)
+                recover_evidence_size(ctx, snap.ino, snap.di_gen, snap.di_size, lsn);
             fprintf(report, "committed inode=%llu gen=%u lsn=%llx data=%u mode=%o format=%d kind=%d size=%llu\n",
                     (unsigned long long)snap.ino, snap.di_gen,
                     (unsigned long long)lsn, snap.dext_size + snap.ddata_size,

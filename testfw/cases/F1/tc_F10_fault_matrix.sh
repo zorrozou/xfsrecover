@@ -10,13 +10,14 @@
 # its own (no hang), must not die from a signal, and must exit 0, 1 or 2.
 set -u
 . "${TESTFW_DIR:-/mnt/work/testfw}/lib/common.sh"
+die() { echo "FAIL: $*"; exit 1; }
 FI=${TOOL_FI:-$(dirname "$TOOL")/../test/xfsrecover-fi}
 W=${XFSR_BASE:-/tmp}/f10
 IMG=$W/img; MNT=$W/mnt; OUT=$W/out
 sudo umount "$MNT" 2>/dev/null; sudo rm -rf "$W"; mkdir -p "$MNT"
 truncate -s 1G "$IMG"
-mkfs.xfs -q -f -l size=16m "$IMG"
-sudo mount -o loop "$IMG" "$MNT"; sudo chmod 777 "$MNT"
+mkfs.xfs -q -f -l size=64m "$IMG" || die "mkfs"
+sudo mount -o loop "$IMG" "$MNT" || die "mount"; sudo chmod 777 "$MNT"
 mkdir -p "$MNT/sf" "$MNT/blk" "$MNT/leaf" "$MNT/keep"
 for i in 1 2 3; do echo "small $i" > "$MNT/sf/s$i"; done
 for i in $(seq 1 60); do head -c 3000 /dev/urandom > "$MNT/blk/file_with_long_name_$i"; done
@@ -36,18 +37,22 @@ sync
 rm -rf "$MNT/blk" "$MNT/leaf" "$MNT/keep/frag" "$MNT/keep/d4" "$MNT/keep/doc.pdf"
 sudo umount "$MNT"
 
-fails=0; runs=0
+fails=0; runs=0; early=0
 run() {  # run <spec> [extra args...]
 	local spec=$1; shift
 	sudo rm -rf "$OUT"
-	sudo env XFSR_FAULT="$spec" timeout 120 "$FI" -q "$@" -o "$OUT" "$IMG" >/dev/null 2>&1
+	sudo env XFSR_FAULT="$spec" timeout 120 "$FI" -q "$@" -o "$OUT" "$IMG" >"$W/last.log" 2>&1
 	local rc=$?
 	runs=$((runs + 1))
+	[ $rc -eq 1 ] && early=$((early + 1))
 	if [ $rc -gt 2 ]; then
 		echo "FAIL: XFSR_FAULT=$spec $* rc=$rc"; fails=$((fails + 1))
 	fi
 }
-run ""                         # baseline must succeed
+# the baseline must succeed and actually recover the deleted files
+run ""
+grep -q "^  Files recovered: *[1-9]" "$W/last.log" || die "baseline recovered nothing"
+sudo test -f "$OUT/manifest.json" || die "baseline wrote no manifest"
 for f in malloc calloc realloc strdup strndup pread write open close mkstemp \
          rename fsync ftruncate mkdir symlink fdopen fopen fclose fflush \
          realpath lseek fstat; do
@@ -57,7 +62,11 @@ for f in malloc calloc realloc strdup strndup pread write open close mkstemp \
 	run "$f:1:0"
 	run "$f:20:0"
 done
-# the same faults with the raw (-F on a valid fs is a no-op) / strict paths
 for n in 1 3 10 30 100 300; do run "pread:$n" -r -s; run "malloc:$n" -r -s; done
-echo "fault matrix: $runs runs, $fails failures"
+# output write failures must be reported with exit status 2
+run "write:3:0"
+grep -q "output errors" "$W/last.log" || die "write failure not reported"
+echo "fault matrix: $runs runs, $fails failures, $early early exits"
+# most faults hit the recovery itself, not start-up
+[ "$early" -lt $((runs / 2)) ] || die "too many runs stopped before recovery ($early)"
 [ "$fails" -eq 0 ]

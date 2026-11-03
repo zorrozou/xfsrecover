@@ -390,13 +390,16 @@ void recover_inode_residue(recovery_context_t *ctx, struct xfs_dinode *dip,
 int  recover_evidence_emit(recovery_context_t *ctx);
 
 /* recover_prevfs.c — earlier (reformatted-over) filesystem on the device */
+int  recover_uuid_foreign(recovery_context_t *ctx, const uuid_t *uuid);
 int  recover_prev_uuid(recovery_context_t *ctx, const uuid_t *uuid);
+int  recover_prev_dir_len(recovery_context_t *ctx, char *buf, uint64_t blk, char **full);
 void recover_prev_dinode(recovery_context_t *ctx, const struct xfs_dinode *dip,
 			 uint64_t byteoff, int isize);
 int  recover_dinode_v3_size(const struct xfs_dinode *dip, int avail);
 void recover_prev_block(recovery_context_t *ctx, const void *buf, uint64_t linear,
 			const uuid_t *uuid);
 int  recover_prev_fs_emit(recovery_context_t *ctx);
+int  recover_raw_infer_geometry(recovery_context_t *ctx);
 void recover_prev_free(recovery_context_t *ctx);
 void recover_evidence_free(recovery_context_t *ctx);
 

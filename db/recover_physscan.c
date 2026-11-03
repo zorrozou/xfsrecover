@@ -131,23 +131,15 @@ phys_dinode_ino(struct xfs_mount *mp, struct xfs_dinode *dip, uint64_t byteoff)
 
 /* Sweep callback: keep a private copy of a dinode worth examining later.
  * Freed inodes with an empty fork are the common case and are dropped. */
-void
-recover_dinode_hit(recovery_context_t *ctx, const void *buf, uint64_t byteoff)
+/* Keep a private copy of a plausible dinode for Pass 7.  id is a device
+ * byte offset, or the inode number when home is set. */
+static void
+dinode_store(recovery_context_t *ctx, const void *buf, uint64_t id, int home, int check)
 {
 	struct xfs_dinode *dip = (struct xfs_dinode *)buf;
 	int isize = ctx->mp->m_sb.sb_inodesize;
 
-	/* A V3 dinode of another (earlier) filesystem on this device. */
-	if (dip->di_version == 3 &&
-	    !(ctx->flags & RECOV_FLAG_RAW_SCAN && !(ctx->flags & RECOV_FLAG_RAW_TRUSTED_SB)) &&
-	    recover_prev_uuid(ctx, &dip->di_uuid) >= 0) {
-		recover_prev_dinode(ctx, dip, byteoff, recover_dinode_v3_size(dip,
-			ctx->mp->m_sb.sb_blocksize - byteoff % ctx->mp->m_sb.sb_blocksize));
-		return;
-	}
-	/* current-fs copies sit at inode-size alignment */
-	if (byteoff % isize || byteoff % ctx->mp->m_sb.sb_blocksize + isize >
-	    ctx->mp->m_sb.sb_blocksize || !phys_dinode_plausible(ctx, dip, 0))
+	if (check && !phys_dinode_plausible(ctx, dip, 0))
 		return;
 	if (!dinode_get_nextents(dip) &&
 	    !(dip->di_format == XFS_DINODE_FMT_LOCAL && dip->di_size))
@@ -164,19 +156,44 @@ recover_dinode_hit(recovery_context_t *ctx, const void *buf, uint64_t byteoff)
 	if (!raw)
 		return;
 	memcpy(raw, buf, isize);
-	ctx->dinode_hits[ctx->dinode_hit_count++] = (struct dinode_hit){ byteoff, raw, 0 };
+	ctx->dinode_hits[ctx->dinode_hit_count++] = (struct dinode_hit){ id, raw, home };
+}
+
+/* Sweep callback: byteoff is a real device offset and buf holds the rest of
+ * its filesystem block.  A CRC-valid V3 dinode with another UUID belongs to
+ * an earlier filesystem; freed inodes with an empty fork are dropped. */
+void
+recover_dinode_hit(recovery_context_t *ctx, const void *buf, uint64_t byteoff)
+{
+	const struct xfs_dinode *dip = buf;
+	int isize = ctx->mp->m_sb.sb_inodesize, bsize = ctx->mp->m_sb.sb_blocksize;
+
+	if (dip->di_version == 3 && recover_uuid_foreign(ctx, &dip->di_uuid)) {
+		int sz = recover_dinode_v3_size(dip, bsize - byteoff % bsize);
+		if (sz) {
+			recover_prev_dinode(ctx, dip, byteoff, sz);
+			return;
+		}
+	}
+	/* current-filesystem copies sit at inode-size alignment */
+	if (byteoff % isize || byteoff % bsize + isize > (uint64_t)bsize)
+		return;
+	/* A fabricated superblock's inode size says nothing about this dinode
+	 * (its fork offset can exceed it): a valid CRC is the evidence for now,
+	 * and Pass 7 re-checks once the real size is known. */
+	int fabricated = (ctx->flags & RECOV_FLAG_RAW_SCAN) &&
+		!(ctx->flags & RECOV_FLAG_RAW_TRUSTED_SB);
+	dinode_store(ctx, buf, byteoff, 0, !(fabricated && dip->di_version == 3 &&
+		recover_dinode_v3_size(dip, bsize - byteoff % bsize)));
 }
 
 /* Free inobt slot: the cluster buffer was invalidated when the inodes were
- * freed, so the pre-delete dinode can still be on disk.  byteoff encodes the
- * inode number for home hits (no position-derived ino needed). */
+ * freed, so the pre-delete dinode can still be on disk.  buf is one whole
+ * inode of this filesystem; its number comes from the slot. */
 void
 recover_dinode_home_hit(recovery_context_t *ctx, const void *buf, xfs_ino_t ino)
 {
-	size_t before = ctx->dinode_hit_count;
-	recover_dinode_hit(ctx, buf, ino);
-	if (ctx->dinode_hit_count > before)
-		ctx->dinode_hits[before].home = 1;
+	dinode_store(ctx, buf, ino, 1, 1);
 }
 
 uint64_t
@@ -213,7 +230,11 @@ phys_keep_free_pieces(recovery_context_t *ctx, recovered_inode_t *ri)
 		uint64_t linear, off = ex[i].startoff, len = ex[i].blockcount;
 		if (ex[i].flag == XFS_EXT_UNWRITTEN ||
 		    !recover_extent_device_block(mp, ex[i].startblock, len, 0, &linear)) {
-			if (out == cap) break;
+			if (out == cap) {
+				void *p = realloc(kept, (cap *= 2) * sizeof(*kept));
+				if (!p) { ri->mapping_incomplete = 1; break; }
+				kept = p;
+			}
 			kept[out++] = ex[i];
 			continue;
 		}
@@ -284,6 +305,9 @@ phys_process_dinode(recovery_context_t *ctx, struct xfs_dinode *dip,
 {
 	struct xfs_mount *mp = ctx->mp;
 	uint64_t total_bytes = mp->m_sb.sb_dblocks * (uint64_t)mp->m_sb.sb_blocksize;
+	if (be16_to_cpu(dip->di_magic) != XFS_DINODE_MAGIC ||
+	    !recover_dinode_fork_valid(mp, dip))
+		return 0;
 	xfs_ino_t ino = home ? byteoff : phys_dinode_ino(mp, dip, byteoff);
 	uint32_t gen = be32_to_cpu(dip->di_gen), live_gen;
 	int emitted = 0;
@@ -464,6 +488,8 @@ recover_phys_scan(recovery_context_t *ctx)
 
 	if (!(ctx->flags & RECOV_FLAG_RAW_SCAN))
 		phys_scan_log(ctx);
+	else if (!(ctx->flags & RECOV_FLAG_RAW_TRUSTED_SB))
+		recover_raw_infer_geometry(ctx);
 	size_t n = ctx->dinode_hit_count, kept = 0;
 	qsort(ctx->dinode_hits, n, sizeof(*ctx->dinode_hits), hit_cmp_ino);
 	for (size_t i = 0; i < n; i++) {

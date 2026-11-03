@@ -29,17 +29,54 @@
 #include <string.h>
 #include <unistd.h>
 
-/* Index (0-based) of the earlier filesystem with this UUID, creating it;
- * -1 if the UUID is the current one, all-zero, or the table is full. */
+/* Does this UUID name another filesystem?  Not while reconstructing one,
+ * and not with a fabricated superblock: its UUID is all zeros, so everything
+ * would look foreign (and no geometry exists to rebuild it with). */
 int
-recover_prev_uuid(recovery_context_t *ctx, const uuid_t *uuid)
+recover_uuid_foreign(recovery_context_t *ctx, const uuid_t *uuid)
 {
 	static const uuid_t zero;
 	struct xfs_sb *sb = &ctx->mp->m_sb;
 
-	if (ctx->cur_prev || !memcmp(uuid, &zero, sizeof(zero)) ||
-	    !memcmp(uuid, &sb->sb_uuid, sizeof(*uuid)) ||
-	    !memcmp(uuid, &sb->sb_meta_uuid, sizeof(*uuid)))
+	if ((ctx->flags & RECOV_FLAG_RAW_SCAN) && !(ctx->flags & RECOV_FLAG_RAW_TRUSTED_SB))
+		return 0;
+	return !ctx->cur_prev && memcmp(uuid, &zero, sizeof(zero)) &&
+	       memcmp(uuid, &sb->sb_uuid, sizeof(*uuid)) &&
+	       memcmp(uuid, &sb->sb_meta_uuid, sizeof(*uuid));
+}
+
+/* Length of the CRC-valid directory block starting at linear block blk, whose
+ * first filesystem block is buf: an earlier filesystem may have used another
+ * directory block size.  0 if no size verifies.  *full receives a malloc'd
+ * copy of a block longer than one filesystem block. */
+int
+recover_prev_dir_len(recovery_context_t *ctx, char *buf, uint64_t blk, char **full)
+{
+	int bsize = ctx->mp->m_sb.sb_blocksize;
+	*full = NULL;
+	if (xfs_verify_cksum(buf, bsize, XFS_DIR3_DATA_CRC_OFF))
+		return bsize;
+	for (int len = bsize * 2; len <= 65536; len *= 2) {
+		char *p = malloc(len);
+		if (!p)
+			return 0;
+		if (pread(ctx->device_fd, p, len, (off_t)(blk * bsize)) == len &&
+		    xfs_verify_cksum(p, len, XFS_DIR3_DATA_CRC_OFF)) {
+			*full = p;
+			return len;
+		}
+		free(p);
+	}
+	return 0;
+}
+
+/* Index (0-based) of the earlier filesystem with this UUID, creating it;
+ * -1 if the UUID is not foreign or the table is full.  Callers verify the
+ * structure's CRC first, so damaged blocks cannot take a slot. */
+int
+recover_prev_uuid(recovery_context_t *ctx, const uuid_t *uuid)
+{
+	if (!recover_uuid_foreign(ctx, uuid))
 		return -1;
 	for (int i = 0; i < ctx->nprev; i++)
 		if (!memcmp(uuid, &ctx->prev[i].uuid, sizeof(*uuid)))
@@ -167,43 +204,32 @@ tie_rank(const struct xfs_sb *sb, const uint64_t *agblocks, const char *how)
 	return (strcmp(how, "old superblock") ? 1ULL << 40 : 0) + dist;
 }
 
-/* Choose the geometry of an earlier filesystem: candidates are the current
- * geometry, a surviving old superblock, and AG sizes solved from dinodes in
- * later AGs (an AG is at least 16 MiB, which rules out the spurious tiny
- * solutions).  The candidate placing the most dinodes at their own inode
- * positions wins. */
+#define GEOM_MAX_CAND 24
+
+/* Best (agblocks, agblklog) for dinodes with inode numbers ino[] at device
+ * offsets off[]: candidates are the given ones plus AG sizes solved from
+ * dinodes in later AGs (an AG is at least 16 MiB, which rules out spurious
+ * tiny solutions).  The candidate placing the most dinodes at their own
+ * inode positions wins.  Returns the name of the winner's source. */
 static const char *
-choose_geometry(recovery_context_t *ctx, struct prev_fs *p,
-		uint32_t *agblocks_out, uint32_t *agblklog_out)
+pick_geometry(const struct xfs_sb *sb, const uint64_t *ino, const uint64_t *off, size_t n,
+	      uint64_t seed_blocks, uint32_t seed_log, const char *seed_how,
+	      const struct xfs_sb *old, uint32_t *agblocks_out, uint32_t *agblklog_out,
+	      uint64_t *score_out)
 {
-	struct xfs_sb sbc = ctx->mp->m_sb, *sb = &sbc;
-	sb->sb_inodesize = p->isize;
-	sb->sb_inodelog = p->inodelog;
-	sb->sb_inopblog = sb->sb_blocklog - p->inodelog;
-	int isize = sb->sb_inodesize, bsize = sb->sb_blocksize;
+	uint64_t bsize = sb->sb_blocksize, min_ag = (16ULL << 20) / bsize;
 	uint32_t inopblog = sb->sb_inopblog;
-	uint64_t min_ag = (16ULL << 20) / bsize;
-	size_t n = 0, max = min(p->ndinodes, (size_t)20000);
-	uint64_t *ino = calloc(max + 1, sizeof(*ino)), *off = calloc(max + 1, sizeof(*off));
-	char *buf = malloc(isize);
-	struct { uint64_t agblocks; uint32_t log; const char *how; } cand[24];
+	struct { uint64_t agblocks; uint32_t log; const char *how; } cand[GEOM_MAX_CAND];
 	int ncand = 0;
 
-	cand[ncand++] = (typeof(cand[0])){ sb->sb_agblocks, sb->sb_agblklog, "current" };
-	if (p->have_sb)
-		cand[ncand++] = (typeof(cand[0])){ p->sb.sb_agblocks, p->sb.sb_agblklog,
+	if (seed_blocks)
+		cand[ncand++] = (typeof(cand[0])){ seed_blocks, seed_log, seed_how };
+	if (old)
+		cand[ncand++] = (typeof(cand[0])){ old->sb_agblocks, old->sb_agblklog,
 						   "old superblock" };
-	/* sample evenly so every AG contributes */
-	for (size_t i = 0; ino && off && buf && i < max; i++) {
-		size_t j = p->ndinodes <= max ? i : i * (p->ndinodes / max);
-		if (pread(ctx->device_fd, buf, isize, (off_t)p->dinodes[j]) != isize)
-			continue;
-		ino[n] = be64_to_cpu(((struct xfs_dinode *)buf)->di_ino);
-		off[n++] = p->dinodes[j];
-	}
-	for (size_t i = 0; i < n && ncand < 24; i++) {
+	for (size_t i = 0; i < n && ncand < GEOM_MAX_CAND; i++) {
 		uint64_t blk = off[i] / bsize;
-		for (uint32_t L = ilog2_ceil(min_ag); L <= 32 && ncand < 24; L++) {
+		for (uint32_t L = ilog2_ceil(min_ag); L <= 32 && ncand < GEOM_MAX_CAND; L++) {
 			uint32_t bits = L + inopblog;
 			uint64_t agno = ino[i] >> bits;
 			uint64_t agbno = (ino[i] & ((1ULL << bits) - 1)) >> inopblog;
@@ -219,7 +245,7 @@ choose_geometry(recovery_context_t *ctx, struct prev_fs *p,
 				cand[ncand++] = (typeof(cand[0])){ A, L, "inode positions" };
 		}
 	}
-	int best = 0;
+	int best = -1;
 	uint64_t best_score = 0;
 	for (int c = 0; c < ncand; c++) {
 		uint64_t sc = geometry_score(sb, ino, off, n, cand[c].agblocks, cand[c].log);
@@ -227,21 +253,152 @@ choose_geometry(recovery_context_t *ctx, struct prev_fs *p,
 		 * bits they give the AG decode these inodes identically.  Ties go
 		 * to a surviving superblock, then to the AG count closest to the
 		 * mkfs default for a single device (4). */
-		if (sc > best_score ||
+		if (best < 0 || sc > best_score ||
 		    (sc == best_score && sc && tie_rank(sb, &cand[c].agblocks, cand[c].how) <
 		     tie_rank(sb, &cand[best].agblocks, cand[best].how))) {
 			best_score = sc;
 			best = c;
 		}
 	}
+	*score_out = best_score;
+	if (best < 0)
+		return NULL;
+	*agblocks_out = cand[best].agblocks;
+	*agblklog_out = cand[best].log;
+	return cand[best].how;
+}
+
+/* Choose the geometry of an earlier filesystem. */
+static const char *
+choose_geometry(recovery_context_t *ctx, struct prev_fs *p,
+		uint32_t *agblocks_out, uint32_t *agblklog_out)
+{
+	struct xfs_sb sbc = ctx->mp->m_sb, *sb = &sbc;
+	sb->sb_inodesize = p->isize;
+	sb->sb_inodelog = p->inodelog;
+	sb->sb_inopblog = sb->sb_blocklog - p->inodelog;
+	int isize = sb->sb_inodesize;
+	size_t n = 0, max = min(p->ndinodes, (size_t)20000);
+	uint64_t *ino = calloc(max + 1, sizeof(*ino)), *off = calloc(max + 1, sizeof(*off));
+	char *buf = malloc(isize);
+	uint64_t score = 0;
+
+	/* sample evenly so every AG contributes */
+	for (size_t i = 0; ino && off && buf && i < max; i++) {
+		size_t j = p->ndinodes <= max ? i : i * (p->ndinodes / max);
+		if (pread(ctx->device_fd, buf, isize, (off_t)p->dinodes[j]) != isize)
+			continue;
+		ino[n] = be64_to_cpu(((struct xfs_dinode *)buf)->di_ino);
+		off[n++] = p->dinodes[j];
+	}
+	const char *how = pick_geometry(sb, ino, off, n, sb->sb_agblocks, sb->sb_agblklog,
+		"current", p->have_sb ? &p->sb : NULL, agblocks_out, agblklog_out, &score);
 	free(ino);
 	free(off);
 	free(buf);
-	*agblocks_out = cand[best].agblocks;
-	*agblklog_out = cand[best].log;
-	fprintf(stderr, "  geometry candidates: %d, best places %llu / %zu sampled dinodes\n",
-		ncand, (unsigned long long)best_score, n);
-	return cand[best].how;
+	fprintf(stderr, "  geometry: best places %llu / %zu sampled dinodes\n",
+		(unsigned long long)score, n);
+	return how;
+}
+
+/* Raw mode without any superblock: everything known about the filesystem is
+ * what its V3 dinodes say about themselves.  Each names its inode number and
+ * UUID, and its CRC gives the inode size; their positions give the AG size.
+ * A wrong AG size would decode extent maps to the wrong place, so if too few
+ * dinodes agree the (explicit or fabricated) geometry stays and dinode copies
+ * in the multi-AG address range are rejected by the extent checks as before.
+ * Returns 1 if the geometry was replaced. */
+int
+recover_raw_infer_geometry(recovery_context_t *ctx)
+{
+	struct xfs_mount *mp = ctx->mp;
+	struct xfs_sb *sb = &mp->m_sb;
+	size_t n = 0, max = min(ctx->dinode_hit_count, (size_t)20000);
+	uint64_t *ino = calloc(max + 1, sizeof(*ino)), *off = calloc(max + 1, sizeof(*off));
+	char *buf = malloc(2048);
+	uint64_t sizes[4] = { 0 }, score = 0;
+	uuid_t uuid;
+	int have_uuid = 0, replaced = 0;
+
+	for (size_t i = 0; ino && off && buf && i < ctx->dinode_hit_count && n < max; i++) {
+		uint64_t at = ctx->dinode_hits[i].byteoff;
+		int avail = sb->sb_blocksize - at % sb->sb_blocksize;
+		if (avail > 2048)
+			avail = 2048;
+		if (ctx->dinode_hits[i].home || pread(ctx->device_fd, buf, avail, (off_t)at) != avail)
+			continue;
+		const struct xfs_dinode *d = (const void *)buf;
+		int sz = recover_dinode_v3_size(d, avail);
+		if (!sz)
+			continue;
+		sizes[__builtin_ctz(sz) - 8]++;
+		if (!have_uuid) {
+			memcpy(&uuid, &d->di_uuid, sizeof(uuid));
+			have_uuid = 1;
+		} else if (memcmp(&uuid, &d->di_uuid, sizeof(uuid))) {
+			continue;
+		}
+		ino[n] = be64_to_cpu(d->di_ino);
+		off[n++] = at;
+	}
+	int isize = 0;
+	for (int k = 0; k < 4; k++)
+		if (sizes[k] && (!isize || sizes[k] > sizes[__builtin_ctz(isize) - 8]))
+			isize = 256 << k;
+	if (isize && n >= 8) {
+		struct xfs_sb probe = *sb;
+		probe.sb_inodesize = isize;
+		probe.sb_inopblog = sb->sb_blocklog - __builtin_ctz(isize);
+		uint32_t agblocks, agblklog;
+		const char *how = pick_geometry(&probe, ino, off, n, sb->sb_agblocks,
+			sb->sb_agblklog, "fabricated", NULL, &agblocks, &agblklog, &score);
+		if (how && score * 10 >= n * 9) {
+			sb->sb_inodesize = isize;
+			sb->sb_inodelog = __builtin_ctz(isize);
+			sb->sb_inopblog = probe.sb_inopblog;
+			sb->sb_inopblock = sb->sb_blocksize / isize;
+			sb->sb_agblocks = agblocks;
+			sb->sb_agblklog = agblklog;
+			sb->sb_agcount = (sb->sb_dblocks + agblocks - 1) / agblocks;
+			mp->m_agino_log = agblklog + sb->sb_inopblog;
+			memcpy(&sb->sb_uuid, &uuid, sizeof(uuid));
+			memcpy(&sb->sb_meta_uuid, &uuid, sizeof(uuid));
+			sb->sb_versionnum = (sb->sb_versionnum & ~XFS_SB_VERSION_NUMBITS) |
+				XFS_SB_VERSION_5;
+			sb->sb_features_incompat = XFS_SB_FEAT_INCOMPAT_FTYPE;
+			ctx->flags |= RECOV_FLAG_RAW_TRUSTED_SB;
+			fprintf(stderr, "raw mode: geometry from %llu / %zu V3 dinodes: %u AGs x %u blocks, "
+				"%d-byte inodes\n", (unsigned long long)score, n, sb->sb_agcount,
+				agblocks, isize);
+			replaced = 1;
+		}
+	}
+	free(ino);
+	free(off);
+	free(buf);
+	if (!replaced) {
+		fprintf(stderr, "raw mode: geometry not inferred (%zu dinode copies, %zu usable V3, "
+			"best placement %llu); use -a/-b/-i if the filesystem had several AGs\n",
+			ctx->dinode_hit_count, n, (unsigned long long)score);
+		return 0;
+	}
+	/* the copies were cut to the fabricated inode size */
+	for (size_t i = 0; i < ctx->dinode_hit_count; i++) {
+		struct dinode_hit *h = &ctx->dinode_hits[i];
+		char *raw = h->home ? NULL : malloc(sb->sb_inodesize);
+		if (!raw)
+			continue;
+		if (h->byteoff % sb->sb_inodesize == 0 &&
+		    pread(ctx->device_fd, raw, sb->sb_inodesize, (off_t)h->byteoff) ==
+		    (ssize_t)sb->sb_inodesize) {
+			free(h->raw);
+			h->raw = raw;
+		} else {
+			free(raw);
+			memset(h->raw, 0, 2);   /* misaligned under the real size: not a dinode */
+		}
+	}
+	return 1;
 }
 
 /* Swap the per-filesystem namespaces between ctx and saved storage. */
@@ -276,9 +433,14 @@ prev_parse_block(recovery_context_t *ctx, char *buf, uint64_t linear)
 
 	switch (get_unaligned_be32(buf)) {
 	case XFS_DIR3_DATA_MAGIC:
-	case XFS_DIR3_BLOCK_MAGIC:
-		recover_dir_process(ctx, buf, agno, agbno);
+	case XFS_DIR3_BLOCK_MAGIC: {
+		char *full;
+		int len = recover_prev_dir_len(ctx, buf, linear, &full);
+		if (len)
+			recover_dir_process_len(ctx, full ? full : buf, len, agno, agbno);
+		free(full);
 		break;
+	}
 	case XFS_RMAP_CRC_MAGIC:
 		recover_rmap_stale_block(ctx, buf);
 		break;

@@ -206,7 +206,8 @@ recover_dir_process_len(recovery_context_t *ctx, void *buf, int len,
 	 * NOT on CRC/V5.  A V4 fs formatted with ftype=1 (mkfs default) has
 	 * dir2 magic BUT filetype-bearing entries — sizing entries by v5
 	 * mis-parses the directory. */
-	has_ftype = xfs_sb_version_hasftype(&mp->m_sb);
+	has_ftype = xfs_sb_version_hasftype(&mp->m_sb) ||
+		magic == XFS_DIR3_DATA_MAGIC || magic == XFS_DIR3_BLOCK_MAGIC;
 
 	end = len;
 	if (magic == XFS_DIR2_BLOCK_MAGIC || magic == XFS_DIR3_BLOCK_MAGIC) {

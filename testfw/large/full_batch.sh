@@ -12,7 +12,7 @@ for sc in "$@"; do
 	if sudo python3 "$HOME/tools/evaluate.py" /data1/gt_master.tsv "$lost" "$R/out" \
 		--orig /data/zorrozou_home --json "/data1/full_results/$sc/eval.json" \
 		> "/data1/full_results/$sc/eval.txt" 2>&1; then
-		sudo cp "$R"/{run.json,tool.out,tool.err} "/data1/full_results/$sc/" 2>/dev/null
+		sudo cp "$R"/{run.json,tool.out,tool.err} "$R/out/manifest.json" "/data1/full_results/$sc/" 2>/dev/null
 		sudo rm -rf "$R/out"
 	else
 		echo "grading failed for $sc; output kept in $R/out"

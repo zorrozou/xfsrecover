@@ -426,10 +426,7 @@ carve_emit(recovery_context_t *ctx, const struct carve_hit *hit,
 	/* B5: respect the output quota — stop carving. */
 	if (recover_quota_exceeded(ctx) || base_fsb >= mp->m_sb.sb_dblocks)
 		return 0;
-	uint64_t avail = 0;
-	while (avail < hit->avail && !recover_block_claimed(ctx, base_fsb + avail))
-		avail++;
-	if (!avail) {
+	if (recover_block_claimed(ctx, base_fsb)) {
 		if (ctx->flags & RECOV_FLAG_VERBOSE)
 			printf("  C6: skip carve (claimed) %s @ag=%u agbno=%u\n",
 				sig->name, agno, agbno);
@@ -466,6 +463,11 @@ carve_emit(recovery_context_t *ctx, const struct carve_hit *hit,
 	if (!exact && target <= 0 && next_hit > base_fsb &&
 	    limit > (next_hit - base_fsb) * bsize)
 		limit = (next_hit - base_fsb) * bsize;
+	/* Probe claims only as far as this file can reach: free regions can be
+	 * huge and there can be very many hits. */
+	uint64_t avail = 0, reach = min(hit->avail, (limit + bsize - 1) / bsize);
+	while (avail < reach && !recover_block_claimed(ctx, base_fsb + avail))
+		avail++;
 	if (limit > avail * bsize) {
 		limit = avail * bsize;
 		/* the format says the file continues past free/unclaimed space */

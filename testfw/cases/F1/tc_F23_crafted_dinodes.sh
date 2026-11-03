@@ -29,7 +29,9 @@ o, exp, log = sys.argv[1], json.load(open(sys.argv[2])), open(sys.argv[3]).read(
 hino, hsha = int(sys.argv[4]), sys.argv[5]
 ents = json.load(open(o + "/manifest.json"))["entries"]
 def sha(e): return hashlib.sha256(open(os.path.join(o, e["file"]), "rb").read()).hexdigest()
-home = [e for e in ents if e.get("ino") == hino and sha(e) == hsha]
+# G2 home hit specifically ("_high"): C8 could otherwise rebuild the same file
+# from stale RMAP records and hide a broken home-hit path.
+home = [e for e in ents if e.get("ino") == hino and sha(e) == hsha and "_high" in e["file"]]
 print("[f23] freed slot with intact dinode: %s" % ("exact" if home else "MISSING"))
 gens = {str(e["generation"]): sha(e) for e in ents if e.get("ino") == 0x7ffffff5}
 print("[f23] two incarnations:", "ok" if gens == exp["gens"] else gens)

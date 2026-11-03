@@ -286,6 +286,10 @@ run_recovery(recovery_context_t *ctx)
 			recover_phys_scan(ctx);
 			recover_pass_done(ctx, 8);
 		}
+		if (ctx->nprev) {
+			recover_progress(ctx, "Pass 7.6: earlier filesystems on the device");
+			recover_prev_fs_emit(ctx);
+		}
 		recover_progress(ctx, "Pass 8: signature carving (C6, raw)");
 		recover_carve_emit_all(ctx);
 		if (!(ctx->flags & RECOV_FLAG_NO_SEGSCAN)) {
@@ -812,7 +816,11 @@ process_free_block(recovery_context_t *ctx, void *buf,
 	 * NOT mean the payload is bad, so by default we still process the
 	 * block (best-effort recovery) and just count the mismatch; in strict
 	 * mode (-s) we skip CRC-broken blocks to avoid mis-interpreting them. */
-	if (!recover_crc_ok(buf, bsize, magic, magic8)) {
+	/* A multi-block directory block's CRC covers all its blocks, which only
+	 * recover_dir_process_len sees. */
+	int multiblock_dir = ctx->mp->m_sb.sb_dirblklog &&
+		(magic == XFS_DIR3_DATA_MAGIC || magic == XFS_DIR3_BLOCK_MAGIC);
+	if (!multiblock_dir && !recover_crc_ok(buf, bsize, magic, magic8)) {
 		ctx->stats.crc_mismatches++;
 		if (ctx->flags & RECOV_FLAG_STRICT_VERIFY) {
 			if (ctx->flags & RECOV_FLAG_VERBOSE)
@@ -966,27 +974,43 @@ block_is_zero(const void *buf, int bsize)
 /* V5 structures of an earlier filesystem (reformatted device) carry its
  * UUID; defer them to recover_prev_fs_emit.  Returns 1 if deferred. */
 static int
-prev_fs_block(recovery_context_t *ctx, const char *buf, uint64_t blk)
+prev_fs_block(recovery_context_t *ctx, char *buf, uint64_t blk)
 {
+	int bsize = ctx->mp->m_sb.sb_blocksize;
 	const uuid_t *uuid;
+	int ok = 0;
+	char *full = NULL;
+
 	switch (be32_to_cpu(*(__be32 *)buf)) {
 	case XFS_SB_MAGIC:
 		uuid = &((struct xfs_dsb *)buf)->sb_uuid;
+		if (recover_uuid_foreign(ctx, uuid))
+			ok = xfs_verify_cksum(buf, 512, XFS_SB_CRC_OFF) ||
+			     xfs_verify_cksum(buf, min(4096, bsize), XFS_SB_CRC_OFF);
 		break;
 	case XFS_DIR3_DATA_MAGIC:
 	case XFS_DIR3_BLOCK_MAGIC:
 		uuid = &((struct xfs_dir3_data_hdr *)buf)->hdr.uuid;
+		if (recover_uuid_foreign(ctx, uuid))
+			ok = recover_prev_dir_len(ctx, buf, blk, &full) != 0;
+		free(full);
 		break;
 	case XFS_RMAP_CRC_MAGIC:
 		uuid = &((struct xfs_btree_block *)buf)->bb_u.s.bb_uuid;
+		ok = recover_uuid_foreign(ctx, uuid) &&
+		     xfs_verify_cksum(buf, bsize, XFS_BTREE_SBLOCK_CRC_OFF);
 		break;
 	case XFS_BMAP_CRC_MAGIC:
 		uuid = &((struct xfs_btree_block *)buf)->bb_u.l.bb_uuid;
+		ok = recover_uuid_foreign(ctx, uuid) &&
+		     xfs_verify_cksum(buf, bsize, XFS_BTREE_LBLOCK_CRC_OFF);
 		break;
 	default:
 		return 0;
 	}
-	if (recover_prev_uuid(ctx, uuid) < 0)
+	/* A damaged block is not evidence of another filesystem: it goes
+	 * through the normal parsers like any other block. */
+	if (!ok || recover_prev_uuid(ctx, uuid) < 0)
 		return 0;
 	recover_prev_block(ctx, buf, blk, uuid);
 	return 1;

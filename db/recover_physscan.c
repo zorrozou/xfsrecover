@@ -138,13 +138,16 @@ recover_dinode_hit(recovery_context_t *ctx, const void *buf, uint64_t byteoff)
 	int isize = ctx->mp->m_sb.sb_inodesize;
 
 	/* A V3 dinode of another (earlier) filesystem on this device. */
-	if (dip->di_version == 3 && xfs_sb_version_hascrc(&ctx->mp->m_sb) &&
+	if (dip->di_version == 3 &&
 	    !(ctx->flags & RECOV_FLAG_RAW_SCAN && !(ctx->flags & RECOV_FLAG_RAW_TRUSTED_SB)) &&
 	    recover_prev_uuid(ctx, &dip->di_uuid) >= 0) {
-		recover_prev_dinode(ctx, dip, byteoff);
+		recover_prev_dinode(ctx, dip, byteoff, recover_dinode_v3_size(dip,
+			ctx->mp->m_sb.sb_blocksize - byteoff % ctx->mp->m_sb.sb_blocksize));
 		return;
 	}
-	if (!phys_dinode_plausible(ctx, dip, 0))
+	/* current-fs copies sit at inode-size alignment */
+	if (byteoff % isize || byteoff % ctx->mp->m_sb.sb_blocksize + isize >
+	    ctx->mp->m_sb.sb_blocksize || !phys_dinode_plausible(ctx, dip, 0))
 		return;
 	if (!dinode_get_nextents(dip) &&
 	    !(dip->di_format == XFS_DINODE_FMT_LOCAL && dip->di_size))
@@ -403,6 +406,29 @@ recover_phys_dinode_prev(recovery_context_t *ctx, struct xfs_dinode *dip,
 }
 
 #define PHYS_SCAN_BUFSZ   (4 * 1024 * 1024)
+#define G2_PREFETCH_AHEAD 32
+
+/* Start the reads for an EXTENTS-format copy's data (cheap: no BTREE walk). */
+static void
+phys_prefetch(recovery_context_t *ctx, struct xfs_dinode *dip)
+{
+	struct xfs_mount *mp = ctx->mp;
+	if (dip->di_format != XFS_DINODE_FMT_EXTENTS || !recover_dinode_fork_valid(mp, dip))
+		return;
+	recovered_extent_t ex[4];
+	recovered_inode_t ri = { .di_size = be64_to_cpu(dip->di_size), .extents = ex,
+		.is_rt = !!(be16_to_cpu(dip->di_flags) & XFS_DIFLAG_REALTIME) };
+	int n = min(dinode_get_nextents(dip), (uint64_t)XFS_DFORK_MAXEXT(dip, mp, XFS_DATA_FORK));
+	xfs_bmbt_rec_t *rec = (xfs_bmbt_rec_t *)XFS_DFORK_PTR(dip, XFS_DATA_FORK);
+	for (int i = 0; i < n && i < 4; i++) {
+		xfs_bmbt_irec_t irec;
+		libxfs_bmbt_disk_get_all(&rec[i], &irec);
+		ex[ri.n_extents++] = (recovered_extent_t){ irec.br_startoff,
+			irec.br_startblock, irec.br_blockcount, irec.br_state };
+	}
+	if (!ri.is_rt || ctx->rtdev_fd >= 0)
+		recover_prefetch_inode(ctx, &ri);
+}
 
 /* The internal log is not free space, but inode buffers logged there keep
  * on-disk byte order and may be the only surviving copy. */
@@ -456,6 +482,10 @@ recover_phys_scan(recovery_context_t *ctx)
 	ctx->dinode_hit_count = kept;
 	qsort(ctx->dinode_hits, kept, sizeof(*ctx->dinode_hits), hit_cmp_pos);
 	for (size_t i = 0; i < ctx->dinode_hit_count; i++) {
+		/* keep the reads of the next few copies in flight */
+		for (size_t j = i + 1; j < ctx->dinode_hit_count && j <= i + G2_PREFETCH_AHEAD; j++)
+			if (i == 0 || j == i + G2_PREFETCH_AHEAD)
+				phys_prefetch(ctx, (struct xfs_dinode *)ctx->dinode_hits[j].raw);
 		found += phys_process_dinode(ctx,
 			(struct xfs_dinode *)ctx->dinode_hits[i].raw,
 			ctx->dinode_hits[i].byteoff, ctx->dinode_hits[i].home);

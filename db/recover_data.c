@@ -5,6 +5,27 @@
 #include <fcntl.h>
 #include <unistd.h>
 
+#define PREFETCH_BYTES (8U << 20)
+
+/* Ask the kernel to start reading the first data of a file that will be
+ * copied soon (callers walk candidates in device order). */
+void
+recover_prefetch_inode(recovery_context_t *ctx, const recovered_inode_t *ri)
+{
+	uint64_t bsize = ctx->mp->m_sb.sb_blocksize, linear, budget = PREFETCH_BYTES;
+	for (int i = 0; i < ri->n_extents && budget; i++) {
+		const recovered_extent_t *ex = &ri->extents[i];
+		if (ex->flag != XFS_EXT_NORM || (uint64_t)ex->startoff * bsize >= ri->di_size ||
+		    !recover_extent_device_block(ctx->mp, ex->startblock, ex->blockcount,
+						 ri->is_rt, &linear))
+			continue;
+		uint64_t n = min(ex->blockcount * bsize, budget);
+		posix_fadvise(ri->is_rt ? ctx->rtdev_fd : ctx->device_fd, linear * bsize, n,
+			      POSIX_FADV_WILLNEED);
+		budget -= n;
+	}
+}
+
 /* The caller supplies a new, empty output file. Return -1 for a partial
  * result (bad mapping, I/O failure or quota); never count unread bytes. */
 int
@@ -76,6 +97,12 @@ recover_write_inode_data(recovery_context_t *ctx, recovered_inode_t *ri, int fd)
 				}
 			}
 			int dev = ri->is_rt ? ctx->rtdev_fd : ctx->device_fd;
+			/* let the kernel fetch the next chunks while this one is
+			 * written out (keeps several reads in flight) */
+			if (copied + len < length)
+				posix_fadvise(dev, linear * bsize + copied + len,
+					min(length - copied - len, (uint64_t)PREFETCH_BYTES),
+					POSIX_FADV_WILLNEED);
 			do {
 				got = pread(dev, buf, len, linear * bsize + copied);
 			} while (got < 0 && errno == EINTR);

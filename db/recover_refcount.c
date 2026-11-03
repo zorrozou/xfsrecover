@@ -187,9 +187,9 @@ dump_cow_extent(recovery_context_t *ctx, xfs_agnumber_t agno,
 	close(outfd);
 	free(buf);
 
-	manifest_add_file(ctx, RECOV_TYPE_C7, 0, "cow_extent",
-		relpath, total_bytes);
-	if (ctx->file_tail) ctx->file_tail->partial = total_bytes < (uint64_t)blockcount * bsize;
+	if (!manifest_add_file(ctx, RECOV_TYPE_C7, 0, "cow_extent",
+			relpath, total_bytes))
+		ctx->file_tail->partial = total_bytes < (uint64_t)blockcount * bsize;
 	ctx->stats.bytes_recovered += total_bytes;
 
 	if (ctx->flags & RECOV_FLAG_VERBOSE)

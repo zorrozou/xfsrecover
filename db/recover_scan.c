@@ -19,6 +19,8 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 
+#define SWEEP_BATCH (4 * 1024 * 1024)
+
 /* Forward declarations */
 static int pass1_ag_headers(recovery_context_t *ctx);
 static int pass2_inode_btree(recovery_context_t *ctx);
@@ -272,6 +274,13 @@ run_recovery(recovery_context_t *ctx)
 		recover_progress(ctx, "Pass 3: whole-device sweep (raw)");
 		range_list_add(&ctx->scan_space, 0, ctx->mp->m_sb.sb_dblocks);
 		recover_sweep_space(ctx);
+		/* With a backup superblock the log location is known: its
+		 * committed records still hold names and inode cores that the
+		 * new filesystem's metadata overwrote. */
+		if (!(ctx->flags & RECOV_FLAG_NO_JOURNAL)) {
+			recover_progress(ctx, "Pass 5: journal scan (C4, raw)");
+			recover_journal_scan(ctx);
+		}
 		if (!(ctx->flags & RECOV_FLAG_NO_PHYSSCAN)) {
 			recover_progress(ctx, "Pass 7: full-device dinode magic scan (G2, raw)");
 			recover_phys_scan(ctx);
@@ -541,6 +550,88 @@ scan_ag_inodes(recovery_context_t *ctx, xfs_agnumber_t agno,
 	return 0;
 }
 
+/* Does the block at linear block lin start an inode cluster?  V3 dinodes
+ * name themselves (di_ino + UUID + CRC); V1/V2 need the magic in every
+ * slot of the block. */
+static int
+block_is_inode_cluster(recovery_context_t *ctx, const char *buf, uint64_t lin)
+{
+	struct xfs_mount *mp = ctx->mp;
+	int isize = mp->m_sb.sb_inodesize, n = mp->m_sb.sb_inopblock;
+	const struct xfs_dinode *d = (const void *)buf;
+	if (be16_to_cpu(d->di_magic) != XFS_DINODE_MAGIC)
+		return 0;
+	if (d->di_version == 3) {
+		xfs_agnumber_t agno = lin / mp->m_sb.sb_agblocks;
+		xfs_agblock_t agbno = lin % mp->m_sb.sb_agblocks;
+		return be64_to_cpu(d->di_ino) == XFS_AGINO_TO_INO(mp, agno,
+				XFS_AGB_TO_AGINO(mp, agbno)) &&
+		       !memcmp(&d->di_uuid, &mp->m_sb.sb_meta_uuid, sizeof(uuid_t)) &&
+		       xfs_verify_cksum((char *)d, isize, XFS_DINODE_CRC_OFF);
+	}
+	for (int i = 0; i < n; i++)
+		if (be16_to_cpu(((const struct xfs_dinode *)(buf + i * isize))->di_magic) !=
+		    XFS_DINODE_MAGIC)
+			return 0;
+	return 1;
+}
+
+/* The inode btree of this AG is missing or incomplete: find inode clusters
+ * by reading the whole AG and treat every in-use dinode (mode set, linked)
+ * as allocated, every other one as a free slot.  This is what makes files
+ * of a filesystem with destroyed AGI/inobt reachable again. */
+static void
+scan_ag_for_inodes(recovery_context_t *ctx, xfs_agnumber_t agno)
+{
+	struct xfs_mount *mp = ctx->mp;
+	uint64_t bsize = mp->m_sb.sb_blocksize, isize = mp->m_sb.sb_inodesize;
+	uint64_t start = (uint64_t)agno * mp->m_sb.sb_agblocks;
+	uint64_t len = min((uint64_t)mp->m_sb.sb_agblocks, mp->m_sb.sb_dblocks - start);
+	uint64_t batch = SWEEP_BATCH / bsize, found = 0;
+	char *buf = malloc(batch * bsize);
+	if (!buf)
+		return;
+	fprintf(stderr, "Pass 2: AG %u inode btree damaged; scanning the AG for inode clusters\n",
+		agno);
+	for (uint64_t b = 0; b < len; b += batch) {
+		uint64_t want = min(batch, len - b);
+		ssize_t got = pread(ctx->device_fd, buf, want * bsize,
+				    (off_t)((start + b) * bsize));
+		for (uint64_t k = 0; got > 0 && k < (uint64_t)got / bsize; k++) {
+			char *blk = buf + k * bsize;
+			if (!block_is_inode_cluster(ctx, blk, start + b + k))
+				continue;
+			found++;
+			xfs_agblock_t agbno = b + k;
+			for (int j = 0; j < mp->m_sb.sb_inopblock; j++) {
+				struct xfs_dinode *dip = (void *)(blk + j * isize);
+				xfs_ino_t ino = XFS_AGINO_TO_INO(mp, agno,
+					XFS_AGB_TO_AGINO(mp, agbno) + j);
+				/* already handled by the partial inobt walk */
+				if (be16_to_cpu(dip->di_magic) != XFS_DINODE_MAGIC ||
+				    recover_is_live(ctx, ino, NULL) ||
+				    recover_ino_already_output(ctx, ino))
+					continue;
+				if (dip->di_mode && be32_to_cpu(dip->di_nlink)) {
+					ctx->stats.inodes_total++;
+					recover_inode_process(ctx, dip, ino, agno, agbno, j,
+							      SLOT_ALLOCATED);
+				} else if (dip->di_mode || dinode_get_nextents(dip)) {
+					recover_dinode_home_hit(ctx, dip, ino);
+				} else {
+					recover_inode_residue(ctx, dip, ino);
+				}
+			}
+		}
+		recover_progress(ctx, "  AG %u inode scan %llu / %llu blocks", agno,
+			(unsigned long long)(b + want), (unsigned long long)len);
+	}
+	free(buf);
+	if (ctx->flags & RECOV_FLAG_VERBOSE)
+		printf("  AG %u: %llu inode cluster blocks found by scanning\n", agno,
+			(unsigned long long)found);
+}
+
 static int
 pass2_inode_btree(recovery_context_t *ctx)
 {
@@ -556,18 +647,33 @@ pass2_inode_btree(recovery_context_t *ctx)
 		struct xfs_buf *agi_bp;
 		struct xfs_agi *agi;
 		xfs_daddr_t daddr;
+		uint64_t before = ctx->stats.inodes_total;
+		uint64_t expect = 0;
 
 		daddr = XFS_AG_DADDR(mp, agno, XFS_AGI_DADDR(mp));
 		agi_bp = read_meta_buf(mp, daddr, XFS_FSS_TO_BB(mp, 1));
-		if (!agi_bp)
-			continue;
-
-		agi = XFS_BUF_TO_AGI(agi_bp);
-		ret = scan_ag_inodes(ctx, agno, agi);
-		libxfs_putbuf(agi_bp);
-
-		if (ret && (ctx->flags & RECOV_FLAG_VERBOSE))
-			fprintf(stderr, "Pass 2: error scanning AG %u\n", agno);
+		ret = -1;
+		if (agi_bp) {
+			agi = XFS_BUF_TO_AGI(agi_bp);
+			if (be32_to_cpu(agi->agi_magicnum) == XFS_AGI_MAGIC &&
+			    be32_to_cpu(agi->agi_seqno) == agno) {
+				expect = be32_to_cpu(agi->agi_count) -
+					 min(be32_to_cpu(agi->agi_freecount),
+					     be32_to_cpu(agi->agi_count));
+				ret = scan_ag_inodes(ctx, agno, agi);
+			}
+			libxfs_putbuf(agi_bp);
+		}
+		/* AGI unreadable, inobt walk failed, or fewer allocated inodes
+		 * reached than the AGI counts: find the clusters by scanning. */
+		if (ret || ctx->stats.inodes_total - before < expect) {
+			if (ctx->flags & RECOV_FLAG_VERBOSE)
+				fprintf(stderr, "Pass 2: AG %u: inobt gave %llu of %llu inodes\n",
+					agno, (unsigned long long)(ctx->stats.inodes_total - before),
+					(unsigned long long)expect);
+			ctx->stats.inodes_total = before;
+			scan_ag_for_inodes(ctx, agno);
+		}
 	}
 
 	return 0;
@@ -728,7 +834,17 @@ process_free_block(recovery_context_t *ctx, void *buf,
 	case XFS_DIR3_DATA_MAGIC:
 	case XFS_DIR2_BLOCK_MAGIC:
 	case XFS_DIR3_BLOCK_MAGIC:
-		recover_dir_process(ctx, buf, agno, agbno);
+		if (ctx->mp->m_sb.sb_dirblklog) {
+			/* a directory block spans several filesystem blocks */
+			int dlen = bsize << ctx->mp->m_sb.sb_dirblklog;
+			char *dbuf = malloc(dlen);
+			uint64_t lin = (uint64_t)agno * ctx->mp->m_sb.sb_agblocks + agbno;
+			if (dbuf && pread(ctx->device_fd, dbuf, dlen, (off_t)(lin * bsize)) == dlen)
+				recover_dir_process_len(ctx, dbuf, dlen, agno, agbno);
+			free(dbuf);
+		} else {
+			recover_dir_process(ctx, buf, agno, agbno);
+		}
 		break;
 	case XFS_SYMLINK_MAGIC:
 		recover_symlink_process(ctx, buf, agno, agbno);
@@ -899,13 +1015,19 @@ sweep_block(recovery_context_t *ctx, struct sweep_state *st, char *buf,
 	st->zero_run = 0;
 
 	if (be16_to_cpu(*(__be16 *)buf) == XFS_DINODE_MAGIC) {
-		for (int pos = 0; pos + isize <= bsize; pos += isize)
+		/* an earlier V5 filesystem may have used a different inode size:
+		 * dinodes are at least 256 bytes, so probe at that granularity */
+		int step = isize;
+		if (((const struct xfs_dinode *)buf)->di_version == 3 &&
+		    recover_dinode_v3_size((const void *)buf, bsize) != isize)
+			step = 256;
+		for (int pos = 0; pos + (step < isize ? step : isize) <= bsize; pos += step)
 			if (be16_to_cpu(*(__be16 *)(buf + pos)) == XFS_DINODE_MAGIC)
 				recover_dinode_hit(ctx, buf + pos,
 					blk * bsize + pos);
 		return;
 	}
-	if (xfs_sb_version_hascrc(&mp->m_sb) && prev_fs_block(ctx, buf, blk))
+	if (prev_fs_block(ctx, buf, blk))
 		return;
 	ctx->in_free_space = 1;
 	process_free_block(ctx, buf, blk / mp->m_sb.sb_agblocks,
@@ -927,7 +1049,6 @@ sweep_block(recovery_context_t *ctx, struct sweep_state *st, char *buf,
 	}
 }
 
-#define SWEEP_BATCH (4 * 1024 * 1024)
 
 /* Read every range of ctx->scan_space sequentially in large batches. */
 int

@@ -434,6 +434,11 @@ recover_sf_dir_parse(recovery_context_t *ctx, xfs_ino_t dir_ino,
 	int ft = xfs_sb_version_hasftype(&ctx->mp->m_sb) ? 1 : 0;
 	if (fork_size < hdr_size)
 		return;
+	xfs_ino_t parent = 0;
+	for (int b = 0; b < ino_sz; b++)
+		parent = (parent << 8) | f[2 + b];
+	if (!historical)
+		recover_note_dotdot(ctx, dir_ino, parent);
 	const uint8_t *p = f + hdr_size, *end = f + fork_size;
 	for (int i = 0; i < count; i++) {
 		if (p + 3 > end)
@@ -476,33 +481,43 @@ recover_dir_inode_names(recovery_context_t *ctx, struct xfs_dinode *dip,
 
 	if (dir.fmt == XFS_DINODE_FMT_LOCAL)
 		recover_inode_local(ctx, &dir, dip);
-	else if (!mp->m_sb.sb_dirblklog && dir.di_size <= INT64_MAX) {
+	else if (dir.di_size <= INT64_MAX) {
 		if (dir.fmt == XFS_DINODE_FMT_EXTENTS)
 			walk_extents_inline(ctx, &dir, dip);
 		else if (dir.fmt == XFS_DINODE_FMT_BTREE)
 			walk_extents_btree(ctx, &dir, dip);
-		for (int i = 0; i < dir.n_extents; i++) {
-			recovered_extent_t *ex = &dir.extents[i];
-			uint64_t linear;
-			if (ex->flag != XFS_EXT_NORM || ex->startoff > INT64_MAX / bsize ||
-			    !recover_extent_device_block(mp, ex->startblock,
-					ex->blockcount, 0, &linear))
-				continue;
-			for (uint64_t b = 0; b < ex->blockcount &&
-			     ex->startoff + b < (dir.di_size + bsize - 1) / bsize; b++) {
-				struct xfs_buf *bp = read_meta_buf(mp,
-					(linear + b) * (bsize / BBSIZE), mp->m_bsize);
-				if (!bp)
-					continue;
-				uint32_t magic = be32_to_cpu(*(__be32 *)bp->b_addr);
-				if (!(ctx->flags & RECOV_FLAG_STRICT_VERIFY) ||
-				    recover_crc_ok(bp->b_addr, bsize, magic, 0))
-					recover_dir_process(ctx, bp->b_addr,
-						(linear + b) / mp->m_sb.sb_agblocks,
-						(linear + b) % mp->m_sb.sb_agblocks);
-				libxfs_putbuf(bp);
+		/* Data blocks occupy the logical range below the leaf offset;
+		 * each directory block is (1 << dirblklog) filesystem blocks and
+		 * is assembled from the extent map one filesystem block at a time. */
+		uint64_t fsbs = 1ULL << mp->m_sb.sb_dirblklog;
+		uint64_t nblk = min((dir.di_size + bsize - 1) / bsize, (32ULL << 30) / bsize);
+		char *dbuf = malloc(bsize * fsbs);
+		for (uint64_t d = 0; dbuf && d < nblk; d += fsbs) {
+			uint64_t have = 0;
+			for (uint64_t k = 0; k < fsbs; k++) {
+				uint64_t lb = d + k, linear;
+				for (int i = 0; i < dir.n_extents; i++) {
+					recovered_extent_t *ex = &dir.extents[i];
+					if (ex->flag != XFS_EXT_NORM || lb < ex->startoff ||
+					    lb >= ex->startoff + ex->blockcount ||
+					    !recover_extent_device_block(mp, ex->startblock,
+							ex->blockcount, 0, &linear))
+						continue;
+					linear += lb - ex->startoff;
+					if (pread(ctx->device_fd, dbuf + k * bsize, bsize,
+						  (off_t)(linear * bsize)) == (ssize_t)bsize)
+						have++;
+					break;
+				}
 			}
+			if (have != fsbs)
+				continue;
+			uint32_t magic = be32_to_cpu(*(__be32 *)dbuf);
+			if (!(ctx->flags & RECOV_FLAG_STRICT_VERIFY) ||
+			    recover_crc_ok(dbuf, bsize * fsbs, magic, 0))
+				recover_dir_process_len(ctx, dbuf, bsize * fsbs, 0, d);
 		}
+		free(dbuf);
 	}
 	free(dir.extents);
 	free(dir.local_data);

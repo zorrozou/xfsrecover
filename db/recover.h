@@ -190,6 +190,7 @@ struct prev_fs {
 	uint64_t *dinodes; size_t ndinodes, cap_dinodes;   /* byte offsets */
 	uint64_t *blocks;  size_t nblocks,  cap_blocks;    /* linear blocks */
 	struct xfs_sb sb; int have_sb;   /* a surviving old superblock */
+	int isize, inodelog;             /* its inode size (from dinode CRCs) */
 	struct ino_lsn_map dir_index;    /* names in this fs's inode space */
 };
 
@@ -364,12 +365,17 @@ int recover_bmbt_process(recovery_context_t *ctx,
 /* recover_dir.c — C3 orphan directory block processing */
 int recover_dir_process(recovery_context_t *ctx, void *buf,
 			xfs_agnumber_t agno, xfs_agblock_t agbno);
+int recover_dir_process_len(recovery_context_t *ctx, void *buf, int len,
+			    xfs_agnumber_t agno, xfs_agblock_t agbno);
 int recover_dir_add_entry(recovery_context_t *ctx, xfs_ino_t ino,
 			  xfs_ino_t parent_ino, const char *name, int namelen);
 /* Same, for a name recovered from an unused (deleted) directory region:
  * never displaces the index entry of a live name for the same inode. */
+void recover_note_dotdot(recovery_context_t *ctx, xfs_ino_t dir, xfs_ino_t dotdot);
 int recover_dir_add_deleted(recovery_context_t *ctx, xfs_ino_t ino,
 			    xfs_ino_t parent_ino, const char *name, int namelen);
+void recover_dir_harvest_logged(recovery_context_t *ctx, const void *buf, int bsize,
+				int have_hdr);
 
 /* recover_evidence.c — C8 deleted-file reconstruction */
 void recover_evidence_add(recovery_context_t *ctx, xfs_ino_t ino, uint64_t fileoff,
@@ -386,7 +392,8 @@ int  recover_evidence_emit(recovery_context_t *ctx);
 /* recover_prevfs.c — earlier (reformatted-over) filesystem on the device */
 int  recover_prev_uuid(recovery_context_t *ctx, const uuid_t *uuid);
 void recover_prev_dinode(recovery_context_t *ctx, const struct xfs_dinode *dip,
-			 uint64_t byteoff);
+			 uint64_t byteoff, int isize);
+int  recover_dinode_v3_size(const struct xfs_dinode *dip, int avail);
 void recover_prev_block(recovery_context_t *ctx, const void *buf, uint64_t linear,
 			const uuid_t *uuid);
 int  recover_prev_fs_emit(recovery_context_t *ctx);
@@ -440,6 +447,7 @@ int recover_bmdr_walk(recovery_context_t *ctx, recovered_inode_t *ri,
 		struct xfs_bmdr_block *root, int fork_size);
 int recover_write_inode_data(recovery_context_t *ctx, recovered_inode_t *ri, int fd);
 uint64_t recover_estimate_eof(recovery_context_t *ctx, const recovered_inode_t *ri);
+void recover_prefetch_inode(recovery_context_t *ctx, const recovered_inode_t *ri);
 int recover_mapping_is_metadata(recovery_context_t *ctx, const recovered_inode_t *ri);
 int recover_output_finish(recovery_context_t *ctx);
 int manifest_add_file(recovery_context_t *ctx, int type,

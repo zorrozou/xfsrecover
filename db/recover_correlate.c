@@ -43,8 +43,15 @@ manifest_add_file(recovery_context_t *ctx, int type,
 
 	rf->type = type;
 	rf->ino  = ino;
-	rf->name = name ? strdup(name) : strdup("unknown");
-	rf->path = path ? strdup(path) : strdup("unknown");
+	rf->name = strdup(name ? name : "unknown");
+	rf->path = strdup(path ? path : "unknown");
+	if (!rf->name || !rf->path) {
+		/* the entry would be unprintable; drop it, the data file stays */
+		free(rf->name);
+		free(rf->path);
+		free(rf);
+		return -1;
+	}
 	rf->size = size;
 	rf->partial = path && strlen(path) >= 8 &&
 		!strcmp(path + strlen(path) - 8, ".partial");
@@ -230,6 +237,16 @@ recover_output_init(recovery_context_t *ctx)
 		*slash = 0;
 	}
 	if (stat(path, &dest) || fstat(ctx->device_fd, &source)) return -1;
+	/* run through a loop device: the disk underneath is the real source */
+	const char *outer = getenv("XFSR_OUTER_DEVICE");
+	struct stat outer_st;
+	if (outer && !stat(outer, &outer_st) &&
+	    ((S_ISBLK(outer_st.st_mode) && outer_st.st_rdev == dest.st_dev) ||
+	     (S_ISREG(outer_st.st_mode) && outer_st.st_dev == dest.st_dev &&
+	      outer_st.st_ino == dest.st_ino))) {
+		fprintf(stderr, "output directory is on a recovery source device; refusing writes\n");
+		return -1;
+	}
 	if ((S_ISBLK(source.st_mode) && source.st_rdev == dest.st_dev) ||
 	    (ctx->rtdev_fd >= 0 && !fstat(ctx->rtdev_fd, &source) &&
 	     S_ISBLK(source.st_mode) && source.st_rdev == dest.st_dev) ||
@@ -255,7 +272,8 @@ recover_output_init(recovery_context_t *ctx)
 		return -1;
 	}
 	char *output_path = realpath(ctx->output_dir, NULL);
-	const char *sources[] = { ctx->device_path, ctx->rtdevice_path, ctx->logdevice_path };
+	const char *sources[] = { ctx->device_path, ctx->rtdevice_path, ctx->logdevice_path,
+				  getenv("XFSR_OUTER_DEVICE") };
 	for (size_t i = 0; i < sizeof(sources) / sizeof(sources[0]); i++) {
 		char *source_path = sources[i] ? realpath(sources[i], NULL) : NULL;
 		if (source_path && output_path &&
@@ -548,7 +566,11 @@ synthesize_tree(recovery_context_t *ctx)
 
 	for (rf = ctx->file_list; rf; rf = rf->next) {
 		char *spath;
-		if (rf->ino == 0)
+		/* Only file data gets a place in the tree: metadata records
+		 * attributed to an inode (a directory's index blocks, xattr
+		 * fragments, ...) would occupy the directory's own path and
+		 * hide every file below it. */
+		if (rf->ino == 0 || rf->type == RECOV_TYPE_C7)
 			continue;
 		/* Names of an earlier filesystem live in its own inode space. */
 		struct ino_lsn_map saved = ctx->dir_index;
@@ -574,7 +596,11 @@ synthesize_tree(recovery_context_t *ctx)
 		char *slash = strrchr(tree_path, '/');
 		if (slash) {
 			*slash = '\0';
-			if (mkdir_p(tree_path, 0755)) { free(spath); continue; }
+			if (mkdir_p(tree_path, 0755)) {
+				fprintf(stderr, "tree: cannot create %s\n", tree_path);
+				free(spath);
+				continue;
+			}
 			*slash = '/';
 		}
 

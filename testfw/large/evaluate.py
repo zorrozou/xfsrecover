@@ -16,7 +16,10 @@ original relative path (counted for EXACT/PREFIX by-inode matches).
 NAME_OK: it at least ends with the original parent-directory/file name.
 Junk: output bytes that match no original at all.
 
-usage: evaluate.py GT.tsv LOST.list OUTDIR [--json out.json]
+PARTIAL files are compared against the original (--orig ROOT) block by
+block when given: "partial_bytes_ok" counts 4 KiB blocks that are correct.
+
+usage: evaluate.py GT.tsv LOST.list OUTDIR [--json out.json] [--orig ROOT]
 LOST.list: relpaths (one per line) that the scenario destroyed; "-" = all.
 """
 import hashlib, json, os, sys
@@ -37,14 +40,18 @@ def sha(path, limit=None):
 def main():
     gt_path, lost_path, outdir = sys.argv[1:4]
     jout = sys.argv[sys.argv.index("--json") + 1] if "--json" in sys.argv else None
+    oroot = sys.argv[sys.argv.index("--orig") + 1] if "--orig" in sys.argv else None
     gt = {}
-    for line in open(gt_path, encoding="utf-8", errors="surrogateescape"):
+    # newline="\n": file names may contain "\r", which universal-newline
+    # mode would treat as a line break
+    for line in open(gt_path, encoding="utf-8", errors="surrogateescape", newline="\n"):
         rel, size, h, ino = line.rstrip("\n").split("\t")
         if int(size) >= 0: gt[rel] = (int(size), h, int(ino))
     if lost_path == "-":
         lost = set(gt)
     else:
-        lost = {l.rstrip("\n") for l in open(lost_path, encoding="utf-8", errors="surrogateescape")} & set(gt)
+        lost = {l.rstrip("\n") for l in open(lost_path, encoding="utf-8", errors="surrogateescape",
+                                              newline="\n")} & set(gt)
     by_ino = {gt[r][2]: r for r in lost}
 
     man = json.load(open(os.path.join(outdir, "manifest.json")))
@@ -113,6 +120,19 @@ def main():
             if t and (t + "\0").endswith("/" + tail2(r) + "\0"): name_ok += 1
         elif not ok:
             status.setdefault(r, "PARTIAL")
+    partial_ok = partial_total = 0
+    if oroot:
+        for (r, i) in prefix_jobs:
+            if status.get(r) != "PARTIAL": continue
+            try:
+                with open(os.path.join(oroot, r), "rb") as a, open(paths[i], "rb") as b:
+                    while True:
+                        x, y = a.read(4096), b.read(4096)
+                        if not x: break
+                        partial_total += len(x)
+                        if x == y[:len(x)]: partial_ok += len(x)
+            except OSError:
+                pass
     counts = {k: 0 for k in ("EXACT", "PREFIX", "PARTIAL", "MISS")}
     bytes_ok = bytes_lost = 0
     for r in lost:
@@ -126,6 +146,7 @@ def main():
            "file_recall_exact": round(counts["EXACT"] / n, 4),
            "file_recall_usable": round((counts["EXACT"] + counts["PREFIX"]) / n, 4),
            "byte_recall_usable": round(bytes_ok / max(bytes_lost, 1), 4),
+           "partial_bytes_ok": partial_ok, "partial_bytes": partial_total,
            "path_ok": path_ok, "name_ok": name_ok, "output_files": len(paths), "output_bytes": total_out,
            "unattributed_output_bytes": junk}
     print(json.dumps(rep, indent=1))

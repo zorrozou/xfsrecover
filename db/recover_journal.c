@@ -31,7 +31,7 @@ struct log_transaction {
     size_t bytes;
     struct log_region *regions;      /* [0] trans header, then inode items */
     struct log_region pend;          /* region being assembled */
-    int has_pend, bad, keep;
+    int has_pend, bad, keep, buf_pending;
     uint32_t nregions, items, remaining;
 };
 struct log_record { uint64_t pos; uint64_t lsn; };
@@ -57,6 +57,17 @@ static int keep_region(struct log_transaction *tx, struct log_region *r)
     return 0;
 }
 
+static int log_buf_interesting(const char *data)
+{
+    switch (get_unaligned_be32((void *)data)) {
+    case XFS_DIR3_DATA_MAGIC: case XFS_DIR3_BLOCK_MAGIC:
+    case XFS_DIR2_DATA_MAGIC: case XFS_DIR2_BLOCK_MAGIC:
+    case XFS_RMAP_CRC_MAGIC:  case XFS_BMAP_CRC_MAGIC:
+        return 1;
+    }
+    return 0;
+}
+
 /* A region is complete: classify it.  Region 0 is the transaction header;
  * afterwards each item starts with a format region giving its type and
  * region count.  Only inode items are retained. */
@@ -74,10 +85,29 @@ static int finish_region(struct log_transaction *tx)
         if (!count) { tx->bad = 1; goto drop; }
         tx->items++;
         tx->remaining = count - 1;
-        tx->keep = keep = type == XFS_LI_INODE && count >= 2;
+        /* buffer items are kept provisionally; their first data region
+         * decides (see below) */
+        tx->keep = keep = (type == XFS_LI_INODE || type == XFS_LI_BUF) && count >= 2;
+        tx->buf_pending = type == XFS_LI_BUF && keep;
     } else {
         tx->remaining--;
         keep = tx->keep;
+        if (tx->buf_pending) {
+            /* A logged buffer is worth keeping only if it is a directory,
+             * rmapbt or BMBT block (names and mappings of deleted files).
+             * Without its first chunk the type is unknown: keep it. */
+            struct log_region *fmt = &tx->regions[tx->nr - 1];
+            xfs_buf_log_format_t blf = {0};
+            memcpy(&blf, fmt->data, min((size_t)fmt->len, sizeof(blf)));
+            tx->buf_pending = 0;
+            if ((blf.blf_data_map[0] & 1) && r->len >= 4 &&
+                !log_buf_interesting(r->data)) {
+                tx->keep = keep = 0;
+                tx->bytes -= fmt->len;
+                free(fmt->data);
+                tx->nr--;
+            }
+        }
     }
     if (keep)
         return keep_region(tx, r);
@@ -112,6 +142,50 @@ static int append_region(struct log_transaction *tx, const char *data,
     return 0;
 }
 
+/* Rebuild a logged metadata buffer from its dirty chunks and mine it:
+ * directory blocks give (historical) names, rmapbt and BMBT leaves give
+ * mappings of deleted files.  Chunks that were not logged stay zero, so
+ * directories are scanned entry by entry rather than walked. */
+static void journal_buffer_item(recovery_context_t *ctx, struct log_region *r,
+                                int count)
+{
+    xfs_buf_log_format_t blf = {0};
+    int bsize = ctx->mp->m_sb.sb_blocksize;
+    int dirbsize = bsize << ctx->mp->m_sb.sb_dirblklog;
+    if (r[0].len < offsetof(xfs_buf_log_format_t, blf_data_map))
+        return;
+    memcpy(&blf, r[0].data, min((size_t)r[0].len, sizeof(blf)));
+    /* one filesystem block, or one (multi-block) directory block */
+    if (blf.blf_len * BBSIZE == (unsigned)dirbsize)
+        bsize = dirbsize;
+    if ((blf.blf_flags & XFS_BLF_CANCEL) || blf.blf_len * BBSIZE != (unsigned)bsize ||
+        blf.blf_map_size > XFS_BLF_DATAMAP_SIZE)
+        return;
+    char *buf = calloc(1, bsize);
+    if (!buf)
+        return;
+    int region = 1, chunks = bsize / XFS_BLF_CHUNK;
+    for (int c = 0; c < chunks && region < count; ) {
+        if (!(blf.blf_data_map[c / 32] & (1U << (c % 32)))) { c++; continue; }
+        int run = 0;
+        while (c + run < chunks && (blf.blf_data_map[(c + run) / 32] & (1U << ((c + run) % 32))))
+            run++;
+        size_t want = (size_t)run * XFS_BLF_CHUNK;
+        memcpy(buf + c * XFS_BLF_CHUNK, r[region].data, min(want, (size_t)r[region].len));
+        region++;
+        c += run;
+    }
+    if (blf.blf_data_map[0] & 1) {
+        uint32_t magic = get_unaligned_be32(buf);
+        if (magic == XFS_RMAP_CRC_MAGIC && bsize == (int)ctx->mp->m_sb.sb_blocksize)
+            recover_rmap_stale_block(ctx, buf);
+        else if (magic == XFS_BMAP_CRC_MAGIC && bsize == (int)ctx->mp->m_sb.sb_blocksize)
+            recover_bmbt_process(ctx, (struct xfs_btree_block *)buf, 0, 0);
+    }
+    recover_dir_harvest_logged(ctx, buf, bsize, (blf.blf_data_map[0] & 1));
+    free(buf);
+}
+
 static void commit_transaction(recovery_context_t *ctx, FILE *report,
                                struct log_transaction *tx, uint64_t lsn)
 {
@@ -131,6 +205,11 @@ static void commit_transaction(recovery_context_t *ctx, FILE *report,
         memcpy(&type, r->data, 2); memcpy(&count, r->data + 2, 2);
         /* *_size is the number of regions, NOT a byte size. */
         if (!count || count > tx->nr - n) break;
+        if (type == XFS_LI_BUF && count >= 2) {
+            journal_buffer_item(ctx, &tx->regions[n], count);
+            n += count;
+            continue;
+        }
         if (type == XFS_LI_INODE && count >= 2) {
             struct xfs_inode_log_format ilf = {0};
             if (r->len == sizeof(ilf)) memcpy(&ilf, r->data, sizeof(ilf));
@@ -163,8 +242,11 @@ static void commit_transaction(recovery_context_t *ctx, FILE *report,
             };
             if (ldi.di_version == 3 && (ldi.di_flags2 & (1ULL << 4)))
                 memcpy(&snap.di_nextents, core->data + 24, 8);
-            if (count >= 3 && tx->regions[n + 2].len == ilf.ilf_dsize) {
-                struct log_region *fork = &tx->regions[n + 2];
+            /* the fork region is ilf_dsize bytes, padded to 4 for LOCAL */
+            if (count >= 3 && tx->regions[n + 2].len >= ilf.ilf_dsize &&
+                tx->regions[n + 2].len <= roundup(ilf.ilf_dsize, 4)) {
+                struct log_region forkr = { tx->regions[n + 2].data, ilf.ilf_dsize };
+                struct log_region *fork = &forkr;
                 if ((ilf.ilf_fields & XFS_ILOG_DEXT) &&
                     !(fork->len % sizeof(xfs_bmbt_rec_t)) &&
                     snap.di_nextents == fork->len / sizeof(xfs_bmbt_rec_t)) {

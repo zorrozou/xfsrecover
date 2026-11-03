@@ -68,17 +68,35 @@ push_u64(uint64_t **arr, size_t *n, size_t *cap, uint64_t v)
 
 /* Sweep callback for a V3 dinode whose UUID is not ours.  The CRC is the
  * only integrity evidence left, so it is mandatory. */
+/* The inode size of a V3 dinode: the size its CRC covers.  The caller
+ * guarantees avail readable bytes at dip.  Returns 0 if none verifies. */
+int
+recover_dinode_v3_size(const struct xfs_dinode *dip, int avail)
+{
+	if (dip->di_version != 3)
+		return 0;
+	for (int sz = 256; sz <= 2048 && sz <= avail; sz <<= 1)
+		if (xfs_verify_cksum((char *)dip, sz, XFS_DINODE_CRC_OFF))
+			return sz;
+	return 0;
+}
+
 void
 recover_prev_dinode(recovery_context_t *ctx, const struct xfs_dinode *dip,
-		    uint64_t byteoff)
+		    uint64_t byteoff, int isize)
 {
-	if (dip->di_version != 3 || !dip->di_ino ||
-	    !xfs_verify_cksum((char *)dip, ctx->mp->m_sb.sb_inodesize, XFS_DINODE_CRC_OFF))
+	if (dip->di_version != 3 || !dip->di_ino || !isize)
 		return;
 	int k = recover_prev_uuid(ctx, &dip->di_uuid);
 	if (k < 0)
 		return;
 	struct prev_fs *p = &ctx->prev[k];
+	if (!p->isize) {
+		p->isize = isize;
+		p->inodelog = __builtin_ctz(isize);
+	} else if (p->isize != isize) {
+		return;
+	}
 	p->votes++;
 	push_u64(&p->dinodes, &p->ndinodes, &p->cap_dinodes, byteoff);
 }
@@ -99,7 +117,6 @@ recover_prev_block(recovery_context_t *ctx, const void *buf, uint64_t linear,
 		/* a backup SB sits at the start of one of its own AGs */
 		uint64_t agb = sb.sb_agblocks;
 		if (!p->have_sb && sb.sb_blocksize == ctx->mp->m_sb.sb_blocksize &&
-		    sb.sb_inodesize == ctx->mp->m_sb.sb_inodesize &&
 		    agb && linear % agb == 0 && linear / agb < sb.sb_agcount &&
 		    sb.sb_agblklog <= 32 && (1ULL << sb.sb_agblklog) >= agb &&
 		    sb.sb_dblocks <= (uint64_t)sb.sb_agcount * agb) {
@@ -159,7 +176,10 @@ static const char *
 choose_geometry(recovery_context_t *ctx, struct prev_fs *p,
 		uint32_t *agblocks_out, uint32_t *agblklog_out)
 {
-	struct xfs_sb *sb = &ctx->mp->m_sb;
+	struct xfs_sb sbc = ctx->mp->m_sb, *sb = &sbc;
+	sb->sb_inodesize = p->isize;
+	sb->sb_inodelog = p->inodelog;
+	sb->sb_inopblog = sb->sb_blocklog - p->inodelog;
 	int isize = sb->sb_inodesize, bsize = sb->sb_blocksize;
 	uint32_t inopblog = sb->sb_inopblog;
 	uint64_t min_ag = (16ULL << 20) / bsize;
@@ -291,6 +311,21 @@ recover_prev_fs_emit(recovery_context_t *ctx)
 			dblocks = p->sb.sb_dblocks;
 			pm.m_sb.sb_features_incompat = p->sb.sb_features_incompat;
 			pm.m_sb.sb_features_ro_compat = p->sb.sb_features_ro_compat;
+		}
+		/* the earlier filesystem is V5 (it was found through V3 dinodes) */
+		pm.m_sb.sb_inodesize = p->isize;
+		pm.m_sb.sb_inodelog = p->inodelog;
+		pm.m_sb.sb_inopblog = pm.m_sb.sb_blocklog - p->inodelog;
+		pm.m_sb.sb_inopblock = pm.m_sb.sb_blocksize / p->isize;
+		if (!xfs_sb_version_hascrc(&cur->m_sb)) {
+			pm.m_sb.sb_versionnum = (pm.m_sb.sb_versionnum & ~XFS_SB_VERSION_NUMBITS) |
+				XFS_SB_VERSION_5;
+			if (!p->have_sb) {
+				pm.m_sb.sb_features_incompat = XFS_SB_FEAT_INCOMPAT_FTYPE |
+					XFS_SB_FEAT_INCOMPAT_SPINODES | 0x20 /* NREXT64 */;
+				pm.m_sb.sb_features_ro_compat = XFS_SB_FEAT_RO_COMPAT_FINOBT |
+					XFS_SB_FEAT_RO_COMPAT_RMAPBT | XFS_SB_FEAT_RO_COMPAT_REFLINK;
+			}
 		}
 		pm.m_sb.sb_agblocks = agblocks;
 		pm.m_sb.sb_agblklog = agblklog;

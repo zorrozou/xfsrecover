@@ -495,8 +495,8 @@ carve_emit(recovery_context_t *ctx, const struct carve_hit *hit,
 	ctx->stats.chan[CHAN_C6]++;
 	ctx->stats.blocks_recovered += blocks_written;
 	snprintf(mname, sizeof(mname), "carve_%u_%u_%s", agno, agbno, sig->name);
-	manifest_add_file(ctx, RECOV_TYPE_C6, 0, mname, relpath, total_bytes);
-	ctx->file_tail->partial = partial;
+	if (!manifest_add_file(ctx, RECOV_TYPE_C6, 0, mname, relpath, total_bytes))
+		ctx->file_tail->partial = partial;
 	ctx->stats.bytes_recovered += total_bytes;
 	recover_claim_force(ctx, base_fsb, max(blocks_written, 1));
 

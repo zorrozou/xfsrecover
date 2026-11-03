@@ -98,9 +98,9 @@ emit_segment(recovery_context_t *ctx, uint64_t fsb_start,
 
 	char mname[256];
 	snprintf(mname, sizeof(mname), "seg_AG%u_off%u", agno, agbno);
-	manifest_add_file(ctx, RECOV_TYPE_C6, 0, mname, relpath,
-		intended - bytes_left);
-	ctx->file_tail->partial = intended - bytes_left < nblocks * (uint64_t)bsize;
+	if (!manifest_add_file(ctx, RECOV_TYPE_C6, 0, mname, relpath,
+			intended - bytes_left))
+		ctx->file_tail->partial = intended - bytes_left < nblocks * (uint64_t)bsize;
 
 	ctx->stats.chan[CHAN_C6]++;
 	ctx->stats.bytes_recovered += intended - bytes_left;  /* B5: quota */

@@ -16,6 +16,7 @@
 #include <sys/ioctl.h>
 #include <linux/fs.h>
 #include <blkid/blkid.h>
+#include <sys/wait.h>
 
 #define RECOVER_DIR "./RECOVER"
 
@@ -220,6 +221,103 @@ find_backup_sb(int fd, uint64_t dev_bytes, struct xfs_sb *sb, uint64_t *where)
 	}
 	free(buf);
 	return 0;
+}
+
+/* An XFS filesystem that does not start at offset 0 of the device (the
+ * partition table was lost or overwritten, or a whole-disk image of a
+ * partitioned disk).  Look for superblock copies at 512-byte alignment in
+ * the first 64 GiB; a filesystem start B is accepted when an SB at B and
+ * one at B + agblocks*blocksize carry the same UUID, or when two backup
+ * copies k AGs apart put the start at a 1 MiB boundary.  Returns 1 and
+ * the start offset / size. */
+static int
+find_offset_fs(int fd, uint64_t dev_bytes, uint64_t *base, uint64_t *size)
+{
+	struct cand { uint64_t off; uuid_t uuid; uint64_t agbytes, dblocks, bsize; uint32_t agcount; } c[64];
+	int n = 0;
+	uint64_t limit = min(dev_bytes, 64ULL << 30);
+	char *buf = malloc(4 << 20);
+	if (!buf)
+		return 0;
+	for (uint64_t off = 0; off < limit && n < 64; off += 4 << 20) {
+		ssize_t got = pread(fd, buf, 4 << 20, (off_t)off);
+		for (ssize_t pos = 0; pos + 512 <= got && n < 64; pos += 512) {
+			if (get_unaligned_be32(buf + pos) != XFS_SB_MAGIC)
+				continue;
+			struct xfs_sb sb;
+			libxfs_sb_from_disk(&sb, (struct xfs_dsb *)(buf + pos));
+			if (!geometry_valid(&sb))
+				continue;
+			c[n].off = off + pos;
+			memcpy(&c[n].uuid, &sb.sb_uuid, sizeof(uuid_t));
+			c[n].agbytes = (uint64_t)sb.sb_agblocks * sb.sb_blocksize;
+			c[n].dblocks = sb.sb_dblocks;
+			c[n].bsize = sb.sb_blocksize;
+			c[n].agcount = sb.sb_agcount;
+			n++;
+		}
+	}
+	free(buf);
+	for (int i = 0; i < n; i++)
+		for (int j = i + 1; j < n; j++) {
+			if (memcmp(&c[i].uuid, &c[j].uuid, sizeof(uuid_t)) ||
+			    c[i].agbytes != c[j].agbytes ||
+			    (c[j].off - c[i].off) % c[i].agbytes)
+				continue;
+			/* c[i] is AG k of a filesystem starting at c[i].off - k*agbytes */
+			for (uint64_t k = 0; k < c[i].agcount; k++) {
+				if (k * c[i].agbytes > c[i].off)
+					break;
+				uint64_t b = c[i].off - k * c[i].agbytes;
+				uint64_t sz = c[i].dblocks * c[i].bsize;
+				if (b + sz > dev_bytes || (k && b % (1 << 20)))
+					continue;
+				if (!b)
+					return 0;   /* at offset 0: the normal paths handle it */
+				*base = b;
+				*size = sz;
+				return 1;
+			}
+		}
+	return 0;
+}
+
+/* Re-run this program on a read-only loop device covering [base, base+size)
+ * of dev, then detach it.  Does not return. */
+static void
+run_on_offset(int argc, char **argv, int devarg, const char *dev,
+	      uint64_t base, uint64_t size)
+{
+	char cmd[512], loopdev[64] = "";
+	snprintf(cmd, sizeof(cmd), "losetup -r -f --show -o %llu --sizelimit %llu '%s'",
+		 (unsigned long long)base, (unsigned long long)size, dev);
+	FILE *p = strchr(dev, '\'') ? NULL : popen(cmd, "r");
+	if (!p || !fgets(loopdev, sizeof(loopdev), p) || pclose(p) || loopdev[0] != '/') {
+		fprintf(stderr, "%s: cannot set up a loop device (run as root, or: "
+			"losetup -r -o %llu --sizelimit %llu <loop> %s)\n", progname,
+			(unsigned long long)base, (unsigned long long)size, dev);
+		exit(1);
+	}
+	loopdev[strcspn(loopdev, "\n")] = 0;
+	fprintf(stderr, "%s: XFS filesystem found at byte offset %llu (%llu bytes); "
+		"recovering through read-only %s\n", progname,
+		(unsigned long long)base, (unsigned long long)size, loopdev);
+	setenv("XFSR_OUTER_DEVICE", dev, 1);
+	fflush(NULL);
+	pid_t pid = fork();
+	if (pid == 0) {
+		argv[devarg] = loopdev;
+		execv("/proc/self/exe", argv);
+		_exit(127);
+	}
+	int st = 1;
+	if (pid > 0)
+		waitpid(pid, &st, 0);
+	snprintf(cmd, sizeof(cmd), "losetup -d %s", loopdev);
+	if (system(cmd))
+		fprintf(stderr, "%s: could not detach %s\n", progname, loopdev);
+	(void)argc;
+	exit(WIFEXITED(st) ? WEXITSTATUS(st) : 1);
 }
 
 /*
@@ -459,6 +557,15 @@ int main(int argc, char **argv)
                         raw_mode_backup = 1;
                         goto have_sb;
                 }
+                uint64_t fs_base, fs_size;
+                if (!foreign && dev_bytes && !getenv("XFSR_OUTER_DEVICE")) {
+                        int fd2 = open(fsdevice, O_RDONLY);
+                        if (fd2 >= 0 && find_offset_fs(fd2, dev_bytes, &fs_base, &fs_size)) {
+                                close(fd2);
+                                run_on_offset(argc, argv, argi, fsdevice, fs_base, fs_size);
+                        }
+                        if (fd2 >= 0) close(fd2);
+                }
                 if (foreign)
                         fprintf(stderr, _("%s: device carries a %s signature and no XFS backup superblock\n"),
                                 progname, foreign);
@@ -642,7 +749,8 @@ have_sb:
 			rctx.flags |= RECOV_FLAG_RAW_SCAN;
 			if (raw_mode_backup)
 				rctx.flags |= RECOV_FLAG_RAW_TRUSTED_SB;
-			rctx.flags |= RECOV_FLAG_NO_JOURNAL;   /* no valid journal area */
+			else	/* no trustworthy log location */
+				rctx.flags |= RECOV_FLAG_NO_JOURNAL;
 			rctx.flags |= RECOV_FLAG_NO_REPLAY;
 		}
 

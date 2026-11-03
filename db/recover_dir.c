@@ -87,6 +87,17 @@ recover_dir_add_deleted(recovery_context_t *ctx, xfs_ino_t ino,
 	return 0;
 }
 
+/* A directory whose ".." is itself is the root.  Backup superblocks do not
+ * record the root inode, so learn it from the live directory tree. */
+void
+recover_note_dotdot(recovery_context_t *ctx, xfs_ino_t dir, xfs_ino_t dotdot)
+{
+	struct xfs_sb *sb = &ctx->mp->m_sb;
+	if (dir && dir == dotdot && !ctx->in_free_space && !ctx->cur_prev &&
+	    (sb->sb_rootino == NULLFSINO || sb->sb_rootino == 0))
+		sb->sb_rootino = dir;
+}
+
 /* Is the would-be entry at off inside the unused region [ustart, uend)
  * a deleted directory entry?  Deleting an entry turns it into free space:
  * the first 4 bytes become freetag 0xffff + length and the region's tag
@@ -159,10 +170,11 @@ dir_harvest_unused(recovery_context_t *ctx, const uint8_t *buf, int ustart,
 	return found;
 }
 
-/* Process a directory data or block block */
+/* Process a directory data or block block of len bytes (one directory
+ * block: sb_blocksize << sb_dirblklog). */
 int
-recover_dir_process(recovery_context_t *ctx, void *buf,
-		     xfs_agnumber_t agno, xfs_agblock_t agbno)
+recover_dir_process_len(recovery_context_t *ctx, void *buf, int len,
+			xfs_agnumber_t agno, xfs_agblock_t agbno)
 {
 	struct xfs_mount *mp = ctx->mp;
 	uint32_t magic = be32_to_cpu(*(uint32_t *)buf);
@@ -176,7 +188,7 @@ recover_dir_process(recovery_context_t *ctx, void *buf,
 	case XFS_DIR3_BLOCK_MAGIC:
 		if ((ctx->flags & RECOV_FLAG_STRICT_VERIFY) &&
 		    (memcmp(&((struct xfs_dir3_data_hdr *)buf)->hdr.uuid, &mp->m_sb.sb_meta_uuid, sizeof(uuid_t)) ||
-		     !xfs_verify_cksum(buf, mp->m_sb.sb_blocksize, XFS_DIR3_DATA_CRC_OFF))) return 0;
+		     !xfs_verify_cksum(buf, len, XFS_DIR3_DATA_CRC_OFF))) return 0;
 		hdr_size = sizeof(struct xfs_dir3_data_hdr);
 		/* M3/C1: owner inode at xfs_dir3_blk_hdr.owner */
 		parent_ino = be64_to_cpu(
@@ -196,7 +208,7 @@ recover_dir_process(recovery_context_t *ctx, void *buf,
 	 * mis-parses the directory. */
 	has_ftype = xfs_sb_version_hasftype(&mp->m_sb);
 
-	end = mp->m_sb.sb_blocksize;
+	end = len;
 	if (magic == XFS_DIR2_BLOCK_MAGIC || magic == XFS_DIR3_BLOCK_MAGIC) {
 		struct xfs_dir2_block_tail *tail = (void *)((char *)buf + end - sizeof(*tail));
 		uint32_t leaf_count = be32_to_cpu(tail->count);
@@ -245,6 +257,8 @@ recover_dir_process(recovery_context_t *ctx, void *buf,
 		 * starts with ".": its inode is the directory itself. */
 		if (!parent_ino && entry->namelen == 1 && entry->name[0] == '.')
 			parent_ino = be64_to_cpu(entry->inumber);
+		if (parent_ino && entry->namelen == 2 && !memcmp(entry->name, "..", 2))
+			recover_note_dotdot(ctx, parent_ino, be64_to_cpu(entry->inumber));
 		/* Skip . and .. */
 		if (!(entry->namelen == 1 && entry->name[0] == '.') &&
 		    !(entry->namelen == 2 && !memcmp(entry->name, "..", 2)) &&
@@ -267,4 +281,59 @@ recover_dir_process(recovery_context_t *ctx, void *buf,
 			agno, agbno, count, deleted, (unsigned long long)parent_ino);
 
 	return 0;
+}
+
+int
+recover_dir_process(recovery_context_t *ctx, void *buf,
+		    xfs_agnumber_t agno, xfs_agblock_t agbno)
+{
+	return recover_dir_process_len(ctx, buf, ctx->mp->m_sb.sb_blocksize, agno, agbno);
+}
+
+/* Names from a directory block reconstructed out of a journal buffer item
+ * (have_hdr: the first 128 bytes, with magic and owner, were logged).
+ * Live and deleted entries are both found by their self-describing shape
+ * (tag == own offset); all are recorded as historical names. */
+void
+recover_dir_harvest_logged(recovery_context_t *ctx, const void *buf, int bsize,
+			   int have_hdr)
+{
+	const uint8_t *b = buf;
+	int start = 0;
+	xfs_ino_t owner = 0;
+	if (have_hdr) {
+		switch (get_unaligned_be32((void *)b)) {
+		case XFS_DIR3_DATA_MAGIC:
+		case XFS_DIR3_BLOCK_MAGIC:
+			owner = get_unaligned_be64((void *)(b + 40));   /* dir3_blk_hdr.owner */
+			start = sizeof(struct xfs_dir3_data_hdr);
+			break;
+		case XFS_DIR2_DATA_MAGIC:
+		case XFS_DIR2_BLOCK_MAGIC:
+			start = sizeof(xfs_dir2_data_hdr_t);
+			break;
+		default:
+			return;
+		}
+	}
+	int has_ftype = xfs_sb_version_hasftype(&ctx->mp->m_sb);
+	/* V4 blocks carry no owner, but block 0 starts with "." = itself */
+	if (have_hdr && !owner && start + 10 <= bsize && b[start + 8] == 1 &&
+	    b[start + 9] == '.')
+		owner = get_unaligned_be64((void *)(b + start));
+	for (int off = start; off + 12 <= bsize; ) {
+		xfs_ino_t ino;
+		int partial;
+		/* ustart -1: no entry here is the head of a free region */
+		int sz = dir_deleted_entry(ctx->mp, b, off, -1, bsize, has_ftype,
+					   &ino, &partial);
+		if (!sz) {
+			off += XFS_DIR2_DATA_ALIGN;
+			continue;
+		}
+		if (ino && !partial && !(ino >> 56))
+			recover_dir_add_deleted(ctx, ino, owner,
+				(const char *)b + off + 9, b[off + 8]);
+		off += sz;
+	}
 }

@@ -30,6 +30,13 @@ void recover_evidence_size(recovery_context_t *ctx, xfs_ino_t ino, uint32_t gen,
 void recover_sf_dir_parse(recovery_context_t *ctx, xfs_ino_t dir_ino,
 			  const void *fork, int fork_size, int historical)
 { (void)ctx; (void)dir_ino; (void)fork; (void)fork_size; (void)historical; }
+void recover_dir_harvest_logged(recovery_context_t *ctx, const void *buf, int bsize,
+				int have_hdr)
+{ (void)ctx; (void)buf; (void)bsize; (void)have_hdr; }
+void recover_rmap_stale_block(recovery_context_t *ctx, void *buf) { (void)ctx; (void)buf; }
+int recover_bmbt_process(recovery_context_t *ctx, struct xfs_btree_block *block,
+			 xfs_agnumber_t agno, xfs_agblock_t agbno)
+{ (void)ctx; (void)block; (void)agno; (void)agbno; return 0; }
 void recover_progress(recovery_context_t *ctx, const char *fmt, ...)
 { (void)ctx; (void)fmt; }
 int manifest_add_file(recovery_context_t *ctx, int type, xfs_ino_t ino,

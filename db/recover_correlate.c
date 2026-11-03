@@ -26,6 +26,8 @@
 #include <signal.h>
 
 static char  *output_files_dir = NULL;
+/* realtime files that could not be copied because -T was not given */
+unsigned long rt_skipped;
 static FILE  *manifest_fp = NULL;
 
 /* ─── Manifest entry registration (called by all channels) ─── */
@@ -369,8 +371,9 @@ recover_output_inode(recovery_context_t *ctx, recovered_inode_t *ri)
 		return 0;
 	if (recover_quota_exceeded(ctx)) return 0;
 	if (ri->is_rt && ctx->rtdev_fd < 0) {
-		fprintf(stderr, "ino=%llu: realtime data requires -T; skipped\n",
-			(unsigned long long)ri->ino);
+		if (!rt_skipped++)
+			fprintf(stderr, "ino=%llu: realtime data requires -T <rtdev>; "
+				"realtime files are skipped\n", (unsigned long long)ri->ino);
 		return -1;
 	}
 	snprintf(relpath, sizeof(relpath), "files/%lu_%s.recovered",

@@ -529,6 +529,7 @@ int recover_open_output(const char *path, mode_t mode);
 /* Count of output-side failures (open/write/rename/close) in this run, and a
  * flag set once the output filesystem reported ENOSPC/EDQUOT. */
 extern unsigned long recover_output_errors;
+extern unsigned long rt_skipped;
 extern int recover_output_full;
 void recover_note_output_error(int err);
 FILE *recover_fopen_output(const char *path);

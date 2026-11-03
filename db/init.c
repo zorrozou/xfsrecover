@@ -766,6 +766,11 @@ have_sb:
 		recover_context_free(&rctx);
 	}
 
+	if (!retval && rt_skipped) {
+		fprintf(stderr, "%s: %lu realtime file(s) skipped: rerun with -T <realtime device>\n",
+			progname, rt_skipped);
+		exit(2);
+	}
 	if (!retval && recover_output_errors) {
 		fprintf(stderr, "%s: %lu output errors%s; results are incomplete\n",
 			progname, recover_output_errors,

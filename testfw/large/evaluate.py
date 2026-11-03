@@ -9,6 +9,8 @@ Per lost original file:
   EXACT    some output has identical size + SHA-256
   PREFIX   an output attributed to the same inode starts with the exact
            original bytes (size estimated, e.g. block-rounded)
+  ZEROTAIL the output's size was estimated; it equals the original once
+           zero bytes are appended up to the original size (<= size_max)
   PARTIAL  an output attributed to the same inode exists but differs
   MISS     nothing
 PATH_OK: the manifest "tree" path of the matching output ends with the
@@ -109,10 +111,26 @@ def main():
         used_outputs.add(i)
         if status.get(r) == "EXACT": continue
         if sizes[i] >= gt[r][0]: prefix_jobs.append((r, i))
-        else: status.setdefault(r, "PARTIAL")
+        elif status.get(r) != "ZEROTAIL": status.setdefault(r, "PARTIAL")
+    # estimated sizes: the original may be the output plus zero bytes up to
+    # size_max (EOF unknown: true trailing zeros look like EOF padding)
+    for i, e in enumerate(entries):
+        r = by_ino.get(e.get("ino"))
+        if (r is None or status.get(r) == "EXACT" or not e.get("size_estimated")
+                or sizes[i] >= gt[r][0] or e.get("size_max", 0) < gt[r][0]):
+            continue
+        d = hashlib.sha256()
+        with open(paths[i], "rb") as f:
+            d.update(f.read())
+        d.update(bytes(gt[r][0] - sizes[i]))
+        if d.hexdigest() == gt[r][1]:
+            status[r] = "ZEROTAIL"
+            used_outputs.add(i)
     with ThreadPoolExecutor(8) as ex:
         res = list(ex.map(lambda j: sha(paths[j[1]], gt[j[0]][0]) == gt[j[0]][1], prefix_jobs))
     for (r, i), ok in zip(prefix_jobs, res):
+        if status.get(r) == "ZEROTAIL":
+            continue
         if ok and status.get(r) != "EXACT":
             status[r] = "PREFIX"
             t = entries[i].get("tree", "")
@@ -133,12 +151,12 @@ def main():
                         if x == y[:len(x)]: partial_ok += len(x)
             except OSError:
                 pass
-    counts = {k: 0 for k in ("EXACT", "PREFIX", "PARTIAL", "MISS")}
+    counts = {k: 0 for k in ("EXACT", "PREFIX", "ZEROTAIL", "PARTIAL", "MISS")}
     bytes_ok = bytes_lost = 0
     for r in lost:
         s = status.get(r, "MISS"); counts[s] += 1
         bytes_lost += gt[r][0]
-        if s in ("EXACT", "PREFIX"): bytes_ok += gt[r][0]
+        if s in ("EXACT", "PREFIX", "ZEROTAIL"): bytes_ok += gt[r][0]
     junk = sum(sizes[i] for i in range(len(paths)) if i not in used_outputs)
     total_out = sum(sizes)
     n = max(len(lost), 1)

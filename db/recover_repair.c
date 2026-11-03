@@ -288,6 +288,7 @@ recover_repair_rmap_to_bmbt(recovery_context_t *ctx)
 		/* No authoritative size from RMAP: bound it by the last non-zero
 		 * byte of the written extents (manifest: size_estimated). */
 		ri->di_size   = recover_estimate_eof(ctx, ri);
+		ri->size_max  = recover_mapped_end(ctx, ri);
 
 		if (ctx->flags & RECOV_FLAG_VERBOSE)
 			printf("  G1: rebuilt ino=%llu nseg=%d size=%llu\n",

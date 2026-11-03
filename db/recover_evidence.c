@@ -276,6 +276,7 @@ ev_emit_owner(recovery_context_t *ctx, struct ev_owner *o)
 		} else {
 			ri->di_size = recover_estimate_eof(ctx, ri);
 			ri->size_estimated = 1;
+			ri->size_max = recover_mapped_end(ctx, ri);
 		}
 		if (ri->di_size) {
 			recover_output_inode(ctx, ri);

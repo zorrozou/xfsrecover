@@ -74,6 +74,7 @@ typedef struct {
 	int             from_journal; /* M11: 1 if extents/data came from journal replay */
 	int             from_evidence; /* C8: EV_* source bits of a reconstruction */
 	int             size_estimated; /* di_size derived from data, not metadata */
+	uint64_t        size_max;     /* estimated: end of the last mapped block */
 
 	/* For correlation (filled in later passes) */
 	char            *name;       /* filename from directory (C3) */
@@ -105,6 +106,7 @@ typedef struct recovered_file {
 	int             size_estimated;
 	int             sources;      /* C8: EV_* bits */
 	int             prev_fs;      /* 1..n: file of an earlier filesystem */
+	uint64_t        size_max;     /* size_estimated: largest possible size */
 	struct recovered_file *next;
 } recovered_file_t;
 
@@ -274,6 +276,7 @@ typedef struct {
 	/* Inodes that Pass 2 found allocated and in use: ino -> generation.
 	 * Physical and metadata backstops must not re-export live files. */
 	struct ino_lsn_map live_inos;
+	struct ino_lsn_map live_dirs;   /* the live inodes that are directories */
 
 	/* Space the physical channels examine: free extents from the bnobt
 	 * (or whole AGs whose free-space metadata is unreadable, or the whole
@@ -451,6 +454,7 @@ int recover_bmdr_walk(recovery_context_t *ctx, recovered_inode_t *ri,
 		struct xfs_bmdr_block *root, int fork_size);
 int recover_write_inode_data(recovery_context_t *ctx, recovered_inode_t *ri, int fd);
 uint64_t recover_estimate_eof(recovery_context_t *ctx, const recovered_inode_t *ri);
+uint64_t recover_mapped_end(recovery_context_t *ctx, const recovered_inode_t *ri);
 void recover_prefetch_inode(recovery_context_t *ctx, const recovered_inode_t *ri);
 int recover_mapping_is_metadata(recovery_context_t *ctx, const recovered_inode_t *ri);
 int recover_output_finish(recovery_context_t *ctx);

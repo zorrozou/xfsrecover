@@ -204,6 +204,7 @@ recover_context_free(recovery_context_t *ctx)
 	bitmap_free(&ctx->claims);
 	ino_lsn_map_free(&ctx->dir_index);
 	ino_lsn_map_free(&ctx->live_inos);
+	ino_lsn_map_free(&ctx->live_dirs);
 	ino_lsn_map_free(&ctx->rmap_owners);
 	ino_lsn_map_free(&ctx->disk_lsn);
 	ino_lsn_map_free(&ctx->disk_generation);
@@ -459,6 +460,7 @@ recover_output_inode(recovery_context_t *ctx, recovered_inode_t *ri)
 		 * produce another incomplete copy from the same blocks */
 		ino_lsn_map_insert(&ctx->recovered_inos, ri->ino, RECOVERED_PARTIAL);
 	ctx->file_tail->size_estimated = ri->size_estimated || ri->from_rmap;
+	ctx->file_tail->size_max = ri->size_max;
 	ctx->file_tail->prev_fs = ctx->cur_prev;
 	ctx->file_tail->sources = ri->from_evidence;
 	ctx->stats.inodes_recovered++;
@@ -518,8 +520,11 @@ build_path_for_ino(recovery_context_t *ctx, xfs_ino_t target_ino)
 		/* A directory block in free space cannot belong to a live
 		 * directory: if its owner number is live now, that inode was
 		 * reused and its current name is not this file's path. */
+		/* A live *directory* owner is the same directory (one of its
+		 * blocks emptied and was freed): keep walking its real path. */
 		if (stale && !ctx->cur_prev && parent && parent != cur && nseg < 64 &&
-		    recover_is_live(ctx, parent, NULL)) {
+		    recover_is_live(ctx, parent, NULL) &&
+		    !ino_lsn_map_lookup(&ctx->live_dirs, parent, NULL)) {
 			char old[48];
 			snprintf(old, sizeof(old), "ino%llu.old", (unsigned long long)parent);
 			segments[nseg] = strdup(old);
@@ -729,6 +734,8 @@ recover_output_finish(recovery_context_t *ctx)
 			fprintf(manifest_fp, ", \"generation\": %u, \"lsn\": \"%llx\"",
 				rf->generation, (unsigned long long)rf->lsn);
 		if (rf->size_estimated) fprintf(manifest_fp, ", \"size_estimated\": true");
+		if (rf->size_estimated && rf->size_max > rf->size)
+			fprintf(manifest_fp, ", \"size_max\": %llu", (unsigned long long)rf->size_max);
 		if (rf->prev_fs) fprintf(manifest_fp, ", \"previous_fs\": %d", rf->prev_fs);
 		if (rf->sources)
 			fprintf(manifest_fp, ", \"evidence\": \"%s%s%s%s\"",

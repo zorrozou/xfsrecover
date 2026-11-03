@@ -158,6 +158,18 @@ recover_write_inode_data(recovery_context_t *ctx, recovered_inode_t *ri, int fd)
  * so the last non-zero byte of the last written blocks bounds the size.
  * Scans back at most 256 blocks; returns the end of the last written
  * extent if those are all zero (a file that genuinely ends in zeros). */
+/* End of the last written extent: an estimated size can be at most this. */
+uint64_t
+recover_mapped_end(recovery_context_t *ctx, const recovered_inode_t *ri)
+{
+	uint64_t end = 0;
+	for (int i = 0; i < ri->n_extents; i++)
+		if (ri->extents[i].flag == XFS_EXT_NORM)
+			end = max(end, (uint64_t)(ri->extents[i].startoff +
+					ri->extents[i].blockcount));
+	return end * ctx->mp->m_sb.sb_blocksize;
+}
+
 uint64_t
 recover_estimate_eof(recovery_context_t *ctx, const recovered_inode_t *ri)
 {

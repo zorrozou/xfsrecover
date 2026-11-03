@@ -570,8 +570,10 @@ recover_inode_process(recovery_context_t *ctx,
 	/* Surviving parent directories provide names for recovered children.
 	 * Do this before DEL_NONE: live directories are useful evidence too. */
 	if (S_ISDIR(di_mode)) {
-		if (slot_free == SLOT_ALLOCATED && be32_to_cpu(dip->di_nlink))
+		if (slot_free == SLOT_ALLOCATED && be32_to_cpu(dip->di_nlink)) {
 			recover_live_record(ctx, ino, be32_to_cpu(dip->di_gen));
+			ino_lsn_map_insert(&ctx->live_dirs, ino, 1);
+		}
 		recover_dir_inode_names(ctx, dip, ino);
 		return 0;
 	}

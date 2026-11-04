@@ -407,11 +407,13 @@ out:
 	return best;
 }
 
-/* Change time (seconds) of a V4 dinode; bigtime does not exist on V4. */
+/* Change time of a V4 dinode in nanoseconds (bigtime does not exist on V4):
+ * a test can create, reformat and recreate within one second. */
 static int64_t
 dinode_ctime_sec(const struct xfs_dinode *d)
 {
-	return (int32_t)be32_to_cpu(d->di_ctime.t_sec);
+	return (int64_t)(int32_t)be32_to_cpu(d->di_ctime.t_sec) * 1000000000 +
+		be32_to_cpu(d->di_ctime.t_nsec);
 }
 
 /* Change time of a live inode of the current filesystem, 0 if unreadable. */
@@ -428,6 +430,19 @@ v4_ctime_sec(recovery_context_t *ctx, xfs_ino_t ino)
 	    be16_to_cpu(((struct xfs_dinode *)raw)->di_magic) != XFS_DINODE_MAGIC)
 		return 0;
 	return dinode_ctime_sec((struct xfs_dinode *)raw);
+}
+
+/* When the current filesystem was made, 0 if unknown. */
+static int64_t
+v4_born(recovery_context_t *ctx)
+{
+	struct xfs_sb *sb = &ctx->mp->m_sb;
+	if (!sb->sb_rblocks) {
+		int64_t t = v4_ctime_sec(ctx, sb->sb_rbmino);
+		if (t > 0)
+			return t;
+	}
+	return v4_ctime_sec(ctx, sb->sb_rootino);
 }
 
 /* Current V4 filesystem: the stale dinodes the sweep kept belong to the earlier
@@ -455,7 +470,7 @@ recover_prev_v4_take_hits(recovery_context_t *ctx)
 		uint64_t *off = malloc((ctx->dinode_hit_count + 1) * sizeof(*off)), sc = 0;
 		off_t devend = lseek(ctx->device_fd, 0, SEEK_END);
 		uint64_t devbytes = max((uint64_t)max(devend, (off_t)0), cur->sb_dblocks << cur->sb_blocklog);
-		int64_t born = v4_ctime_sec(ctx, cur->sb_rootino);
+		int64_t born = v4_born(ctx);
 		for (size_t i = 0; off && i < ctx->dinode_hit_count; i++)
 			if (!ctx->dinode_hits[i].home &&
 			    dinode_ctime_sec((void *)ctx->dinode_hits[i].raw) < born)
@@ -473,8 +488,10 @@ recover_prev_v4_take_hits(recovery_context_t *ctx)
 	/* The current filesystem's own deleted inodes are in free space too.  It
 	 * was made after every inode of the earlier one changed for the last
 	 * time: an inode changed (created, written, unlinked) after the current
-	 * root directory was created is its own. */
-	int64_t born = v4_ctime_sec(ctx, cur->sb_rootino);
+	 * filesystem was made is its own.  mkfs time is the change time of the
+	 * realtime bitmap inode, which mkfs creates and nothing changes without
+	 * a realtime device (the root directory changes with every entry). */
+	int64_t born = v4_born(ctx);
 	if (born <= 0)
 		return;
 	size_t kept = 0, nstay = 0;

@@ -142,8 +142,29 @@ echo "[$(date +%T)] PHASE 5: audit" | tee -a "$LOG"
 AUDIT_PY=${AUDIT_PY:-$(dirname "$0")/audit_multifp.py}
 sudo python3 "$AUDIT_PY" "$FP" "$WORK/RECOVER/raw" "$WORK/audit.tsv" 2>&1 | tee -a "$LOG"
 
+# The audit above looks only at raw/ (G4 segments).  Deleted files are
+# recovered whole through the journal (C4) into files/ first, and G4 skips
+# the blocks they claimed, so grade files/ by full SHA-256 as well.
+ok=$(sudo python3 - "$MANIFEST" "$WORK/RECOVER" <<'PY'
+import hashlib, json, os, sys
+want = [l.rstrip("\n").split("\t") for l in open(sys.argv[1])]
+got = set()
+for e in json.load(open(sys.argv[2] + "/manifest.json"))["entries"]:
+    p = os.path.join(sys.argv[2], e["file"])
+    if e["file"].startswith("files/") and os.path.isfile(p) and e.get("status") != "PARTIAL":
+        h = hashlib.sha256()
+        with open(p, "rb") as f:
+            for c in iter(lambda: f.read(1 << 24), b""):
+                h.update(c)
+        got.add(h.hexdigest())
+print(sum(w[2] in got for w in want), len(want))
+PY
+)
+echo "[$(date +%T)] files/ exact (full SHA-256): $ok" | tee -a "$LOG"
 echo "[$(date +%T)] DONE" | tee -a "$LOG"
 echo "Manifest:    $MANIFEST"
 echo "Fingerprints: $FP"
 echo "Audit:       $WORK/audit.tsv"
 echo "Log:         $LOG"
+set -- $ok
+[ "$1" = "$2" ] || { echo "FAIL: files/ exact $1 of $2"; exit 1; }

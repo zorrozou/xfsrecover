@@ -607,10 +607,16 @@ scan_ag_for_inodes(recovery_context_t *ctx, xfs_agnumber_t agno)
 		return;
 	fprintf(stderr, "Pass 2: AG %u inode btree damaged; scanning the AG for inode clusters\n",
 		agno);
-	for (uint64_t b = 0; b < len; b += batch) {
+	for (uint64_t b = 0, step; b < len; b += step) {
 		uint64_t want = min(batch, len - b);
 		ssize_t got = pread(ctx->device_fd, buf, want * bsize,
 				    (off_t)((start + b) * bsize));
+		/* a bad sector cuts the read short: go on right after it */
+		step = got > 0 ? (uint64_t)got / bsize : 0;
+		if (got < 0)
+			recover_read_errors++;
+		if (step < want)
+			step++;
 		for (uint64_t k = 0; got > 0 && k < (uint64_t)got / bsize; k++) {
 			char *blk = buf + k * bsize;
 			if (!block_is_inode_cluster(ctx, blk, start + b + k))
@@ -1091,6 +1097,8 @@ sweep_block(recovery_context_t *ctx, struct sweep_state *st, char *buf,
 }
 
 
+#define SWEEP_MAX_SKIP (1ULL << 20)
+
 /* Read every range of ctx->scan_space sequentially in large batches. */
 int
 recover_sweep_space(recovery_context_t *ctx)
@@ -1109,6 +1117,7 @@ recover_sweep_space(recovery_context_t *ctx)
 	for (size_t i = 0; i < ctx->scan_space.n; i++)
 		total += ctx->scan_space.r[i].len;
 
+	uint64_t bad_run = 0;
 	for (size_t i = 0; i < ctx->scan_space.n; i++) {
 		struct sweep_state st = { 0 };
 		uint64_t start = ctx->scan_space.r[i].start;
@@ -1124,10 +1133,18 @@ recover_sweep_space(recovery_context_t *ctx)
 			for (uint64_t b = 0; b < got_blocks; b++)
 				sweep_block(ctx, &st, buf + b * bsize, blk + b,
 					    end - blk - b);
+			if (got_blocks)
+				bad_run = 0;
+			if (got < 0)
+				recover_read_errors++;
 			if (got_blocks < want) {
-				/* unreadable tail: end the segment, skip a block */
+				/* unreadable tail: end the segment and skip it.  A dying
+				 * disk can take seconds per failed read, so skip further
+				 * each time in a row (the blocks of files are copied
+				 * and retried one by one later, whatever is skipped here). */
 				seg_flush(ctx, &st);
-				got_blocks++;
+				bad_run = bad_run ? min(bad_run * 2, SWEEP_MAX_SKIP / bsize + 1) : 1;
+				got_blocks = min(got_blocks + bad_run, end - blk);
 			}
 			blk += got_blocks;
 			done += got_blocks;

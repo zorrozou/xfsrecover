@@ -50,7 +50,7 @@ sudo xfs_db -r -c 'sb 0' -c 'p logstart agcount agblocks' "$DEV" | tee "$OUT/sb.
 
 snap() { sudo lvcreate -qq -s -kn $VG/huge -n "$1"; }
 evaluate() { # name
-	python3 - "$OUT/gt.tsv" "$OUT/$1" "$1" <<'PY' | tee -a "$OUT/result.txt"
+	sudo python3 - "$OUT/gt.tsv" "$OUT/$1" "$1" <<'PY' | tee -a "$OUT/result.txt"
 import os, sys, hashlib
 gt, out, name = sys.argv[1:4]
 want = [l.rstrip("\n").split("\t") for l in open(gt)]
@@ -64,9 +64,6 @@ def sha(p):
 for base, _, fs in os.walk(os.path.join(out, "RECOVER", "files")):
     for f in fs:
         hashes.add(sha(os.path.join(base, f)))
-for w in want:
-    # tree/ 里可能有前缀（如 prev1/），按路径后缀匹配
-    pass
 tree = os.path.join(out, "RECOVER", "tree"); seen = {}
 for base, _, fs in os.walk(tree, followlinks=False):
     for f in fs:

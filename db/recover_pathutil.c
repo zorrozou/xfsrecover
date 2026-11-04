@@ -19,6 +19,7 @@
 /* Output failures are counted so the run can end with a non-zero status;
  * a full output filesystem additionally stops further output. */
 unsigned long recover_output_errors;
+unsigned long recover_read_errors;
 int recover_output_full;
 
 void

@@ -895,6 +895,12 @@ have_sb:
 		recover_context_free(&rctx);
 	}
 
+	if (!retval && recover_read_errors) {
+		fprintf(stderr, "%s: %lu read errors on the device; results are incomplete.\n"
+			"  If the disk is failing, image it first (ddrescue) and recover from the image.\n",
+			progname, recover_read_errors);
+		exit(2);
+	}
 	if (!retval && device_short)
 		exit(2);
 	if (!retval && rt_skipped) {

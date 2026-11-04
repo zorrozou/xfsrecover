@@ -331,11 +331,12 @@ static int ring_read(int fd, char *dst, uint64_t off, uint64_t size,
 {
     pos %= size;
     size_t first = min((uint64_t)len, size - pos);
-    if (pread(fd, dst, first, (off_t)(off + pos)) != (ssize_t)first)
+    if (pread(fd, dst, first, (off_t)(off + pos)) != (ssize_t)first ||
+        (first < len && pread(fd, dst + first, len - first, (off_t)off) !=
+         (ssize_t)(len - first))) {
+        recover_read_errors++;
         return -1;
-    if (first < len && pread(fd, dst + first, len - first, (off_t)off) !=
-        (ssize_t)(len - first))
-        return -1;
+    }
     return 0;
 }
 
@@ -371,8 +372,17 @@ static int scan_journal_window(recovery_context_t *ctx, FILE *report,
         goto done;
     for (uint64_t base = 0; base < len; base += LOG_SCAN_WINDOW) {
         size_t want = min((uint64_t)LOG_SCAN_WINDOW, len - base);
-        if (pread(fd, win, want, off + base) != (ssize_t)want)
-            goto done;
+        if (pread(fd, win, want, off + base) != (ssize_t)want) {
+            /* a bad sector must not cost the rest of the log: only the
+             * records it holds are lost */
+            for (size_t b = 0; b < want; b += 4096) {
+                size_t n = min((size_t)4096, want - b);
+                if (pread(fd, win + b, n, off + base + b) != (ssize_t)n) {
+                    memset(win + b, 0, n);
+                    recover_read_errors++;
+                }
+            }
+        }
         for (size_t pos = 0; pos + BBSIZE <= want; pos += BBSIZE) {
             xlog_rec_header_t h;
             memcpy(&h, win + pos, sizeof(h));

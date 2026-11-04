@@ -114,7 +114,10 @@ recover_write_inode_data(recovery_context_t *ctx, recovered_inode_t *ri, int fd)
 				good = 0;
 				for (size_t b = 0; b < len; b += bsize) {
 					size_t n = min((size_t)bsize, len - b);
-					if (pread(dev, buf + b, n, linear * bsize + copied + b) == (ssize_t)n)
+					ssize_t r = pread(dev, buf + b, n, linear * bsize + copied + b);
+					if (r < 0)
+						recover_read_errors++;
+					if (r == (ssize_t)n)
 						good += n;
 					else
 						memset(buf + b, 0, n);

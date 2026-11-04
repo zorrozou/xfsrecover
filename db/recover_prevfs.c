@@ -45,29 +45,47 @@ recover_uuid_foreign(recovery_context_t *ctx, const uuid_t *uuid)
 	       memcmp(uuid, &sb->sb_meta_uuid, sizeof(*uuid));
 }
 
-/* Length of the CRC-valid directory block starting at linear block blk, whose
- * first filesystem block is buf: an earlier filesystem may have used another
- * directory block size.  0 if no size verifies.  *full receives a malloc'd
- * copy of a block longer than one filesystem block. */
-int
-recover_prev_dir_len(recovery_context_t *ctx, char *buf, uint64_t blk, char **full)
+/* Length of the CRC-valid block at byte offset byteoff, whose start is buf:
+ * an earlier filesystem may have another block size.  0 if no size verifies.
+ * *full receives a malloc'd copy when the caller asked for one. */
+static int
+prev_verified_len(recovery_context_t *ctx, const char *buf, uint64_t byteoff, int crcoff,
+		  char **full)
 {
 	int bsize = ctx->mp->m_sb.sb_blocksize;
-	*full = NULL;
-	if (xfs_verify_cksum(buf, bsize, XFS_DIR3_DATA_CRC_OFF))
+	if (full)
+		*full = NULL;
+	if (!(byteoff % bsize) && xfs_verify_cksum(buf, bsize, crcoff))
 		return bsize;
-	for (int len = bsize * 2; len <= 65536; len *= 2) {
+	for (int len = 512; len <= 65536; len *= 2) {
 		char *p = malloc(len);
 		if (!p)
 			return 0;
-		if (pread(ctx->device_fd, p, len, (off_t)(blk * bsize)) == len &&
-		    xfs_verify_cksum(p, len, XFS_DIR3_DATA_CRC_OFF)) {
-			*full = p;
+		if (pread(ctx->device_fd, p, len, (off_t)byteoff) == len &&
+		    xfs_verify_cksum(p, len, crcoff)) {
+			if (full && len != bsize)
+				*full = p;
+			else
+				free(p);
 			return len;
 		}
 		free(p);
 	}
 	return 0;
+}
+
+/* A directory block: its size need not be a filesystem block. */
+int
+recover_prev_dir_len(recovery_context_t *ctx, char *buf, uint64_t byteoff, char **full)
+{
+	return prev_verified_len(ctx, buf, byteoff, XFS_DIR3_DATA_CRC_OFF, full);
+}
+
+/* A btree block: its length is the block size of its filesystem. */
+int
+recover_prev_crc_len(recovery_context_t *ctx, const char *buf, uint64_t byteoff, int crcoff)
+{
+	return prev_verified_len(ctx, buf, byteoff, crcoff, NULL);
 }
 
 /* Index (0-based) of the earlier filesystem with this UUID, creating it;
@@ -141,8 +159,8 @@ recover_prev_dinode(recovery_context_t *ctx, const struct xfs_dinode *dip,
 /* Sweep callback for a foreign-UUID metadata block (superblock, directory,
  * rmapbt or BMBT block). */
 void
-recover_prev_block(recovery_context_t *ctx, const void *buf, uint64_t linear,
-		   const uuid_t *uuid)
+recover_prev_block(recovery_context_t *ctx, const void *buf, uint64_t byteoff,
+		   const uuid_t *uuid, int blocklen)
 {
 	int k = recover_prev_uuid(ctx, uuid);
 	if (k < 0)
@@ -153,8 +171,10 @@ recover_prev_block(recovery_context_t *ctx, const void *buf, uint64_t linear,
 		libxfs_sb_from_disk(&sb, (struct xfs_dsb *)buf);
 		/* a backup SB sits at the start of one of its own AGs */
 		uint64_t agb = sb.sb_agblocks;
-		if (!p->have_sb && sb.sb_blocksize == ctx->mp->m_sb.sb_blocksize &&
-		    agb && linear % agb == 0 && linear / agb < sb.sb_agcount &&
+		uint64_t agbytes = agb * sb.sb_blocksize;
+		if (!p->have_sb && sb.sb_blocksize >= 512 && sb.sb_blocksize <= 65536 &&
+		    !(sb.sb_blocksize & (sb.sb_blocksize - 1)) &&
+		    agb && byteoff % agbytes == 0 && byteoff / agbytes < sb.sb_agcount &&
 		    sb.sb_agblklog <= 32 && (1ULL << sb.sb_agblklog) >= agb &&
 		    sb.sb_dblocks <= (uint64_t)sb.sb_agcount * agb) {
 			p->sb = sb;
@@ -162,7 +182,272 @@ recover_prev_block(recovery_context_t *ctx, const void *buf, uint64_t linear,
 		}
 		return;
 	}
-	push_u64(&p->blocks, &p->nblocks, &p->cap_blocks, linear);
+	if (blocklen)
+		p->blocklen[__builtin_ctz(blocklen)]++;
+	push_u64(&p->blocks, &p->nblocks, &p->cap_blocks, byteoff);
+}
+
+static uint32_t ilog2_ceil(uint64_t x);
+
+/* ─── Earlier V4 filesystems ───
+ * V4 blocks carry no UUID, inode number or CRC.  Under a V5 filesystem anything
+ * with a V4 magic is foreign.  Under a V4 filesystem they look like its own,
+ * so only a surviving superblock with another UUID and other geometry
+ * (mkfs chose another AG size, or the old backups would be overwritten and the
+ * geometry the same) moves them to the earlier filesystem. */
+int
+recover_prev_v4_applies(recovery_context_t *ctx)
+{
+	if ((ctx->flags & RECOV_FLAG_RAW_SCAN) && !(ctx->flags & RECOV_FLAG_RAW_TRUSTED_SB))
+		return 0;
+	return !ctx->cur_prev && xfs_sb_version_hascrc(&ctx->mp->m_sb);
+}
+
+static struct prev_fs *
+prev_v4_slot(recovery_context_t *ctx)
+{
+	for (int i = 0; i < ctx->nprev; i++)
+		if (ctx->prev[i].is_v4)
+			return &ctx->prev[i];
+	if (ctx->nprev == PREV_MAX_FS)
+		return NULL;
+	struct prev_fs *p = &ctx->prev[ctx->nprev++];
+	memset(p, 0, sizeof(*p));
+	p->is_v4 = 1;
+	return p;
+}
+
+void
+recover_prev_v4_dinode(recovery_context_t *ctx, uint64_t byteoff)
+{
+	struct prev_fs *p = prev_v4_slot(ctx);
+	if (!p)
+		return;
+	p->votes++;
+	p->v4_align |= byteoff;
+	push_u64(&p->dinodes, &p->ndinodes, &p->cap_dinodes, byteoff);
+}
+
+void
+recover_prev_v4_dirblock(recovery_context_t *ctx, uint64_t byteoff)
+{
+	struct prev_fs *p = ctx->cur_prev ? NULL : prev_v4_slot(ctx);
+	if (p)
+		push_u64(&p->blocks, &p->nblocks, &p->cap_blocks, byteoff);
+}
+
+/* A superblock copy of another V4 filesystem, at the start of one of its AGs? */
+int
+recover_prev_v4_sb(recovery_context_t *ctx, const void *buf, uint64_t byteoff)
+{
+	struct xfs_sb sb;
+	if (ctx->cur_prev || !recover_uuid_foreign(ctx, &((const struct xfs_dsb *)buf)->sb_uuid))
+		return 0;
+	libxfs_sb_from_disk(&sb, (struct xfs_dsb *)buf);
+	uint64_t agbytes = (uint64_t)sb.sb_agblocks * sb.sb_blocksize;
+	if (XFS_SB_VERSION_NUM(&sb) != XFS_SB_VERSION_4 ||
+	    sb.sb_blocksize < 512 || sb.sb_blocksize > 65536 ||
+	    (sb.sb_blocksize & (sb.sb_blocksize - 1)) ||
+	    sb.sb_inodesize < 256 || sb.sb_inodesize > 2048 ||
+	    (sb.sb_inodesize & (sb.sb_inodesize - 1)) ||
+	    !agbytes || byteoff % agbytes || byteoff / agbytes >= sb.sb_agcount ||
+	    sb.sb_agblklog > 32 || (1ULL << sb.sb_agblklog) < sb.sb_agblocks ||
+	    sb.sb_dblocks > (uint64_t)sb.sb_agcount * sb.sb_agblocks)
+		return 0;
+	struct prev_fs *p = prev_v4_slot(ctx);
+	if (p && !p->have_sb) {
+		p->sb = sb;
+		p->have_sb = 1;
+		memcpy(&p->uuid, &sb.sb_uuid, sizeof(uuid_t));
+	}
+	return 1;
+}
+
+/* Does this V4 directory use file-type bytes?  Without a superblock the entries
+ * tell: the tag at the end of each entry holds the entry's own offset.  Returns
+ * the number of entries; their inode numbers go to inos (up to max) if given. */
+static int
+v4_dir_entries(const unsigned char *b, int len, int ftype, uint64_t *inos, int max)
+{
+	int ok = 0;
+	for (int off = 16; off + 12 <= len; ) {
+		int tag0 = b[off] << 8 | b[off + 1];
+		if (tag0 == 0xffff) {
+			int skip = b[off + 2] << 8 | b[off + 3];
+			if (skip < 8 || skip % 8)
+				break;
+			off += skip;
+			continue;
+		}
+		int ent = (8 + 1 + b[off + 8] + !!ftype + 2 + 7) & ~7;
+		if (off + ent > len || (b[off + ent - 2] << 8 | b[off + ent - 1]) != off)
+			break;
+		if (inos && ok < max)
+			inos[ok] = get_unaligned_be64((void *)(b + off));
+		ok++;
+		off += ent;
+	}
+	return ok;
+}
+
+static int
+cmp_u64(const void *a, const void *b)
+{
+	uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b;
+	return x < y ? -1 : x > y;
+}
+
+#define V4_MAX_ENTRIES 20000
+#define V4_MAX_CAND    512
+
+/* How many of the inode numbers point at a dinode under this AG size?
+ * sorted[] holds the dinodes' byte offsets. */
+static uint64_t
+v4_score(const uint64_t *inos, size_t ninos, const uint64_t *sorted, size_t n,
+	 uint64_t agblocks, int blocklog, int inodelog)
+{
+	uint32_t agblklog = ilog2_ceil(agblocks);
+	uint32_t inopblog = blocklog - inodelog, bits = agblklog + inopblog;
+	uint64_t hits = 0;
+	if (bits >= 64)
+		return 0;
+	for (size_t i = 0; i < ninos; i++) {
+		uint64_t agno = inos[i] >> bits, agino = inos[i] & ((1ULL << bits) - 1);
+		uint64_t agbno = agino >> inopblog;
+		uint64_t byte = ((agno * agblocks + agbno) << blocklog) +
+			((agino & ((1ULL << inopblog) - 1)) << inodelog);
+		if (agbno < agblocks && bsearch(&byte, sorted, n, sizeof(*sorted), cmp_u64))
+			hits++;
+	}
+	return hits;
+}
+
+/* The AG size of a V4 filesystem whose superblocks are gone (mkfs zeroes the
+ * secondaries of the filesystem it replaces).  Directory entries name inodes
+ * and the dinodes are where the sweep found them: the right AG size connects
+ * the two.  Candidates are the sizes mkfs derives from the device size and the
+ * gaps between the groups of dinodes, as each AG has its inode chunks near its
+ * start.  Returns the AG size in blocks, 0 if nothing connects them. */
+static uint64_t
+v4_infer_agblocks(recovery_context_t *ctx, struct prev_fs *p, const uint64_t *off, size_t n,
+		  uint64_t devbytes, uint64_t prefer, int blocklog, int inodelog, uint64_t *score_out)
+{
+	uint64_t *sorted = malloc((n + 1) * sizeof(*sorted));
+	uint64_t *inos = malloc(V4_MAX_ENTRIES * sizeof(*inos));
+	uint64_t cand[V4_MAX_CAND], best = 0, best_score = 0;
+	char *buf = malloc(4096);
+	size_t ninos = 0;
+	int ncand = 0;
+	int with = 0, without = 0;
+
+	*score_out = 0;
+	if (!sorted || !inos || !buf || !n)
+		goto out;
+	memcpy(sorted, off, n * sizeof(*sorted));
+	qsort(sorted, n, sizeof(*sorted), cmp_u64);
+	for (size_t i = 0; i < p->nblocks && i < 200; i++)
+		if (pread(ctx->device_fd, buf, 4096, (off_t)p->blocks[i]) == 4096) {
+			with += v4_dir_entries((void *)buf, 4096, 1, NULL, 0);
+			without += v4_dir_entries((void *)buf, 4096, 0, NULL, 0);
+		}
+	for (size_t i = 0; i < p->nblocks && ninos < V4_MAX_ENTRIES; i++)
+		if (pread(ctx->device_fd, buf, 4096, (off_t)p->blocks[i]) == 4096) {
+			int got = v4_dir_entries((void *)buf, 4096, with > without,
+						 inos + ninos, V4_MAX_ENTRIES - ninos);
+			ninos += min(got, (int)(V4_MAX_ENTRIES - ninos));
+		}
+	uint64_t min_ag = (16ULL << 20) >> blocklog, blocks = devbytes >> blocklog;
+	/* first: a tie (AG sizes that are powers of two decode alike) keeps it */
+	if (prefer)
+		cand[ncand++] = prefer;
+	for (uint64_t k = 1; k <= 128 && ncand + 3 <= V4_MAX_CAND; k++) {
+		uint64_t a = blocks / k;
+		if (a < min_ag)
+			break;
+		cand[ncand++] = a;
+		cand[ncand++] = a + 1;
+	}
+	uint64_t group = sorted[0];
+	for (size_t i = 1; i < n && ncand < V4_MAX_CAND; i++) {
+		uint64_t gap = sorted[i] - sorted[i - 1];
+		if (gap >= (1ULL << 24)) {
+			/* start of another group of dinodes */
+			uint64_t a = (sorted[i] - group) >> blocklog;
+			if (a >= min_ag && a <= UINT32_MAX)
+				cand[ncand++] = a;
+			group = sorted[i];
+		}
+	}
+	for (int c = 0; c < ncand; c++) {
+		uint64_t sc = v4_score(inos, ninos, sorted, n, cand[c], blocklog, inodelog);
+		if (sc > best_score) {
+			best_score = sc;
+			best = cand[c];
+		}
+	}
+	*score_out = best_score;
+	if (best_score * 2 < ninos)
+		best = 0;
+out:
+	free(sorted);
+	free(inos);
+	free(buf);
+	return best;
+}
+
+/* Current V4 filesystem: the stale dinodes the sweep kept belong to the earlier
+ * one when a surviving superblock or the directory entries show other
+ * geometry. */
+void
+recover_prev_v4_take_hits(recovery_context_t *ctx)
+{
+	struct xfs_sb *cur = &ctx->mp->m_sb;
+	struct prev_fs *p = NULL;
+	for (int i = 0; i < ctx->nprev; i++)
+		if (ctx->prev[i].is_v4)
+			p = &ctx->prev[i];
+	if (!p || xfs_sb_version_hascrc(cur) ||
+	    ((ctx->flags & RECOV_FLAG_RAW_SCAN) && !(ctx->flags & RECOV_FLAG_RAW_TRUSTED_SB)))
+		return;
+	if (p->have_sb) {
+		if ((uint64_t)p->sb.sb_agblocks * p->sb.sb_blocksize ==
+		    (uint64_t)cur->sb_agblocks * cur->sb_blocksize &&
+		    p->sb.sb_blocksize == cur->sb_blocksize &&
+		    p->sb.sb_inodesize == cur->sb_inodesize)
+			return;
+	} else {
+		size_t m = 0;
+		uint64_t *off = malloc((ctx->dinode_hit_count + 1) * sizeof(*off)), sc = 0;
+		off_t devend = lseek(ctx->device_fd, 0, SEEK_END);
+		uint64_t devbytes = max((uint64_t)max(devend, (off_t)0), cur->sb_dblocks << cur->sb_blocklog);
+		for (size_t i = 0; off && i < ctx->dinode_hit_count; i++)
+			if (!ctx->dinode_hits[i].home)
+				off[m++] = ctx->dinode_hits[i].byteoff;
+		uint64_t a = off ? v4_infer_agblocks(ctx, p, off, m,
+			devbytes, cur->sb_agblocks, cur->sb_blocklog,
+			cur->sb_inodelog, &sc) : 0;
+		/* the current geometry connects them best: they are its own, unless
+		 * some lie past its end (same AG size, smaller filesystem) */
+		int past = 0;
+		for (size_t i = 0; off && i < m; i++)
+			past |= off[i] >= cur->sb_dblocks << cur->sb_blocklog;
+		free(off);
+		if (!a || (a == cur->sb_agblocks && !past))
+			return;
+		p->v4_agblocks = a;
+	}
+	size_t kept = 0;
+	for (size_t i = 0; i < ctx->dinode_hit_count; i++) {
+		struct dinode_hit *h = &ctx->dinode_hits[i];
+		if (!h->home && ((struct xfs_dinode *)h->raw)->di_version < 3) {
+			p->votes++;
+			push_u64(&p->dinodes, &p->ndinodes, &p->cap_dinodes, h->byteoff);
+			free(h->raw);
+		} else {
+			ctx->dinode_hits[kept++] = *h;
+		}
+	}
+	ctx->dinode_hit_count = kept;
 }
 
 static uint32_t
@@ -268,12 +553,56 @@ pick_geometry(const struct xfs_sb *sb, const uint64_t *ino, const uint64_t *off,
 	return cand[best].how;
 }
 
+/* The block size of an earlier filesystem.  Inode numbers and positions do not
+ * tell: they only fix the AG size in bytes.  A surviving superblock says so; the
+ * length a btree block's CRC covers is one block; else a regular file
+ * occupies size/blocksize blocks, which the dinodes vote on (small files fit
+ * any size, so ties go to the larger size; none at all keeps the current one). */
+static int
+prev_blocklog(recovery_context_t *ctx, struct prev_fs *p)
+{
+	int cur = ctx->mp->m_sb.sb_blocklog, best = -1;
+	uint64_t votes[17] = { 0 }, top = 0;
+	char *buf = malloc(p->isize);
+
+	if (p->have_sb)
+		return p->sb.sb_blocklog;
+	for (int l = 9; l <= 16; l++)
+		if (p->blocklen[l] > top) {
+			top = p->blocklen[l];
+			best = l;
+		}
+	if (best >= 0)
+		return best;
+	for (size_t i = 0; buf && i < p->ndinodes; i += max(p->ndinodes / 20000, (size_t)1)) {
+		const struct xfs_dinode *d = (const void *)buf;
+		if (pread(ctx->device_fd, buf, p->isize, (off_t)p->dinodes[i]) != p->isize ||
+		    !S_ISREG(be16_to_cpu(d->di_mode)) || d->di_format != XFS_DINODE_FMT_EXTENTS)
+			continue;
+		uint64_t size = be64_to_cpu(d->di_size), nblocks = be64_to_cpu(d->di_nblocks);
+		for (int l = 9; size && nblocks && l <= 16; l++)
+			votes[l] += ((size + (1ULL << l) - 1) >> l) == nblocks;
+	}
+	free(buf);
+	for (int l = 16; l >= 9; l--)
+		if (votes[l] > top) {
+			top = votes[l];
+			best = l;
+		}
+	return best >= 0 ? best : cur;
+}
+
 /* Choose the geometry of an earlier filesystem. */
 static const char *
-choose_geometry(recovery_context_t *ctx, struct prev_fs *p,
+choose_geometry(recovery_context_t *ctx, struct prev_fs *p, int blocklog,
 		uint32_t *agblocks_out, uint32_t *agblklog_out)
 {
 	struct xfs_sb sbc = ctx->mp->m_sb, *sb = &sbc;
+	uint64_t cur_agbytes = (uint64_t)sb->sb_agblocks * sb->sb_blocksize;
+	sb->sb_blocklog = blocklog;
+	sb->sb_blocksize = 1U << blocklog;
+	sb->sb_agblocks = cur_agbytes >> blocklog;
+	sb->sb_agblklog = ilog2_ceil(sb->sb_agblocks);
 	sb->sb_inodesize = p->isize;
 	sb->sb_inodelog = p->inodelog;
 	sb->sb_inopblog = sb->sb_blocklog - p->inodelog;
@@ -435,9 +764,19 @@ prev_parse_block(recovery_context_t *ctx, char *buf, uint64_t linear)
 	case XFS_DIR3_DATA_MAGIC:
 	case XFS_DIR3_BLOCK_MAGIC: {
 		char *full;
-		int len = recover_prev_dir_len(ctx, buf, linear, &full);
+		int len = recover_prev_dir_len(ctx, buf, linear * mp->m_sb.sb_blocksize, &full);
 		if (len)
 			recover_dir_process_len(ctx, full ? full : buf, len, agno, agbno);
+		free(full);
+		break;
+	}
+	case XFS_DIR2_DATA_MAGIC:
+	case XFS_DIR2_BLOCK_MAGIC: {
+		int len = mp->m_sb.sb_blocksize << mp->m_sb.sb_dirblklog;
+		char *full = malloc(len);
+		if (full && pread(ctx->device_fd, full, len,
+				  (off_t)(linear * mp->m_sb.sb_blocksize)) == len)
+			recover_dir_process_len(ctx, full, len, agno, agbno);
 		free(full);
 		break;
 	}
@@ -450,6 +789,44 @@ prev_parse_block(recovery_context_t *ctx, char *buf, uint64_t linear)
 	}
 }
 
+/* Describe an earlier V4 filesystem in pm: from its superblock, else what the
+ * sweep saw.  Its inode size comes from the alignment of its dinodes. */
+static void
+prev_v4_describe(recovery_context_t *ctx, struct prev_fs *p, struct xfs_mount *pm)
+{
+	struct xfs_sb *sb = &pm->m_sb;
+	int log = p->v4_align ? __builtin_ctzll(p->v4_align) : 8;
+	sb->sb_versionnum = (sb->sb_versionnum & ~XFS_SB_VERSION_NUMBITS) | XFS_SB_VERSION_4;
+	sb->sb_features_incompat = sb->sb_features_ro_compat = 0;
+	sb->sb_features_compat = sb->sb_features_log_incompat = 0;
+	sb->sb_features2 = sb->sb_bad_features2 = 0;
+	if (p->have_sb) {
+		sb->sb_versionnum = p->sb.sb_versionnum;
+		sb->sb_features2 = sb->sb_bad_features2 = p->sb.sb_features2;
+		sb->sb_dirblklog = p->sb.sb_dirblklog;
+		p->isize = p->sb.sb_inodesize;
+		p->inodelog = p->sb.sb_inodelog;
+		return;
+	}
+	/* xfs_info defaults: 4 KiB directory blocks */
+	sb->sb_dirblklog = sb->sb_blocklog < 12 ? 12 - sb->sb_blocklog : 0;
+	p->inodelog = log < 8 ? 8 : log > 11 ? 11 : log;
+	p->isize = 1 << p->inodelog;
+	/* the file-type byte decides how directory entries are laid out */
+	int with = 0, without = 0, len = 4096;
+	char *buf = malloc(len);
+	for (size_t i = 0; buf && i < p->nblocks && i < 100; i++) {
+		if (pread(ctx->device_fd, buf, len, (off_t)p->blocks[i]) != len)
+			continue;
+		with += v4_dir_entries((void *)buf, len, 1, NULL, 0);
+		without += v4_dir_entries((void *)buf, len, 0, NULL, 0);
+	}
+	free(buf);
+	if (with > without)
+		sb->sb_features2 = sb->sb_bad_features2 = XFS_SB_VERSION2_FTYPE;
+	sb->sb_versionnum |= XFS_SB_VERSION_MOREBITSBIT | XFS_SB_VERSION_DIRV2BIT;
+}
+
 int
 recover_phys_dinode_prev(recovery_context_t *ctx, struct xfs_dinode *dip,
 			 uint64_t byteoff);
@@ -459,21 +836,54 @@ recover_prev_fs_emit(recovery_context_t *ctx)
 {
 	struct xfs_mount *cur = ctx->mp;
 	int total = 0;
-	uint64_t bsize = cur->m_sb.sb_blocksize;
 
+	ctx->scan_bsize = cur->m_sb.sb_blocksize;
 	for (int k = 0; k < ctx->nprev; k++) {
 		struct prev_fs *p = &ctx->prev[k];
 		if (!p->votes)
 			continue;   /* no inode of it survived: nothing to anchor */
 		struct xfs_mount pm = *cur;
 		uint32_t agblocks, agblklog;
-		uint64_t dblocks = cur->m_sb.sb_dblocks;
-		const char *how = choose_geometry(ctx, p, &agblocks, &agblklog);
+		if (p->is_v4) {
+			p->isize = p->have_sb ? p->sb.sb_inodesize : p->v4_align ?
+				1 << min(max(__builtin_ctzll(p->v4_align), 8), 11) :
+				cur->m_sb.sb_inodesize;
+			p->inodelog = __builtin_ctz(p->isize);
+		}
+		int blocklog = prev_blocklog(ctx, p);
+		uint64_t bsize = 1ULL << blocklog;
+		/* it may have been larger than the current one */
+		off_t devend = lseek(ctx->device_fd, 0, SEEK_END);
+		uint64_t devbytes = max((uint64_t)max(devend, (off_t)0),
+					cur->m_sb.sb_dblocks * cur->m_sb.sb_blocksize);
+		uint64_t dblocks = devbytes >> blocklog;
+		const char *how;
+		if (p->is_v4) {
+			uint64_t sc = 0;
+			uint64_t a = p->have_sb ? p->sb.sb_agblocks : p->v4_agblocks;
+			how = p->have_sb ? "old superblock" : "directory entries";
+			if (!a)
+				a = v4_infer_agblocks(ctx, p, p->dinodes, p->ndinodes, devbytes,
+					(cur->m_sb.sb_agblocks * (uint64_t)cur->m_sb.sb_blocksize) >> blocklog,
+					blocklog, p->inodelog, &sc);
+			if (!a) {
+				a = ((uint64_t)cur->m_sb.sb_agblocks * cur->m_sb.sb_blocksize) >> blocklog;
+				how = "current";
+			}
+			agblocks = a;
+			agblklog = p->have_sb ? p->sb.sb_agblklog : ilog2_ceil(a);
+		} else {
+			how = choose_geometry(ctx, p, blocklog, &agblocks, &agblklog);
+		}
 		if (p->have_sb && agblocks == p->sb.sb_agblocks) {
 			dblocks = p->sb.sb_dblocks;
 			pm.m_sb.sb_features_incompat = p->sb.sb_features_incompat;
 			pm.m_sb.sb_features_ro_compat = p->sb.sb_features_ro_compat;
 		}
+		pm.m_sb.sb_blocklog = blocklog;
+		pm.m_sb.sb_blocksize = bsize;
+		pm.m_blkbb_log = blocklog - BBSHIFT;
+		pm.m_bsize = bsize >> BBSHIFT;
 		/* the earlier filesystem is V5 (it was found through V3 dinodes) */
 		pm.m_sb.sb_inodesize = p->isize;
 		pm.m_sb.sb_inodelog = p->inodelog;
@@ -489,6 +899,8 @@ recover_prev_fs_emit(recovery_context_t *ctx)
 					XFS_SB_FEAT_RO_COMPAT_RMAPBT | XFS_SB_FEAT_RO_COMPAT_REFLINK;
 			}
 		}
+		if (p->is_v4)
+			prev_v4_describe(ctx, p, &pm);
 		pm.m_sb.sb_agblocks = agblocks;
 		pm.m_sb.sb_agblklog = agblklog;
 		pm.m_sb.sb_dblocks = dblocks;
@@ -500,19 +912,18 @@ recover_prev_fs_emit(recovery_context_t *ctx)
 		pm.m_sb.sb_rbmino = pm.m_sb.sb_rsumino = NULLFSINO;
 		pm.m_sb.sb_uquotino = pm.m_sb.sb_gquotino = pm.m_sb.sb_pquotino = NULLFSINO;
 		fprintf(stderr, "previous filesystem %d: %zu dinodes, %zu metadata blocks; "
-			"geometry from %s: %u AGs x %u blocks\n", k + 1, p->ndinodes,
-			p->nblocks, how, pm.m_sb.sb_agcount, agblocks);
+			"geometry from %s: %u AGs x %u blocks of %llu bytes\n", k + 1, p->ndinodes,
+			p->nblocks, how, pm.m_sb.sb_agcount, agblocks, (unsigned long long)bsize);
 
 		struct ns_save s = { .mp = &pm, .dir_index = p->dir_index };
 		ns_swap(ctx, &s);
 		ctx->cur_prev = k + 1;
 		uint64_t before = ctx->stats.inodes_recovered;
 
-		char *buf = malloc(bsize);
+		char *buf = malloc(max(bsize, (uint64_t)p->isize));
 		for (size_t i = 0; buf && i < p->nblocks; i++)
-			if (pread(ctx->device_fd, buf, bsize, (off_t)(p->blocks[i] * bsize)) ==
-			    (ssize_t)bsize)
-				prev_parse_block(ctx, buf, p->blocks[i]);
+			if (pread(ctx->device_fd, buf, bsize, (off_t)p->blocks[i]) == (ssize_t)bsize)
+				prev_parse_block(ctx, buf, p->blocks[i] / bsize);
 		for (size_t i = 0; buf && i < p->ndinodes; i++) {
 			int isize = pm.m_sb.sb_inodesize;
 			if (pread(ctx->device_fd, buf, isize, (off_t)p->dinodes[i]) == isize)

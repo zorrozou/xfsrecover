@@ -997,36 +997,43 @@ block_is_zero(const void *buf, int bsize)
 /* V5 structures of an earlier filesystem (reformatted device) carry its
  * UUID; defer them to recover_prev_fs_emit.  Returns 1 if deferred. */
 static int
-prev_fs_block(recovery_context_t *ctx, char *buf, uint64_t blk)
+prev_fs_block(recovery_context_t *ctx, char *buf, uint64_t byteoff, int avail)
 {
-	int bsize = ctx->mp->m_sb.sb_blocksize;
 	const uuid_t *uuid;
-	int ok = 0;
+	int ok = 0, blocklen = 0;
 	char *full = NULL;
 
 	switch (be32_to_cpu(*(__be32 *)buf)) {
 	case XFS_SB_MAGIC:
 		uuid = &((struct xfs_dsb *)buf)->sb_uuid;
+		if (recover_prev_v4_sb(ctx, buf, byteoff))
+			return 1;
 		if (recover_uuid_foreign(ctx, uuid))
 			ok = xfs_verify_cksum(buf, 512, XFS_SB_CRC_OFF) ||
-			     xfs_verify_cksum(buf, min(4096, bsize), XFS_SB_CRC_OFF);
+			     (avail >= 4096 && xfs_verify_cksum(buf, 4096, XFS_SB_CRC_OFF));
 		break;
 	case XFS_DIR3_DATA_MAGIC:
 	case XFS_DIR3_BLOCK_MAGIC:
 		uuid = &((struct xfs_dir3_data_hdr *)buf)->hdr.uuid;
 		if (recover_uuid_foreign(ctx, uuid))
-			ok = recover_prev_dir_len(ctx, buf, blk, &full) != 0;
+			ok = recover_prev_dir_len(ctx, buf, byteoff, &full) != 0;
 		free(full);
 		break;
+	case XFS_DIR2_DATA_MAGIC:
+	case XFS_DIR2_BLOCK_MAGIC:
+		/* No owner in it.  Kept for an earlier V4 filesystem as well; a
+		 * V5 filesystem cannot have written it. */
+		recover_prev_v4_dirblock(ctx, byteoff);
+		return recover_prev_v4_applies(ctx);
 	case XFS_RMAP_CRC_MAGIC:
 		uuid = &((struct xfs_btree_block *)buf)->bb_u.s.bb_uuid;
-		ok = recover_uuid_foreign(ctx, uuid) &&
-		     xfs_verify_cksum(buf, bsize, XFS_BTREE_SBLOCK_CRC_OFF);
+		if (recover_uuid_foreign(ctx, uuid))
+			ok = blocklen = recover_prev_crc_len(ctx, buf, byteoff, XFS_BTREE_SBLOCK_CRC_OFF);
 		break;
 	case XFS_BMAP_CRC_MAGIC:
 		uuid = &((struct xfs_btree_block *)buf)->bb_u.l.bb_uuid;
-		ok = recover_uuid_foreign(ctx, uuid) &&
-		     xfs_verify_cksum(buf, bsize, XFS_BTREE_LBLOCK_CRC_OFF);
+		if (recover_uuid_foreign(ctx, uuid))
+			ok = blocklen = recover_prev_crc_len(ctx, buf, byteoff, XFS_BTREE_LBLOCK_CRC_OFF);
 		break;
 	default:
 		return 0;
@@ -1035,7 +1042,7 @@ prev_fs_block(recovery_context_t *ctx, char *buf, uint64_t blk)
 	 * through the normal parsers like any other block. */
 	if (!ok || recover_prev_uuid(ctx, uuid) < 0)
 		return 0;
-	recover_prev_block(ctx, buf, blk, uuid);
+	recover_prev_block(ctx, buf, byteoff, uuid, blocklen);
 	return 1;
 }
 
@@ -1064,9 +1071,12 @@ sweep_block(recovery_context_t *ctx, struct sweep_state *st, char *buf,
 	if (be16_to_cpu(*(__be16 *)buf) == XFS_DINODE_MAGIC) {
 		/* an earlier V5 filesystem may have used a different inode size:
 		 * dinodes are at least 256 bytes, so probe at that granularity */
-		int step = isize;
-		if (((const struct xfs_dinode *)buf)->di_version == 3 &&
-		    recover_dinode_v3_size((const void *)buf, bsize) != isize)
+		int step = isize, version = ((const struct xfs_dinode *)buf)->di_version;
+		if (version == 3 && recover_dinode_v3_size((const void *)buf, bsize) != isize)
+			step = 256;
+		/* no CRC to tell the size of an earlier V4 filesystem's inodes */
+		if (version < 3 && step > 256 && bsize >= 512 &&
+		    be16_to_cpu(*(__be16 *)(buf + 256)) == XFS_DINODE_MAGIC)
 			step = 256;
 		for (int pos = 0; pos + (step < isize ? step : isize) <= bsize; pos += step)
 			if (be16_to_cpu(*(__be16 *)(buf + pos)) == XFS_DINODE_MAGIC)
@@ -1074,7 +1084,10 @@ sweep_block(recovery_context_t *ctx, struct sweep_state *st, char *buf,
 					blk * bsize + pos);
 		return;
 	}
-	if (prev_fs_block(ctx, buf, blk))
+	/* An earlier filesystem with smaller blocks has metadata inside ours. */
+	for (int off = 512; off < bsize; off += 512)
+		prev_fs_block(ctx, buf + off, blk * bsize + off, bsize - off);
+	if (prev_fs_block(ctx, buf, blk * bsize, bsize))
 		return;
 	ctx->in_free_space = 1;
 	process_free_block(ctx, buf, blk / mp->m_sb.sb_agblocks,
@@ -1201,6 +1214,15 @@ pass3_free_space(recovery_context_t *ctx)
 		fprintf(stderr, "Pass 3: AG %u free-space btree unreadable; sweeping whole AG\n",
 			agno);
 		range_list_add(&ctx->scan_space, ag_start, ag_len);
+	}
+	/* mkfs on part of the device: an earlier, larger filesystem left its
+	 * inodes and data in the rest. */
+	off_t devend = lseek(ctx->device_fd, 0, SEEK_END);
+	uint64_t devblocks = devend > 0 ? (uint64_t)devend / mp->m_sb.sb_blocksize : 0;
+	if (devblocks > mp->m_sb.sb_dblocks) {
+		fprintf(stderr, "Pass 3: the device continues %llu blocks past the filesystem; "
+			"sweeping them too\n", (unsigned long long)(devblocks - mp->m_sb.sb_dblocks));
+		range_list_add(&ctx->scan_space, mp->m_sb.sb_dblocks, devblocks - mp->m_sb.sb_dblocks);
 	}
 	range_list_normalize(&ctx->scan_space);
 	for (size_t i = 0; i < ctx->scan_space.n; i++)

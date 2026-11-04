@@ -192,9 +192,13 @@ struct prev_fs {
 	uuid_t   uuid;
 	uint64_t votes;               /* dinodes seen with this UUID */
 	uint64_t *dinodes; size_t ndinodes, cap_dinodes;   /* byte offsets */
-	uint64_t *blocks;  size_t nblocks,  cap_blocks;    /* linear blocks */
+	uint64_t *blocks;  size_t nblocks,  cap_blocks;    /* byte offsets */
+	uint64_t blocklen[17];           /* btree blocks seen per log2(CRC-covered length) */
 	struct xfs_sb sb; int have_sb;   /* a surviving old superblock */
 	int isize, inodelog;             /* its inode size (from dinode CRCs) */
+	int is_v4;                       /* V4: no UUID in its blocks, one slot for all */
+	uint64_t v4_align;               /* OR of the V4 dinodes' offsets: gives the inode size */
+	uint64_t v4_agblocks;            /* AG size inferred from its directory entries */
 	struct ino_lsn_map dir_index;    /* names in this fs's inode space */
 };
 
@@ -295,6 +299,8 @@ typedef struct {
 	/* Earlier filesystems found on the device (recover_prevfs.c).
 	 * cur_prev is 1..n while one of them is being reconstructed. */
 	struct prev_fs  prev[PREV_MAX_FS];
+	uint32_t        scan_bsize;  /* block size of scan_space and claims: an earlier
+				      * filesystem being rebuilt may use another one */
 	int             nprev, cur_prev;
 	unsigned        ag_headers_bad;  /* AGs with unreadable AGF/AGI (Pass 1) */
 	/* M8 — checkpoint state.  Each completed pass is recorded so
@@ -398,12 +404,18 @@ int  recover_evidence_emit(recovery_context_t *ctx);
 /* recover_prevfs.c — earlier (reformatted-over) filesystem on the device */
 int  recover_uuid_foreign(recovery_context_t *ctx, const uuid_t *uuid);
 int  recover_prev_uuid(recovery_context_t *ctx, const uuid_t *uuid);
-int  recover_prev_dir_len(recovery_context_t *ctx, char *buf, uint64_t blk, char **full);
+int  recover_prev_dir_len(recovery_context_t *ctx, char *buf, uint64_t byteoff, char **full);
+int  recover_prev_crc_len(recovery_context_t *ctx, const char *buf, uint64_t byteoff, int crcoff);
+int  recover_prev_v4_applies(recovery_context_t *ctx);
+void recover_prev_v4_dinode(recovery_context_t *ctx, uint64_t byteoff);
+void recover_prev_v4_dirblock(recovery_context_t *ctx, uint64_t byteoff);
+int  recover_prev_v4_sb(recovery_context_t *ctx, const void *buf, uint64_t byteoff);
+void recover_prev_v4_take_hits(recovery_context_t *ctx);
 void recover_prev_dinode(recovery_context_t *ctx, const struct xfs_dinode *dip,
 			 uint64_t byteoff, int isize);
 int  recover_dinode_v3_size(const struct xfs_dinode *dip, int avail);
-void recover_prev_block(recovery_context_t *ctx, const void *buf, uint64_t linear,
-			const uuid_t *uuid);
+void recover_prev_block(recovery_context_t *ctx, const void *buf, uint64_t byteoff,
+			const uuid_t *uuid, int blocklen);
 int  recover_prev_fs_emit(recovery_context_t *ctx);
 int  recover_raw_infer_geometry(recovery_context_t *ctx);
 void recover_prev_free(recovery_context_t *ctx);

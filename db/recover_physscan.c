@@ -168,6 +168,11 @@ recover_dinode_hit(recovery_context_t *ctx, const void *buf, uint64_t byteoff)
 	const struct xfs_dinode *dip = buf;
 	int isize = ctx->mp->m_sb.sb_inodesize, bsize = ctx->mp->m_sb.sb_blocksize;
 
+	/* a V5 filesystem has no older dinodes of its own */
+	if (dip->di_version < 3 && recover_prev_v4_applies(ctx)) {
+		recover_prev_v4_dinode(ctx, byteoff);
+		return;
+	}
 	if (dip->di_version == 3 && recover_uuid_foreign(ctx, &dip->di_uuid)) {
 		int sz = recover_dinode_v3_size(dip, bsize - byteoff % bsize);
 		if (sz) {
@@ -203,16 +208,20 @@ recover_free_run(recovery_context_t *ctx, uint64_t blk, uint64_t len)
 	size_t lo = 0, hi = rl->n;
 	if (ctx->flags & RECOV_FLAG_RAW_SCAN)
 		return len;
+	/* scan_space uses the current filesystem's blocks; while an earlier
+	 * filesystem is being rebuilt blk and len may be in its own. */
+	uint64_t bs = ctx->mp->m_sb.sb_blocksize, unit = ctx->scan_bsize ? ctx->scan_bsize : bs;
+	uint64_t at = blk * bs / unit;
 	while (lo < hi) {
 		size_t mid = (lo + hi) / 2;
-		if (rl->r[mid].start + rl->r[mid].len <= blk)
+		if (rl->r[mid].start + rl->r[mid].len <= at)
 			lo = mid + 1;
 		else
 			hi = mid;
 	}
-	if (lo == rl->n || rl->r[lo].start > blk)
+	if (lo == rl->n || rl->r[lo].start > at)
 		return 0;
-	return min(len, rl->r[lo].start + rl->r[lo].len - blk);
+	return min(len, ((rl->r[lo].start + rl->r[lo].len) * unit - blk * bs) / bs);
 }
 
 /* Data of a deleted file can only survive in blocks that are still free:
@@ -490,6 +499,7 @@ recover_phys_scan(recovery_context_t *ctx)
 		phys_scan_log(ctx);
 	else if (!(ctx->flags & RECOV_FLAG_RAW_TRUSTED_SB))
 		recover_raw_infer_geometry(ctx);
+	recover_prev_v4_take_hits(ctx);
 	size_t n = ctx->dinode_hit_count, kept = 0;
 	qsort(ctx->dinode_hits, n, sizeof(*ctx->dinode_hits), hit_cmp_ino);
 	for (size_t i = 0; i < n; i++) {

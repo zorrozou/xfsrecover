@@ -110,12 +110,26 @@ dir_lookup_name(recovery_context_t *ctx, xfs_ino_t ino)
 
 /* ─── M6: claim-extent dedup ─── */
 
+/* Convert a block range of the filesystem in ctx->mp to the block size of the
+ * claim bitmap, covering every block it touches. */
+static void
+claim_range(recovery_context_t *ctx, uint64_t *start, uint64_t *len)
+{
+	uint64_t bs = ctx->mp->m_sb.sb_blocksize, unit = ctx->scan_bsize;
+	if (!unit || unit == bs || !*len)
+		return;
+	uint64_t first = *start * bs / unit, end = ((*start + *len) * bs + unit - 1) / unit;
+	*start = first;
+	*len = end - first;
+}
+
 int
 recover_claim_extent(recovery_context_t *ctx,
 		     xfs_fsblock_t start, xfs_filblks_t len, xfs_ino_t owner)
 {
 	(void)owner;
 	if (len == 0) return 1;
+	claim_range(ctx, &start, &len);
 	if (bitmap_test_any(&ctx->claims, start, len))
 		return 0;
 	bitmap_set(&ctx->claims, start, len);
@@ -125,12 +139,14 @@ recover_claim_extent(recovery_context_t *ctx,
 void
 recover_claim_force(recovery_context_t *ctx, uint64_t start, uint64_t len)
 {
+	claim_range(ctx, &start, &len);
 	bitmap_set(&ctx->claims, start, len);
 }
 
 void
 recover_unclaim_extent(recovery_context_t *ctx, uint64_t start, uint64_t len)
 {
+	claim_range(ctx, &start, &len);
 	bitmap_clear(&ctx->claims, start, len);
 }
 

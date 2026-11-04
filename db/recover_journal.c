@@ -813,7 +813,8 @@ emit_prior_version(recovery_context_t *ctx, struct jinj_bucket *bucket)
  * replay the log and free the file, so treat it as deleted when the newest
  * committed core for that inode is newer than the disk flush LSN (V5) and
  * unlinks/frees/reincarnates it.  V4 inodes carry no LSN; only a core of
- * the same generation with nlink == 0 or mode == 0 is conclusive there.
+ * the same generation with nlink == 0, or the freed core (mode 0, generation
+ * + 1), is conclusive there.
  * Returns the number of inodes revoked from the live set. */
 static int
 journal_revoke_unlinked(recovery_context_t *ctx)
@@ -845,7 +846,10 @@ journal_revoke_unlinked(recovery_context_t *ctx)
 			if (last->di_lsn <= disk_lsn ||
 			    (!dead && bk->generation == live_gen))
 				continue;
-		} else if (!dead || bk->generation != live_gen) {
+		} else if (!dead || (bk->generation != live_gen &&
+				     bk->generation != live_gen + 1)) {
+			/* freeing an inode bumps its generation: the freed core
+			 * of this incarnation carries live_gen + 1 */
 			continue;
 		}
 		recover_live_revoke(ctx, ino);

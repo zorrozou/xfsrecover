@@ -16,11 +16,13 @@ MKFS[6.8.0-149]="-m crc=1,finobt=1,rmapbt=1,reflink=1,bigtime=1,inobtcount=1 -i 
 mkdir -p "$W"
 printf "%-12s %-11s %-4s %-4s %-9s %-6s %s\n" kernel action mode rc exact paths channels
 for v in "${VERS[@]}"; do
-	[ -f "$K/$v/initrd" ] || bash "$(dirname "$0")/build_initrd.sh" "$K" "$v" > /dev/null
-	for act in rm_umount rm_crash rm_remount; do
+	# rebuild when the action list in build_initrd.sh is newer than the image
+	[ -f "$K/$v/initrd" ] && [ "$K/$v/initrd" -nt "$(dirname "$0")/build_initrd.sh" ] ||
+		bash "$(dirname "$0")/build_initrd.sh" "$K" "$v" > /dev/null
+	for act in ${ACTIONS:-rm_umount rm_crash rm_remount trunc_umount}; do
 		d=$W/$v-$act; sudo rm -rf "$d"; mkdir -p "$d/m"
 		truncate -s 1G "$d/img"
-		mkfs.xfs -q -f ${MKFS[$v]} "$d/img" 2> "$d/mkfs.err" || { echo "$v mkfs failed: $(head -1 "$d/mkfs.err")"; continue; }
+		mkfs.xfs -q -f ${MKFS_OVERRIDE:-${MKFS[$v]}} "$d/img" 2> "$d/mkfs.err" || { echo "$v mkfs failed: $(head -1 "$d/mkfs.err")"; continue; }
 		sudo mount -o loop "$d/img" "$d/m"; sudo chmod 777 "$d/m"
 		python3 - "$d/m" <<'PY'
 import os, random, sys
@@ -56,7 +58,8 @@ for e in m["entries"]:
     if os.path.isfile(p):
         h = hashlib.sha256(open(p, "rb").read()).hexdigest()
         if h in orig and h not in got:
-            got.add(h); paths += e.get("tree") == "tree/" + orig[h]
+            # truncated files come back as <path>.prior next to the live one
+            got.add(h); paths += e.get("tree") in ("tree/" + orig[h], "tree/" + orig[h] + ".prior")
 ch = ",".join("%s=%d" % (k.split("_")[0], v) for k, v in m["stats"]["channels"].items() if v and k[:2] in ("C1", "C4", "C5", "C8"))
 print("%d/%d %d %s" % (len(got), len(orig), paths, ch or "-"))
 PY

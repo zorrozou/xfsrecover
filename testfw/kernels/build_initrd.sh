@@ -37,6 +37,7 @@ case $action in
 rm_umount)  rm -rf /mnt/tree; sync; sleep 20; umount /mnt ;;
 rm_crash)   rm -rf /mnt/tree; sync; echo b > /proc/sysrq-trigger ;;
 rm_remount) rm -rf /mnt/tree; umount /mnt; mount -t xfs /dev/vda /mnt; sleep 10; umount /mnt ;;
+trunc_umount) for f in /mnt/tree/*/*; do : > "$f"; done; sync; sleep 20; umount /mnt ;;
 esac
 echo "XR: DONE"
 sync; poweroff -f

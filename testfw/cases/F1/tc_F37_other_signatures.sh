@@ -21,7 +21,12 @@ for d in range(20):
         open(f"{p}/f{i}", "wb").write(b)
         o.write(f"dir{d:02d}/f{i}\t{hashlib.sha256(b).hexdigest()}\n")
 PY
-	sync; sudo umount "$M"
+	sync
+	# 每个文件数据所在的最小扇区（overwrite 用来算应恢复的文件）
+	( cd "$M" && for f in dir*/f*; do
+		printf '%s\t%s\n' "$f" "$(sudo xfs_bmap "$f" | awk -F'[ :.]+' 'NR>1 && $3 != "hole" { if (!m || $4 < m) m = $4 } END { print m+0 }')"
+	done ) > "$W/$n.pos"
+	sudo umount "$M"
 	eval "$@" >/dev/null 2>&1
 	sudo "$TOOL" -q -o "$W/o_$n" "$LO" > "$W/o_$n.log" 2>&1; local rc=$?
 	set -- $(sudo python3 - "$W/o_$n" "$W/$n.gt" <<'PY'
@@ -48,8 +53,23 @@ one ntfs    400 400 'sudo mkfs.ntfs -Q -F $LO'
 # LUKS2 头部 16 MiB 覆盖了第一个 AG 的 inode 和目录：只剩内容
 command -v cryptsetup >/dev/null && one luks 300 0 \
 	'echo -n testpass12345 | sudo cryptsetup luksFormat -q --pbkdf pbkdf2 --pbkdf-force-iterations 1000 $LO -'
-# 开头 300 MiB 被写入（如误把镜像 dd 到这块盘）
-one overwrite 280 0 'sudo dd if=/dev/urandom of=$LO bs=1M count=300 conv=notrunc'
+# 开头 300 MiB 被写入（如误把镜像 dd 到这块盘）：数据全在被写区域之外的文件都要恢复。
+# 应恢复的数量随分配位置在 270–300 之间变化，所以按位置计算
+one overwrite 0 0 'sudo dd if=/dev/urandom of=$LO bs=1M count=300 conv=notrunc'
+want=$(awk -F'\t' -v lim=$((300 * 2048)) '$2 >= lim' "$W/overwrite.pos" | wc -l)
+got=$(sudo python3 - "$W/o_overwrite" "$W/overwrite.gt" "$W/overwrite.pos" <<'PY'
+import hashlib, os, sys
+out, gt, pos = sys.argv[1:4]
+h = dict(l.split() for l in open(gt))
+outside = [l.split()[0] for l in open(pos) if int(l.split()[1]) >= 300 * 2048]
+got = set()
+for b, _, fs in os.walk(out + "/files"):
+    for f in fs: got.add(hashlib.sha256(open(os.path.join(b, f), "rb").read()).hexdigest())
+print(sum(h[n] in got for n in outside))
+PY
+)
+if [ "$got" = "$want" ] && [ "$want" -gt 200 ]; then echo "[f37] PASS: overwrite 被写区域之外 $got/$want"; pass=$((pass+1))
+else echo "[f37] FAIL: overwrite 被写区域之外 $got/$want"; fail=$((fail+1)); fi
 # 重新分区，新分区上建 ext4：ext4 元数据覆盖少量文件数据（实测 396 个）
 one repart  390 390 'sudo sgdisk -o -n1:2048:+500M $LO && sudo partprobe $LO && sudo mkfs.ext4 -q -E nodiscard ${LO}p1'
 echo "[f37] $pass passed, $fail failed"

@@ -57,6 +57,8 @@ for l in open(gt):
     if b < lo or a >= hi:
         want += 1
         ok += h in sound
+        if h not in sound:
+            print("missing outside:", name, a, b, file=sys.stderr)
 # 错误区内的文件：内容不可能完整，清单中不能有未标 PARTIAL 但内容不对的输出
 for e in json.load(open(out + "/manifest.json"))["entries"]:
     if e.get("type", "") == "C4" and e.get("status") != "PARTIAL":
@@ -81,6 +83,10 @@ A=$((AGB * 8)); errmap aghdr $A 256
 check "AG 头坏块：不崩溃，退出码 2" "$RC" 2
 set -- $(grade "$W/o_aghdr" $A 256)
 check "AG 头坏块：错误区外全部一致（应有 $2）" "$1" "$2"
+
+# 紧挨坏块的文件：页缓存按大页读，一个坏扇区会让同一页里的好块也读失败；
+# 逐块重试改用直接 I/O 后应完整读出，且不标 PARTIAL
+check "AG 头坏块：紧挨错误区的文件不标 PARTIAL" "$(sudo grep -c '"tree": "tree/d01/f0"' "$W/o_aghdr/manifest.json") $(sudo grep '"tree": "tree/d01/f0"' "$W/o_aghdr/manifest.json" | grep -c PARTIAL)" "1 0"
 
 # 3. 日志开头坏块：记录丢失，只能靠其他通道，不能崩溃
 errmap log "$LOGS" 2048

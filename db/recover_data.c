@@ -4,8 +4,32 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <unistd.h>
+#include <string.h>
 
 #define PREFETCH_BYTES (8U << 20)
+
+/* Read one block again, bypassing the page cache.  A failed buffered read
+ * fails the whole page-cache folio, which can be many blocks around one bad
+ * sector, so good blocks next to a bad one read as errors.  The direct
+ * descriptors are opened on first use and kept for the rest of the run. */
+static ssize_t
+pread_direct(recovery_context_t *ctx, int rt, char *dst, size_t n, off_t off)
+{
+	static int fds[2] = { -2, -2 };
+	static char *aligned;
+	const char *path = rt ? ctx->rtdevice_path : ctx->device_path;
+	if (fds[rt] == -2)
+		fds[rt] = path ? open(path, O_RDONLY | O_DIRECT) : -1;
+	if (fds[rt] < 0 || n > 65536 || off % 512 ||
+	    (!aligned && posix_memalign((void **)&aligned, 4096, 65536)))
+		return -1;
+	size_t len = (n + 511) & ~(size_t)511;
+	ssize_t got = pread(fds[rt], aligned, len, off);
+	if (got < (ssize_t)n)
+		return -1;
+	memcpy(dst, aligned, n);
+	return n;
+}
 
 /* Ask the kernel to start reading the first data of a file that will be
  * copied soon (callers walk candidates in device order). */
@@ -110,11 +134,13 @@ recover_write_inode_data(recovery_context_t *ctx, recovered_inode_t *ri, int fd)
 			if (got != (ssize_t)len) {
 				/* Salvage block by block; unreadable blocks stay holes
 				 * and are not counted as recovered. */
-				partial = 1;
 				good = 0;
 				for (size_t b = 0; b < len; b += bsize) {
 					size_t n = min((size_t)bsize, len - b);
-					ssize_t r = pread(dev, buf + b, n, linear * bsize + copied + b);
+					off_t at = linear * bsize + copied + b;
+					ssize_t r = pread(dev, buf + b, n, at);
+					if (r != (ssize_t)n)
+						r = pread_direct(ctx, ri->is_rt, buf + b, n, at);
 					if (r < 0)
 						recover_read_errors++;
 					if (r == (ssize_t)n)
@@ -122,6 +148,8 @@ recover_write_inode_data(recovery_context_t *ctx, recovered_inode_t *ri, int fd)
 					else
 						memset(buf + b, 0, n);
 				}
+				if (good != len)
+					partial = 1;
 			}
 			if (write_all(fd, buf, len) < 0) {
 				free(buf);

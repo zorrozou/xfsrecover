@@ -1016,7 +1016,7 @@ prev_fs_block(recovery_context_t *ctx, char *buf, uint64_t byteoff, int avail)
 	case XFS_DIR3_BLOCK_MAGIC:
 		uuid = &((struct xfs_dir3_data_hdr *)buf)->hdr.uuid;
 		if (recover_uuid_foreign(ctx, uuid))
-			ok = recover_prev_dir_len(ctx, buf, byteoff, &full) != 0;
+			ok = recover_prev_dir_len(ctx, buf, avail, byteoff, &full) != 0;
 		free(full);
 		break;
 	case XFS_DIR2_DATA_MAGIC:
@@ -1028,12 +1028,12 @@ prev_fs_block(recovery_context_t *ctx, char *buf, uint64_t byteoff, int avail)
 	case XFS_RMAP_CRC_MAGIC:
 		uuid = &((struct xfs_btree_block *)buf)->bb_u.s.bb_uuid;
 		if (recover_uuid_foreign(ctx, uuid))
-			ok = blocklen = recover_prev_crc_len(ctx, buf, byteoff, XFS_BTREE_SBLOCK_CRC_OFF);
+			ok = blocklen = recover_prev_crc_len(ctx, buf, avail, byteoff, XFS_BTREE_SBLOCK_CRC_OFF);
 		break;
 	case XFS_BMAP_CRC_MAGIC:
 		uuid = &((struct xfs_btree_block *)buf)->bb_u.l.bb_uuid;
 		if (recover_uuid_foreign(ctx, uuid))
-			ok = blocklen = recover_prev_crc_len(ctx, buf, byteoff, XFS_BTREE_LBLOCK_CRC_OFF);
+			ok = blocklen = recover_prev_crc_len(ctx, buf, avail, byteoff, XFS_BTREE_LBLOCK_CRC_OFF);
 		break;
 	default:
 		return 0;
@@ -1130,9 +1130,9 @@ recover_sweep_space(recovery_context_t *ctx)
 	for (size_t i = 0; i < ctx->scan_space.n; i++)
 		total += ctx->scan_space.r[i].len;
 
-	uint64_t bad_run = 0;
 	for (size_t i = 0; i < ctx->scan_space.n; i++) {
 		struct sweep_state st = { 0 };
+		uint64_t bad_run = 0;
 		uint64_t start = ctx->scan_space.r[i].start;
 		uint64_t end = start + ctx->scan_space.r[i].len;
 		for (uint64_t blk = start; blk < end; ) {

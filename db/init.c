@@ -343,8 +343,12 @@ run_through(char **argv, int devarg, const char *dev, char *mapped,
 		_exit(127);
 	}
 	int st = 1;
-	if (pid > 0)
-		waitpid(pid, &st, 0);
+	/* Ctrl-C stops the child, which finishes its output; the mapping must
+	 * still be removed afterwards */
+	signal(SIGINT, SIG_IGN);
+	signal(SIGTERM, SIG_IGN);
+	while (pid > 0 && waitpid(pid, &st, 0) < 0 && errno == EINTR)
+		;
 	if (system(cleanup))
 		fprintf(stderr, "%s: cleanup failed: %s\n", progname, cleanup);
 	int rc = WIFEXITED(st) ? WEXITSTATUS(st) : 1;
@@ -360,16 +364,21 @@ run_on_headcut(char **argv, int devarg, const char *dev, uint64_t cut, uint64_t 
 	char name[64], mapped[96], cmd[512], cleanup[512], loopdev[64] = "";
 	const char *under = dev;
 	struct stat st;
-	int ok = !strchr(dev, '\'') && !stat(dev, &st);
+	int ok = !strpbrk(dev, "' \t\n") && !stat(dev, &st);
 
 	/* device-mapper maps block devices only */
 	if (ok && S_ISREG(st.st_mode)) {
 		snprintf(cmd, sizeof(cmd), "losetup -r -f --show '%s'", dev);
 		FILE *p = popen(cmd, "r");
 		ok = p && fgets(loopdev, sizeof(loopdev), p) && loopdev[0] == '/';
-		if (p && pclose(p))
-			ok = 0;
 		loopdev[strcspn(loopdev, "\n")] = 0;
+		if (p && pclose(p) && ok) {
+			snprintf(cmd, sizeof(cmd), "losetup -d %s", loopdev);
+			if (system(cmd)) {}
+			ok = 0;
+		}
+		if (!ok)
+			loopdev[0] = 0;
 		under = loopdev;
 	}
 	snprintf(name, sizeof(name), "xfsrecover_%d", (int)getpid());
@@ -384,6 +393,11 @@ run_on_headcut(char **argv, int devarg, const char *dev, uint64_t cut, uint64_t 
 			(unsigned long long)(cut >> 9), (unsigned long long)(cut >> 9),
 			(unsigned long long)(dev_bytes >> 9), under);
 	if (!dm || pclose(dm)) {
+		if (loopdev[0]) {
+			snprintf(cmd, sizeof(cmd), "losetup -d %s", loopdev);
+			if (system(cmd))
+				fprintf(stderr, "%s: could not detach %s\n", progname, loopdev);
+		}
 		fprintf(stderr, "%s: the filesystem starts %llu bytes before this device, but "
 			"no device-mapper device could be set up (run as root, install dmsetup)\n",
 			progname, (unsigned long long)cut);

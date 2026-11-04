@@ -169,7 +169,10 @@ recover_dinode_hit(recovery_context_t *ctx, const void *buf, uint64_t byteoff)
 	int isize = ctx->mp->m_sb.sb_inodesize, bsize = ctx->mp->m_sb.sb_blocksize;
 
 	/* a V5 filesystem has no older dinodes of its own */
-	if (dip->di_version < 3 && recover_prev_v4_applies(ctx)) {
+	if ((dip->di_version == 1 || dip->di_version == 2) && recover_prev_v4_applies(ctx)) {
+		if (dip->di_format > XFS_DINODE_FMT_BTREE ||
+		    !(be16_to_cpu(dip->di_mode) & S_IFMT))
+			return;
 		recover_prev_v4_dinode(ctx, byteoff);
 		return;
 	}

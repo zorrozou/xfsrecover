@@ -404,8 +404,9 @@ int  recover_evidence_emit(recovery_context_t *ctx);
 /* recover_prevfs.c — earlier (reformatted-over) filesystem on the device */
 int  recover_uuid_foreign(recovery_context_t *ctx, const uuid_t *uuid);
 int  recover_prev_uuid(recovery_context_t *ctx, const uuid_t *uuid);
-int  recover_prev_dir_len(recovery_context_t *ctx, char *buf, uint64_t byteoff, char **full);
-int  recover_prev_crc_len(recovery_context_t *ctx, const char *buf, uint64_t byteoff, int crcoff);
+int  recover_prev_dir_len(recovery_context_t *ctx, char *buf, int avail, uint64_t byteoff, char **full);
+int  recover_prev_crc_len(recovery_context_t *ctx, const char *buf, int avail, uint64_t byteoff,
+			  int crcoff);
 int  recover_prev_v4_applies(recovery_context_t *ctx);
 void recover_prev_v4_dinode(recovery_context_t *ctx, uint64_t byteoff);
 void recover_prev_v4_dirblock(recovery_context_t *ctx, uint64_t byteoff);

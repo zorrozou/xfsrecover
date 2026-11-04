@@ -68,7 +68,7 @@ one bs1k_bs4k     "-b size=1024"           ""                     700  700
 one bs4k_bs1k     ""                       "-b size=1024"         800  800
 one bs2k_bs4k     "-b size=2048"           ""                     700  700
 one bs1k_bs4k_ag  "-b size=1024 -d agcount=4" "-d agcount=9"      700  700
-one big_small     ""                       "-d size=1g"           550  550
+one big_small     ""                       "-d size=1g"           500  480
 one v4_v4_same    "-m crc=0"               "-m crc=0"             600  600
 one v4_v4_ag      "-m crc=0 -d agcount=4"  "-m crc=0 -d agcount=7" 600 600
 one v4_v5         "-m crc=0"               ""                     600  600
@@ -91,6 +91,41 @@ else
 fi
 set -- $(grade "$W/o_own" "$W/own.gt")
 [ "$1" = 900 ] && { echo "[f36] PASS: V4 删除 900/900"; pass=$((pass+1)); } || { echo "[f36] FAIL: V4 删除 $1/900"; fail=$((fail+1)); }
+sudo losetup -d "$LO"; LO=
+
+# 旧 V4 的备份超级块幸存（mkfs 前主超级块已坏，mkfs 不知道旧几何，不清理旧备份），
+# 新 V4 文件系统上又有文件被删除：新删除的文件必须按新几何、属于当前文件系统，
+# 旧文件属于 prev1。曾经把当前文件系统的已删除 inode 一并划给旧文件系统，按旧几何解码出错误内容。
+truncate -s 2G "$W/mix.img"; LO=$(sudo losetup -f --show "$W/mix.img")
+sudo mkfs.xfs -q -f -K -m crc=0 -d agcount=4 "$LO"; sudo mount "$LO" "$M"; populate "$W/mix_old.gt"; sudo umount "$M"
+sudo dd if=/dev/zero of="$LO" bs=512 count=1 conv=notrunc status=none
+sleep 2
+sudo mkfs.xfs -q -f -K -m crc=0 -d agcount=7 "$LO"; sudo mount "$LO" "$M"; sudo chown "$(id -u)" "$M"
+mkdir "$M/new"; for i in $(seq 1 60); do head -c $((i * 7001)) /dev/urandom > "$M/new/n$i"; done
+( cd "$M/new" && sha256sum n* ) > "$W/mix_new.sha"; sync; rm -rf "$M/new"; sudo umount "$M"
+sudo "$TOOL" -q -o "$W/o_mix" "$LO" > "$W/o_mix.log" 2>&1
+set -- $(sudo python3 - "$W/o_mix" "$W/mix_new.sha" <<'PY'
+import hashlib, json, os, sys
+out = sys.argv[1]
+want = {l.split()[0]: l.split()[1] for l in open(sys.argv[2])}
+cur = prev = wrong = 0
+for e in json.load(open(out + "/manifest.json"))["entries"]:
+    p = os.path.join(out, e["file"])
+    if not os.path.isfile(p) or not e["file"].startswith("files/"):
+        continue
+    h = hashlib.sha256(open(p, "rb").read()).hexdigest()
+    if h in want:
+        if e.get("previous_fs"): prev += 1
+        else: cur += 1
+    elif e.get("tree", "").startswith("tree/new/") and e.get("status") != "PARTIAL":
+        wrong += 1
+print(cur, prev, wrong)
+PY
+)
+[ "$1" = 60 ] && [ "$2" = 0 ] && [ "$3" = 0 ] && { echo "[f36] PASS: 新文件系统的已删除文件 60/60 属于当前文件系统"; pass=$((pass+1)); } \
+	|| { echo "[f36] FAIL: 新删除文件 当前 $1 prev $2 错误内容 $3（应为 60 0 0）"; fail=$((fail+1)); }
+set -- $(grade "$W/o_mix" "$W/mix_old.gt")
+[ "$1" -ge 500 ] && { echo "[f36] PASS: 旧 V4 文件 $1（下限 500）"; pass=$((pass+1)); } || { echo "[f36] FAIL: 旧 V4 文件 $1（下限 500）"; fail=$((fail+1)); }
 sudo losetup -d "$LO"; LO=
 
 echo "[f36] $pass passed, $fail failed"

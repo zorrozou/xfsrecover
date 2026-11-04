@@ -113,14 +113,18 @@ dir_lookup_name(recovery_context_t *ctx, xfs_ino_t ino)
 /* Convert a block range of the filesystem in ctx->mp to the block size of the
  * claim bitmap, covering every block it touches. */
 static void
-claim_range(recovery_context_t *ctx, uint64_t *start, uint64_t *len)
+claim_range(recovery_context_t *ctx, uint64_t *start, uint64_t *len, int inward)
 {
 	uint64_t bs = ctx->mp->m_sb.sb_blocksize, unit = ctx->scan_bsize;
 	if (!unit || unit == bs || !*len)
 		return;
-	uint64_t first = *start * bs / unit, end = ((*start + *len) * bs + unit - 1) / unit;
+	uint64_t first = *start * bs, end = (*start + *len) * bs;
+	/* inward: only blocks entirely inside, so that two small blocks of an
+	 * earlier filesystem sharing one of ours do not exclude each other */
+	first = inward ? (first + unit - 1) / unit : first / unit;
+	end = inward ? end / unit : (end + unit - 1) / unit;
 	*start = first;
-	*len = end - first;
+	*len = end > first ? end - first : 0;
 }
 
 int
@@ -129,24 +133,26 @@ recover_claim_extent(recovery_context_t *ctx,
 {
 	(void)owner;
 	if (len == 0) return 1;
-	claim_range(ctx, &start, &len);
-	if (bitmap_test_any(&ctx->claims, start, len))
+	uint64_t ts = start, tl = len, ss = start, sl = len;
+	claim_range(ctx, &ts, &tl, 1);
+	claim_range(ctx, &ss, &sl, 0);
+	if (tl && bitmap_test_any(&ctx->claims, ts, tl))
 		return 0;
-	bitmap_set(&ctx->claims, start, len);
+	bitmap_set(&ctx->claims, ss, sl);
 	return 1;
 }
 
 void
 recover_claim_force(recovery_context_t *ctx, uint64_t start, uint64_t len)
 {
-	claim_range(ctx, &start, &len);
+	claim_range(ctx, &start, &len, 0);
 	bitmap_set(&ctx->claims, start, len);
 }
 
 void
 recover_unclaim_extent(recovery_context_t *ctx, uint64_t start, uint64_t len)
 {
-	claim_range(ctx, &start, &len);
+	claim_range(ctx, &start, &len, 1);
 	bitmap_clear(&ctx->claims, start, len);
 }
 
@@ -283,7 +289,11 @@ recover_output_init(recovery_context_t *ctx)
 		return -1;
 	}
 
-	if (bitmap_init(&ctx->claims, ctx->mp->m_sb.sb_dblocks)) return -1;
+	/* the sweep also covers a device longer than the filesystem */
+	off_t devend = lseek(ctx->device_fd, 0, SEEK_END);
+	uint64_t claim_blocks = max((uint64_t)ctx->mp->m_sb.sb_dblocks,
+				    devend > 0 ? (uint64_t)devend / ctx->mp->m_sb.sb_blocksize : 0);
+	if (bitmap_init(&ctx->claims, claim_blocks)) return -1;
 
 	/* M8: stamp the run start time and pre-compute checkpoint path */
 	ctx->start_time = time(NULL);
